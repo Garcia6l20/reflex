@@ -54,6 +54,7 @@
 #include <vector>
 #endif
 
+#include <reflex/const_check.hpp>
 #include <reflex/constant.hpp>
 #include <reflex/meta.hpp>
 
@@ -510,7 +511,7 @@ REFLEX_EXPORT namespace reflex
       {
         return ^^member_resolver<Scope, Name>;
       }
-      throw std::meta::exception("reflex::resolve: unsupported scope", Scope);
+      REFLEX_META_ERROR("reflex::resolve: unsupported scope", Scope);
     }
   } // namespace detail
 

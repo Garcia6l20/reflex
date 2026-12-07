@@ -4,6 +4,35 @@
 // which any translation unit using them already has, and a header pulling in
 // <meta> here would fight `import std;` in a module build.
 
+extern "C++"
+{
+  namespace reflex::detail
+  {
+    void meta_exception_raised();
+  }
+}
+
+/** @brief fails the constant evaluation that reaches it, with @p message about @p where
+ *
+ * Throws `std::meta::exception` when exceptions are enabled. Without them the
+ * evaluation stops at a call to a non-constexpr function, and the diagnostic
+ * quotes @p message.
+ */
+#if __cpp_exceptions
+#define REFLEX_META_ERROR(message, where) throw std::meta::exception((message), (where))
+#else
+#define REFLEX_META_ERROR(message, where)                                                          \
+  ((void)(where),                                                                                  \
+   [](char const* reflex_message) constexpr                                                        \
+   {                                                                                               \
+     if(reflex_message != nullptr)                                                                 \
+     {                                                                                             \
+       ::reflex::detail::meta_exception_raised();                                                  \
+     }                                                                                             \
+   }((message)),                                                                                   \
+   __builtin_unreachable())
+#endif
+
 // Rejects an argument from a consteval function. Unlike static_assert this works
 // on a function parameter, and unlike a call to a non-constexpr function it
 // carries a message and stays catchable, so a test can pin the rejection.
@@ -17,7 +46,7 @@
   {                                                                                                \
     if(not(cond))                                                                                  \
     {                                                                                              \
-      throw std::meta::exception((message), (where));                                              \
+      REFLEX_META_ERROR((message), (where));                                                       \
     }                                                                                              \
   } while(false)
 

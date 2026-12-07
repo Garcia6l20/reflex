@@ -5,6 +5,7 @@
 #endif
 
 #include <reflex/concepts.hpp>
+#include <reflex/const_check.hpp>
 #include <reflex/derive.hpp>
 #include <reflex/format.hpp>
 #include <reflex/meta.hpp>
@@ -124,7 +125,11 @@ REFLEX_EXPORT namespace reflex
         auto [ptr, ec] = std::from_chars(Spec->data() + 1, Spec->data() + Spec->size(), prefix_len);
         if(ec != std::errc())
         {
+#if __cpp_exceptions
           throw std::format_error("Invalid format specifier for enum flags parser");
+#else
+          REFLEX_META_ERROR("Invalid format specifier for enum flags parser", ^^E);
+#endif
         }
       }
       return prefix_len;
