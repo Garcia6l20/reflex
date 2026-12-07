@@ -224,21 +224,15 @@ REFLEX_EXPORT namespace reflex::cli
     static consteval annotation_type const& __get_annotation(std::meta::info mem)
     {
       static constexpr annotation_type empty;
-      try
+      if(meta::has_annotation(mem, ^^AnnotationT))
       {
         return meta::annotation_value_of_with<annotation_type>(mem);
       }
-      catch(std::meta::exception const&)
+      if(meta::has_annotation(type_of(mem), ^^AnnotationT))
       {
-        try
-        {
-          return meta::annotation_value_of_with<annotation_type>(type_of(mem));
-        }
-        catch(std::meta::exception const&)
-        {
-          return empty;
-        }
+        return meta::annotation_value_of_with<annotation_type>(type_of(mem));
       }
+      return empty;
     }
 
     consteval base_info(std::meta::info mem) : member{mem}, annotation{__get_annotation(mem)}
@@ -458,14 +452,11 @@ REFLEX_EXPORT namespace reflex::cli
   /** @brief the command annotation carried by @p Fn, or a default one */
   consteval auto command_annotation_of(std::meta::info Fn) -> command
   {
-    try
+    if(meta::has_annotation(Fn, ^^command))
     {
       return meta::annotation_value_of_with<command>(Fn);
     }
-    catch(std::meta::exception const&)
-    {
-      return {};
-    }
+    return {};
   }
 
   /** @brief holder for the aggregate a function command is parsed into

@@ -9,6 +9,7 @@
 #include <meta>
 #endif
 
+#include <reflex/const_check.hpp>
 #include <reflex/constant.hpp>
 #include <reflex/views/cartesian_product.hpp>
 
@@ -206,7 +207,7 @@ REFLEX_EXPORT namespace reflex::meta
     auto annotations = annotations_of_with(R, ^^AnnotationType);
     if(annotations.empty())
     {
-      throw std::meta::exception("No such annotation", R);
+      REFLEX_META_ERROR("No such annotation", R);
     }
     else if constexpr(std::is_class_v<AnnotationType> or std::is_union_v<AnnotationType>)
     {

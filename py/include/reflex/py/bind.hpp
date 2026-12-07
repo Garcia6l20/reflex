@@ -406,8 +406,7 @@ REFLEX_EXPORT namespace reflex::py
         }
         else if(candidate != chosen)
         {
-          throw std::meta::exception(
-              "two overloads of the same name ask for different Python names", m);
+          REFLEX_META_ERROR("two overloads of the same name ask for different Python names", m);
         }
       }
       return constant_string{renamed ? chosen : fallback};
