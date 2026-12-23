@@ -50,14 +50,14 @@ namespace QQmlPrivate
 {
 template <typename Super>
   requires reflex::qt::detail::qml_singleton_class<Super>
-struct QmlSingleton<Super, void>
+struct QmlSingleton<Super>
 {
   static constexpr bool Value = true;
 };
 
 template <typename Super>
   requires reflex::qt::detail::qml_uncreatable_class<Super>
-struct QmlUncreatable<Super, void>
+struct QmlUncreatable<Super>
 {
   static constexpr bool Value = true;
 };
