@@ -4,9 +4,11 @@
 #include <reflex/constant.hpp>
 #include <reflex/meta.hpp>
 #include <reflex/qt/access.hpp>
+#include <reflex/qt/detail/metatype.hpp>
 #include <reflex/utils.hpp>
 
 #include <algorithm>
+#include <cstddef>
 #include <ranges>
 #include <string>
 #include <string_view>
@@ -28,6 +30,11 @@ struct qt_style_t
  * A property `p1` takes `getP1` as its getter, `setP1` as its setter and
  * `onP1Changed` as its listener, with no annotation on any of them. An
  * annotated accessor still wins over a conventionally named one.
+ *
+ * An overload set is resolved to the member function fitting the property's
+ * type exactly, then to a `const` one. A name taken by functions none of which
+ * can be called is an error, and so is a tie. Only the accessors the property
+ * calls are looked for, so a read-only one ignores its `setP1`.
  *
  * The listener is *not* `p1Changed`: that name is already taken by the notify
  * signal the metaobject publishes for `p1`, and a member function of the same
@@ -154,7 +161,7 @@ consteval auto property_spec_of(meta::info Property) -> prop
 /** @brief the type a metacall stores @p Property's value in, never `const` */
 consteval auto property_type_of(meta::info Property) -> meta::info
 {
-  return meta::remove_const(type_of(Property));
+  return meta::remove_cv(type_of(Property));
 }
 
 /** @brief the data member of @p Super named @p name and annotated as a property */
@@ -233,18 +240,70 @@ consteval auto conventional_name_of(std::string_view name) -> std::string
   }
 }
 
-/** @brief the member function of @p Super acting as @p Property's @p Accessor
- *
- * An annotation naming the property wins. Failing that, and only when @p Super
- * carries `naming::qt_style`, the conventionally named member function does.
- * `meta::null` when @p Super has neither.
- */
-template <meta::info Accessor>
-consteval auto accessor_for(meta::info Super, meta::info Property) -> meta::info
+/** @brief whether @p fn takes @p count arguments, the defaulted ones left out */
+consteval bool callable_with(meta::info fn, std::size_t count)
 {
-  const std::string_view name  = identifier_of(Property);
-  meta::info             found = meta::null;
+  return not meta::is_rvalue_reference_qualified(fn) and meta::min_arity_of(fn) <= count
+     and count <= meta::parameter_types_of(fn).size();
+}
 
+/** @brief whether converting @p from to @p to is implicit and keeps the fraction
+ *
+ * Brace initialization is no substitute for the second half: it calls `int` to
+ * `double` narrowing as well.
+ */
+consteval bool converts_between(meta::info from, meta::info to)
+{
+  return meta::is_convertible_type(from, to)
+     and not(meta::is_floating_point_type(meta::remove_cvref(from))
+             and meta::is_integral_type(meta::remove_cvref(to)));
+}
+
+/** @brief whether @p fn can act as the @p Accessor of a property of type @p type
+ *
+ * The question is whether the metacall's own call compiles: a getter's result
+ * has to convert to @p type, a setter receives an lvalue of it. A floating-point
+ * value passing through an integer is refused although it compiles. Types are
+ * compared rather than a call tried, since a private accessor is usable.
+ */
+template <meta::info Accessor> consteval bool usable_as(meta::info fn, meta::info type)
+{
+  if constexpr(Accessor == ^^getter_t)
+  {
+    return callable_with(fn, 0) and converts_between(return_type_of(fn), type);
+  }
+  else if constexpr(Accessor == ^^setter_t)
+  {
+    return callable_with(fn, 1)
+       and converts_between(meta::add_lvalue_reference(type),
+                            meta::parameter_types_of(fn).front());
+  }
+  else
+  {
+    return callable_with(fn, 0);
+  }
+}
+
+/** @brief how well a usable @p fn fits, the exact type counting before `const` */
+template <meta::info Accessor> consteval int fitness_of(meta::info fn, meta::info type)
+{
+  bool exact = true;
+  if constexpr(Accessor == ^^getter_t)
+  {
+    exact = dealias(meta::remove_cvref(return_type_of(fn))) == dealias(type);
+  }
+  else if constexpr(Accessor == ^^setter_t)
+  {
+    exact = dealias(meta::remove_cvref(meta::parameter_types_of(fn).front())) == dealias(type);
+  }
+  return (exact ? 2 : 0) + (meta::is_const(fn) ? 1 : 0);
+}
+
+/** @brief the member function an annotation makes @p Property's @p Accessor */
+template <meta::info Accessor>
+consteval auto annotated_accessor_for(meta::info Super, meta::info Property) -> meta::info
+{
+  meta::info found = meta::null;
   for(auto fn :
       meta::member_functions_annotated_with(Super, Accessor, meta::access_context::unchecked()))
   {
@@ -253,20 +312,128 @@ consteval auto accessor_for(meta::info Super, meta::info Property) -> meta::info
       continue;
     }
     REFLEX_META_CHECK(found == meta::null,
-                      "the property " + std::string{name} + " already has a "
+                      "the property " + std::string{identifier_of(Property)} + " already has a "
                           + std::string{accessor_noun<Accessor>()} + ", "
                           + meta::spelling_of(found) + "; keep one",
                       fn);
     found = fn;
   }
-  if(found != meta::null or not meta::has_annotation(Super, ^^naming::qt_style_t))
+  return found;
+}
+
+/** @brief every member function named as @p Property's @p Accessor
+ *
+ * Empty unless @p Super carries `naming::qt_style`, and empty for an accessor
+ * @p Property never calls: a getter when it is not readable, a setter or a
+ * listener when it is not writable.
+ */
+template <meta::info Accessor>
+consteval auto conventional_candidates_for(meta::info Super, meta::info Property)
+    -> std::vector<meta::info>
+{
+  const auto spec   = property_spec_of(Property);
+  const bool called = Accessor == ^^getter_t ? spec.read : spec.writable();
+  if(not called or not meta::has_annotation(Super, ^^naming::qt_style_t))
+  {
+    return {};
+  }
+  return meta::functions_named(Super,
+                               conventional_name_of<Accessor>(identifier_of(Property)),
+                               meta::access_context::unchecked());
+}
+
+/** @brief the @p candidates fitting @p type best, more than one when they tie */
+template <meta::info Accessor>
+consteval auto best_accessors_among(std::vector<meta::info> const& candidates, meta::info type)
+    -> std::vector<meta::info>
+{
+  std::vector<meta::info> best;
+  int                     fitness = -1;
+  for(auto fn : candidates)
+  {
+    if(not usable_as<Accessor>(fn, type))
+    {
+      continue;
+    }
+    if(const int found = fitness_of<Accessor>(fn, type); found >= fitness)
+    {
+      if(found > fitness)
+      {
+        best.clear();
+      }
+      fitness = found;
+      best.push_back(fn);
+    }
+  }
+  return best;
+}
+
+/** @brief the member function of @p Super acting as @p Property's @p Accessor
+ *
+ * An annotation naming the property wins. Failing that, and only when @p Super
+ * carries `naming::qt_style`, the best-fitting conventionally named member
+ * function does. `meta::null` when @p Super has neither, and when the choice is
+ * one @ref validate_properties rejects.
+ */
+template <meta::info Accessor>
+consteval auto accessor_for(meta::info Super, meta::info Property) -> meta::info
+{
+  if(const auto found = annotated_accessor_for<Accessor>(Super, Property); found != meta::null)
   {
     return found;
   }
+  const auto best = best_accessors_among<Accessor>(
+      conventional_candidates_for<Accessor>(Super, Property), property_type_of(Property));
+  return best.size() == 1 ? best.front() : meta::null;
+}
 
-  const auto candidates = meta::functions_named(
-      Super, conventional_name_of<Accessor>(name), meta::access_context::unchecked());
-  return candidates.empty() ? meta::null : candidates.front();
+/** @brief rejects conventionally named accessors of @p Property that leave no single choice */
+template <meta::info Accessor>
+consteval void check_conventional_accessor(meta::info Super, meta::info Property)
+{
+  if(annotated_accessor_for<Accessor>(Super, Property) != meta::null)
+  {
+    return;
+  }
+  const auto candidates = conventional_candidates_for<Accessor>(Super, Property);
+  if(candidates.empty())
+  {
+    return;
+  }
+
+  const auto        type = property_type_of(Property);
+  const auto        best = best_accessors_among<Accessor>(candidates, type);
+  const std::string noun{accessor_noun<Accessor>()};
+  const std::string type_name{display_string_of(dealias(type))};
+  const std::string subject =
+      "the property " + std::string{identifier_of(Property)} + " of " + class_name_of(Super);
+
+  std::string list;
+  for(auto fn : best.empty() ? candidates : best)
+  {
+    list += (list.empty() ? "" : ", ") + std::string{display_string_of(fn)};
+  }
+
+  std::string expected = "callable with no argument";
+  if constexpr(Accessor == ^^getter_t)
+  {
+    expected += " and returning " + type_name
+              + " or a type converting to it without dropping a fraction";
+  }
+  else if constexpr(Accessor == ^^setter_t)
+  {
+    expected = "callable with one " + type_name + " lvalue without dropping a fraction";
+  }
+
+  REFLEX_META_CHECK(not best.empty(),
+                    subject + " has no usable " + noun + ": naming::qt_style looks for one "
+                        + expected + ", and found " + list + "; fix the signature, rename it, or "
+                        + "annotate the " + noun,
+                    candidates.front());
+  REFLEX_META_CHECK(best.size() == 1,
+                    subject + " has several " + noun + "s that fit equally: " + list
+                        + "; annotate the one to use",
+                    best.front());
 }
 
 template <meta::info Accessor> consteval void check_accessors_of(meta::info Super)
@@ -283,7 +450,7 @@ template <meta::info Accessor> consteval void check_accessors_of(meta::info Supe
     REFLEX_META_CHECK(p != meta::null and meta::is_nonstatic_data_member(p)
                           and meta::has_annotation(p, ^^prop) and parent_of(p) == Super,
                       "the " + named + " names " + std::string{display_string_of(p)}
-                          + ", which is not a data member of " + std::string{identifier_of(Super)}
+                          + ", which is not a data member of " + class_name_of(Super)
                           + " annotated with prop{}",
                       fn);
     REFLEX_META_CHECK(not std::ranges::contains(claimed, p),
@@ -297,31 +464,40 @@ template <meta::info Accessor> consteval void check_accessors_of(meta::info Supe
                           + " or the const",
                       fn);
 
-    const auto declared  = dealias(meta::remove_cvref(type_of(p)));
-    const auto arguments = parameters_of(fn);
+    const auto        type = property_type_of(p);
+    const std::string type_name{display_string_of(dealias(type))};
+    REFLEX_META_CHECK(not meta::is_rvalue_reference_qualified(fn),
+                      "the " + named + " is &&-qualified and cannot be called on the object",
+                      fn);
 
     if constexpr(Accessor == ^^getter_t)
     {
-      REFLEX_META_CHECK(arguments.empty(), "the " + named + " must take no argument", fn);
-      REFLEX_META_CHECK(dealias(meta::remove_cvref(return_type_of(fn))) == declared,
-                        "the " + named + " must return "
-                            + std::string{display_string_of(declared)} + ", the type of "
-                            + std::string{identifier_of(p)},
+      REFLEX_META_CHECK(
+          callable_with(fn, 0), "the " + named + " must be callable with no argument", fn);
+      REFLEX_META_CHECK(usable_as<Accessor>(fn, type),
+                        "the " + named + " must return " + type_name + ", the type of "
+                            + std::string{identifier_of(p)}
+                            + ", or a type converting to it without dropping a fraction, and "
+                              "returns "
+                            + std::string{display_string_of(return_type_of(fn))},
                         fn);
     }
     else if constexpr(Accessor == ^^setter_t)
     {
       REFLEX_META_CHECK(
-          arguments.size() == 1, "the " + named + " must take exactly one argument", fn);
-      REFLEX_META_CHECK(dealias(meta::remove_cvref(type_of(arguments.front()))) == declared,
-                        "the " + named + " must take "
-                            + std::string{display_string_of(declared)} + ", the type of "
-                            + std::string{identifier_of(p)},
+          callable_with(fn, 1), "the " + named + " must be callable with one argument", fn);
+      REFLEX_META_CHECK(usable_as<Accessor>(fn, type),
+                        "the " + named + " must take " + type_name + ", the type of "
+                            + std::string{identifier_of(p)}
+                            + ", or a type an lvalue of it converts to without dropping a "
+                              "fraction, and takes "
+                            + std::string{display_string_of(meta::parameter_types_of(fn).front())},
                         fn);
     }
     else
     {
-      REFLEX_META_CHECK(arguments.empty(), "the " + named + " must take no argument", fn);
+      REFLEX_META_CHECK(
+          callable_with(fn, 0), "the " + named + " must be callable with no argument", fn);
       REFLEX_META_CHECK(property_spec_of(p).notify,
                         "the " + named + " needs " + std::string{identifier_of(p)}
                             + " to notify; drop its .notify = false",
@@ -389,10 +565,16 @@ consteval auto validate_properties(meta::info Super) -> bool
 
   for(auto p : properties)
   {
+    check_conventional_accessor<^^getter_t>(Super, p);
+    check_conventional_accessor<^^setter_t>(Super, p);
+    check_conventional_accessor<^^listener_t>(Super, p);
     check_copies_of(Super, p);
   }
   return true;
 }
+
+/** @brief @ref validate_properties, evaluated once for @p Super */
+template <typename Super> constexpr bool valid_properties = validate_properties(^^Super);
 
 /** @brief whether @p Super itself publishes @p Property */
 consteval bool declares_property(meta::info Super, meta::info Property)
@@ -413,7 +595,7 @@ consteval bool check_readable(meta::info Super, meta::info Property)
 {
   REFLEX_META_CHECK(declares_property(Super, Property),
                     std::string{display_string_of(Property)} + " is not a property of "
-                        + std::string{identifier_of(Super)} + "; annotate it with prop{}",
+                        + class_name_of(Super) + "; annotate it with prop{}",
                     Property);
   REFLEX_META_CHECK(property_spec_of(Property).read,
                     "the property " + std::string{identifier_of(Property)}
@@ -427,7 +609,7 @@ consteval bool check_writable(meta::info Super, meta::info Property)
 {
   REFLEX_META_CHECK(declares_property(Super, Property),
                     std::string{display_string_of(Property)} + " is not a property of "
-                        + std::string{identifier_of(Super)} + "; annotate it with prop{}",
+                        + class_name_of(Super) + "; annotate it with prop{}",
                     Property);
   REFLEX_META_CHECK(not meta::is_const_type(type_of(Property)),
                     "the property " + std::string{identifier_of(Property)}
@@ -460,7 +642,7 @@ consteval auto required_property_named(meta::info Super, std::string_view name) 
 {
   const auto p = property_named(Super, name);
   REFLEX_META_CHECK(p != meta::null,
-                    std::string{identifier_of(Super)} + " declares no property named "
+                    class_name_of(Super) + " declares no property named "
                         + std::string{name},
                     Super);
   return p;
@@ -471,7 +653,7 @@ consteval auto required_member_named(meta::info Super, std::string_view name) ->
 {
   const auto p = meta::member_named(Super, name, meta::access_context::unchecked(), true);
   REFLEX_META_CHECK(p != meta::null,
-                    std::string{identifier_of(Super)} + " and its bases declare no member named "
+                    class_name_of(Super) + " and its bases declare no member named "
                         + std::string{name},
                     Super);
   return p;
@@ -479,12 +661,17 @@ consteval auto required_member_named(meta::info Super, std::string_view name) ->
 
 /** @brief Reads the property @p Property of @p Super out of @p self.
  *
+ * The result has the property's type whatever the getter returns, so every read
+ * path sees the one the metaobject publishes.
+ *
  * At namespace scope rather than in `gadget<Super>`, so a type that does not
  * derive the CRTP base is read the same way.
  */
-template <typename Super, meta::info Property> auto read_property(auto& self)
+template <typename Super, meta::info Property>
+auto read_property(auto& self) -> typename[:property_type_of(Property):]
 {
-  [[maybe_unused]] static constexpr bool checked = check_readable(^^Super, Property);
+  [[maybe_unused]] static constexpr bool checked =
+      check_readable(^^Super, Property) and valid_properties<Super>;
 
   static constexpr auto reader = accessor_for<^^getter_t>(^^Super, Property);
   if constexpr(reader != meta::null)
@@ -500,7 +687,8 @@ template <typename Super, meta::info Property> auto read_property(auto& self)
 /** @brief Writes @p value to the property @p Property of @p Super, notifying once. */
 template <typename Super, meta::info Property, typename T> void write_property(auto& self, T&& value)
 {
-  [[maybe_unused]] static constexpr bool checked = check_writable(^^Super, Property);
+  [[maybe_unused]] static constexpr bool checked =
+      check_writable(^^Super, Property) and valid_properties<Super>;
 
   static constexpr auto writer  = accessor_for<^^setter_t>(^^Super, Property);
   static constexpr auto handler = accessor_for<^^listener_t>(^^Super, Property);

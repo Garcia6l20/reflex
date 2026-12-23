@@ -6,10 +6,13 @@
 #include <QtCore/QMetaMethod>
 #include <QtCore/QMetaProperty>
 #include <QtCore/QString>
+#include <QtCore/QStringView>
 #include <QtCore/QVariant>
 
 #include <memory>
 #include <string_view>
+#include <type_traits>
+#include <utility>
 
 using namespace reflex::qt;
 
@@ -158,6 +161,158 @@ struct owning : reflex::qt::object<owning>
   }
 };
 
+struct[[= reflex::qt::naming::qt_style]] overloaded : reflex::qt::object<overloaded>
+{
+  [[= prop{}]] int     first  = 0;
+  [[= prop{}]] int     second = 0;
+  [[= prop{}]] QString name;
+  [[= prop{}]] QString flagged;
+  [[= prop{}]] QString viewed;
+  [[= prop{}]] double  ratio                      = 0;
+  [[= prop{.notify = false}]] int         silent  = 0;
+  [[= prop{}]] int                        counted = 0;
+
+  void setFirst(QString const& text)
+  {
+    first = text.toInt();
+  }
+
+  void setFirst(int value)
+  {
+    first = value + 1;
+  }
+
+  long getSecond() const
+  {
+    return -1;
+  }
+
+  int getSecond()
+  {
+    return second;
+  }
+
+  void setSecond(long)
+  {
+    second = -1;
+  }
+
+  void setSecond(int value)
+  {
+    second = value + 1;
+  }
+
+  void setSecond(QString const& text)
+  {
+    second = text.toInt();
+  }
+
+  QString& getName()
+  {
+    ++mutable_reads;
+    return name;
+  }
+
+  QString const& getName() const
+  {
+    return name;
+  }
+
+  void setName(QString&& value)
+  {
+    ++moves;
+    name = std::move(value);
+  }
+
+  void setName(QString const& value)
+  {
+    name = value;
+  }
+
+  void setFlagged(QString const& value, bool upper = false)
+  {
+    flagged = upper ? value.toUpper() : value;
+  }
+
+  void setViewed(QStringView value)
+  {
+    viewed = value.toString();
+  }
+
+  int getRatio() const
+  {
+    return int(ratio);
+  }
+
+  void onSilentChanged()
+  {
+    ++silent_changes;
+  }
+
+  static int getCounted()
+  {
+    return last_counted * 10;
+  }
+
+  static void setCounted(int value)
+  {
+    last_counted = value;
+  }
+
+  static inline int last_counted = 0;
+
+  int mutable_reads  = 0;
+  int moves          = 0;
+  int silent_changes = 0;
+};
+
+struct[[= reflex::qt::naming::qt_style]] uncalled : reflex::qt::object<uncalled>
+{
+  [[= prop{.write = false}]] int   peak  = 1;
+  [[= prop{.constant = true}]] int limit = 2;
+  [[= prop{}]] const int           floor = 3;
+  [[= prop{.read = false}]] int    sink  = 4;
+
+  void setPeak(int, int)
+  {}
+
+  void onPeakChanged(int)
+  {}
+
+  void setLimit(QObject*)
+  {}
+
+  void setFloor()
+  {}
+
+  int getSink(int) const
+  {
+    return 0;
+  }
+};
+
+struct converting : reflex::qt::object<converting>
+{
+  [[= prop{}]] double ratio = 0;
+
+  [[= getter<^^ratio>]] int readRatio(int scale = 1) const
+  {
+    return int(ratio) * scale;
+  }
+
+  [[= setter<^^ratio>]] void writeRatio(float value, bool negate = false)
+  {
+    ratio = negate ? -double(value) : double(value);
+  }
+
+  [[= listener<^^ratio>]] void onRatio(int step = 1)
+  {
+    changes += step;
+  }
+
+  int changes = 0;
+};
+
 struct mixed : reflex::qt::object<mixed>
 {
   signal<int> sig{this};
@@ -236,6 +391,143 @@ struct listening_to_nothing : reflex::qt::object<listening_to_nothing>
 
   [[= listener<^^p1>]] void onP1Changed()
   {}
+};
+
+template <typename T> struct templated : reflex::qt::object<templated<T>>
+{
+  [[= prop{}]] T p1            = 0;
+  T              not_annotated = 0;
+
+  [[= getter<^^templated::not_annotated>]] T getP1() const
+  {
+    return p1;
+  }
+};
+
+template <typename T>
+struct[[= reflex::qt::naming::qt_style]] templated_style : reflex::qt::object<templated_style<T>>
+{
+  [[= prop{}]] T p1 = 0;
+
+  void setP1()
+  {}
+};
+
+struct[[= reflex::qt::naming::qt_style]] getter_with_argument
+    : reflex::qt::object<getter_with_argument>
+{
+  [[= prop{}]] int p1 = 0;
+
+  int getP1(int) const
+  {
+    return p1;
+  }
+};
+
+struct[[= reflex::qt::naming::qt_style]] setter_of_another_type
+    : reflex::qt::object<setter_of_another_type>
+{
+  [[= prop{}]] int p1 = 0;
+
+  void setP1(QObject*)
+  {}
+};
+
+struct[[= reflex::qt::naming::qt_style]] static_getter_with_argument
+    : reflex::qt::object<static_getter_with_argument>
+{
+  [[= prop{}]] int p1 = 0;
+
+  static int getP1(int)
+  {
+    return 0;
+  }
+};
+
+struct[[= reflex::qt::naming::qt_style]] fraction_dropped : reflex::qt::object<fraction_dropped>
+{
+  [[= prop{}]] int p1 = 0;
+
+  double getP1() const
+  {
+    return 0.5;
+  }
+};
+
+struct[[= reflex::qt::naming::qt_style]] fraction_refused : reflex::qt::object<fraction_refused>
+{
+  [[= prop{}]] double p1 = 0;
+
+  void setP1(int)
+  {}
+};
+
+struct annotated_fraction_dropped : reflex::qt::object<annotated_fraction_dropped>
+{
+  [[= prop{}]] int p1 = 0;
+
+  [[= getter<^^p1>]] float getP1() const
+  {
+    return 0.5f;
+  }
+};
+
+struct annotated_fraction_refused : reflex::qt::object<annotated_fraction_refused>
+{
+  [[= prop{}]] double p1 = 0;
+
+  [[= setter<^^p1>]] void setP1(int const&)
+  {}
+};
+
+struct annotated_read_only : reflex::qt::object<annotated_read_only>
+{
+  [[= prop{.write = false}]] int p1 = 0;
+
+  [[= setter<^^p1>]] void setP1(int, int)
+  {}
+};
+
+struct[[= reflex::qt::naming::qt_style]] listener_with_argument
+    : reflex::qt::object<listener_with_argument>
+{
+  [[= prop{}]] int p1 = 0;
+
+  void onP1Changed(int)
+  {}
+};
+
+struct[[= reflex::qt::naming::qt_style]] tied_setters : reflex::qt::object<tied_setters>
+{
+  [[= prop{}]] int p1 = 0;
+
+  void setP1(long value)
+  {
+    p1 = int(value);
+  }
+
+  void setP1(short value)
+  {
+    p1 = value;
+  }
+};
+
+struct rvalue_setter : reflex::qt::object<rvalue_setter>
+{
+  [[= prop{}]] QString p1;
+
+  [[= setter<^^p1>]] void setP1(QString&&)
+  {}
+};
+
+struct rvalue_qualified : reflex::qt::object<rvalue_qualified>
+{
+  [[= prop{}]] int p1 = 0;
+
+  [[= getter<^^p1>]] int getP1() &&
+  {
+    return p1;
+  }
 };
 
 struct neither_readable_nor_writable : reflex::qt::object<neither_readable_nor_writable>
@@ -333,6 +625,96 @@ TEST_CASE("a property or accessor that cannot be honoured is rejected at compile
         qtd::accessor_for<^^getter_t>(
             ^^bad::duplicate_getter, qtd::property_named(^^bad::duplicate_getter, "p1")));
   }
+}
+
+TEST_CASE("a bad accessor on a class template names the instance")
+{
+  consteval
+  {
+    REFLEX_CONSTEVAL_THROWS_WITH("which is not a data member of templated<int> annotated with prop{}",
+                                 qtd::validate_properties(^^bad::templated<int>));
+    REFLEX_CONSTEVAL_THROWS_WITH("the property p1 of templated_style<int> has no usable setter",
+                                 qtd::validate_properties(^^bad::templated_style<int>));
+    REFLEX_CONSTEVAL_THROWS_WITH("templated<int> declares no property named nope",
+                                 qtd::required_property_named(^^bad::templated<int>, "nope"));
+  }
+}
+
+TEST_CASE("a conventional accessor that cannot be called is rejected by name")
+{
+  consteval
+  {
+    REFLEX_CONSTEVAL_NOTHROW(qtd::validate_properties(^^overloaded));
+    REFLEX_CONSTEVAL_NOTHROW(qtd::validate_properties(^^converting));
+
+    REFLEX_CONSTEVAL_THROWS_WITH(
+        "the property p1 of getter_with_argument has no usable getter: naming::qt_style looks for "
+        "one callable with no argument and returning int or a type converting to it without "
+        "dropping a fraction, and found int bad::getter_with_argument::getP1(int) const; fix the signature, rename it, or annotate "
+        "the getter",
+        qtd::validate_properties(^^bad::getter_with_argument));
+    REFLEX_CONSTEVAL_THROWS_WITH(
+        "the property p1 of setter_of_another_type has no usable setter: naming::qt_style looks "
+        "for one callable with one int lvalue",
+        qtd::validate_properties(^^bad::setter_of_another_type));
+    REFLEX_CONSTEVAL_THROWS_WITH(
+        "the property p1 of static_getter_with_argument has no usable getter",
+        qtd::validate_properties(^^bad::static_getter_with_argument));
+    REFLEX_CONSTEVAL_THROWS_WITH("the setter setP1 must be callable with one argument",
+                                 qtd::validate_properties(^^bad::annotated_read_only));
+    REFLEX_CONSTEVAL_THROWS_WITH("the property p1 of listener_with_argument has no usable listener",
+                                 qtd::validate_properties(^^bad::listener_with_argument));
+    REFLEX_CONSTEVAL_THROWS_WITH("the property p1 of tied_setters has several setters that fit "
+                                 "equally: void bad::tied_setters::setP1(long int), void "
+                                 "bad::tied_setters::setP1(short int); annotate the one to use",
+                                 qtd::validate_properties(^^bad::tied_setters));
+    REFLEX_CONSTEVAL_THROWS_WITH("the setter setP1 must take QString, the type of p1, or a type an "
+                                 "lvalue of it converts to",
+                                 qtd::validate_properties(^^bad::rvalue_setter));
+    REFLEX_CONSTEVAL_THROWS_WITH("the getter getP1 is &&-qualified",
+                                 qtd::validate_properties(^^bad::rvalue_qualified));
+  }
+}
+
+TEST_CASE("an accessor passing a floating-point value through an integer is rejected")
+{
+  static_assert(not qtd::converts_between(^^double, ^^int));
+  static_assert(not qtd::converts_between(^^float const&, ^^long long));
+  static_assert(not qtd::converts_between(^^double, ^^bool));
+  static_assert(not qtd::converts_between(^^double, ^^char));
+  static_assert(qtd::converts_between(^^int, ^^double));
+  static_assert(qtd::converts_between(^^double, ^^float));
+  static_assert(qtd::converts_between(^^long long, ^^short));
+  static_assert(qtd::converts_between(^^int, ^^bool));
+  static_assert(qtd::converts_between(^^Qt::Orientation, ^^int));
+  static_assert(qtd::converts_between(^^Qt::Orientation, ^^double));
+
+  consteval
+  {
+    REFLEX_CONSTEVAL_THROWS_WITH("the property p1 of fraction_dropped has no usable getter",
+                                 qtd::validate_properties(^^bad::fraction_dropped));
+    REFLEX_CONSTEVAL_THROWS_WITH("the property p1 of fraction_refused has no usable setter",
+                                 qtd::validate_properties(^^bad::fraction_refused));
+    REFLEX_CONSTEVAL_THROWS_WITH(
+        "the getter getP1 must return int, the type of p1, or a type converting to it without "
+        "dropping a fraction, and returns float",
+        qtd::validate_properties(^^bad::annotated_fraction_dropped));
+    REFLEX_CONSTEVAL_THROWS_WITH(
+        "the setter setP1 must take double, the type of p1, or a type an lvalue of it converts to "
+        "without dropping a fraction, and takes const int&",
+        qtd::validate_properties(^^bad::annotated_fraction_refused));
+  }
+}
+
+TEST_CASE("a conventional name the property never calls is left alone")
+{
+  uncalled u;
+
+  CHECK(u.property("peak").toInt() == 1);
+  CHECK(u.property("limit").toInt() == 2);
+  CHECK(u.property("floor").toInt() == 3);
+  REQUIRE(u.setProperty("sink", 5));
+  CHECK(u.sink == 5);
 }
 
 TEST_CASE("a move-only property without the accessor it needs is rejected by name")
@@ -604,6 +986,52 @@ TEST_CASE("convention mode finds the accessors with no annotation at all")
   CHECK(c.property<"p1">() == 9);
   CHECK(c.property("p1").toInt() == 9);
   CHECK(c.listener_calls == 1);
+}
+
+TEST_CASE("a conventional overload set resolves to the accessor that fits")
+{
+  overloaded o;
+
+  REQUIRE(o.setProperty("first", 4));
+  CHECK(o.first == 5);
+  REQUIRE(o.setProperty("second", 4));
+  CHECK(o.second == 5);
+  CHECK(o.property("second").toInt() == 5);
+
+  REQUIRE(o.setProperty("name", QStringLiteral("n")));
+  CHECK(o.property("name").toString() == "n");
+  CHECK(o.moves == 0);
+  CHECK(o.mutable_reads == 0);
+
+  REQUIRE(o.setProperty("flagged", QStringLiteral("f")));
+  CHECK(o.flagged == "f");
+  REQUIRE(o.setProperty("viewed", QStringLiteral("v")));
+  CHECK(o.viewed == "v");
+
+  o.setProperty<"silent">(3);
+  CHECK(o.silent_changes == 1);
+
+  REQUIRE(o.setProperty("counted", 2));
+  CHECK(overloaded::last_counted == 2);
+  CHECK(o.counted == 0);
+  CHECK(o.property("counted").toInt() == 20);
+}
+
+TEST_CASE("a read answers the property's type whatever the getter returns")
+{
+  overloaded o;
+  o.ratio = 2.5;
+  static_assert(std::is_same_v<decltype(o.property<"ratio">()), double>);
+  CHECK(o.property<"ratio">() == 2.0);
+  CHECK(o.property("ratio").metaType() == QMetaType::fromType<double>());
+  CHECK(o.property("ratio").toDouble() == 2.0);
+
+  converting c;
+  REQUIRE(c.setProperty("ratio", 3.5));
+  CHECK(c.ratio == 3.5);
+  CHECK(c.changes == 1);
+  static_assert(std::is_same_v<decltype(c.property<"ratio">()), double>);
+  CHECK(c.property("ratio").toDouble() == 3.0);
 }
 
 TEST_CASE("an annotated accessor wins over a conventionally named one")
