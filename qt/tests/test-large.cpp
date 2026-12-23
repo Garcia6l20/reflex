@@ -1,0 +1,90 @@
+#include <doctest/doctest.h>
+
+#include <reflex/qt.hpp>
+
+#include <QtCore/QMetaProperty>
+#include <QtCore/QObject>
+
+namespace qt = reflex::qt;
+
+/** @file
+ *
+ * Classes the size an ordinary application has. The build script lowers
+ * `-fconstexpr-ops-limit` to half of GCC's default for this file, so a query
+ * that grows with the class again stops the build here first.
+ */
+
+#define ONE_ANNOTATED(n)                                                                           \
+  [[= qt::prop{}]] int p##n = 0;                                                                   \
+  [[= qt::getter<^^p##n>]] int getP##n() const                                                     \
+  {                                                                                                \
+    return p##n;                                                                                   \
+  }                                                                                                \
+  [[= qt::setter<^^p##n>]] void setP##n(int value)                                                 \
+  {                                                                                                \
+    p##n = value;                                                                                  \
+  }                                                                                                \
+  void other##n(int) {}
+
+#define ONE_STYLED(n)                                                                              \
+  [[= qt::prop{}]] int p##n = 0;                                                                   \
+  signal<int>          p##n##Changed{this};                                                        \
+  int                  getP##n() const                                                             \
+  {                                                                                                \
+    return p##n;                                                                                   \
+  }                                                                                                \
+  void setP##n(int value)                                                                          \
+  {                                                                                                \
+    p##n = value;                                                                                  \
+  }                                                                                                \
+  void other##n(int) {}
+
+#define ONE_PLAIN(n) [[= qt::prop{}]] int p##n = 0;
+
+#define TEN(one, t)                                                                                \
+  one(t##0) one(t##1) one(t##2) one(t##3) one(t##4) one(t##5) one(t##6) one(t##7) one(t##8)        \
+      one(t##9)
+
+struct annotated : qt::object<annotated>
+{
+  TEN(ONE_ANNOTATED, 1) TEN(ONE_ANNOTATED, 2) TEN(ONE_ANNOTATED, 3) TEN(ONE_ANNOTATED, 4)
+};
+
+struct[[= qt::naming::qt_style]] styled : qt::object<styled>
+{
+  TEN(ONE_STYLED, 1) TEN(ONE_STYLED, 2) TEN(ONE_STYLED, 3) TEN(ONE_STYLED, 4)
+};
+
+struct plain : qt::object<plain>
+{
+  TEN(ONE_PLAIN, 1) TEN(ONE_PLAIN, 2) TEN(ONE_PLAIN, 3) TEN(ONE_PLAIN, 4) TEN(ONE_PLAIN, 5)
+  TEN(ONE_PLAIN, 6)
+};
+
+template <typename T> static void check_last(int count, int T::*member)
+{
+  const QMetaObject& mo = T::staticMetaObject;
+  CHECK(mo.propertyCount() - mo.propertyOffset() == count);
+  CHECK(mo.methodCount() - mo.methodOffset() == count);
+
+  T   object;
+  int seen = 0;
+  REQUIRE(QObject::connect(&object, member, [&seen](int value) { seen = value; }));
+  object.set(object.*member, 7);
+  CHECK(seen == 7);
+}
+
+TEST_CASE("forty properties with annotated accessors, next to forty other functions")
+{
+  check_last(40, &annotated::p49);
+}
+
+TEST_CASE("forty properties with accessors and signals found by name")
+{
+  check_last(40, &styled::p49);
+}
+
+TEST_CASE("sixty plain properties")
+{
+  check_last(60, &plain::p69);
+}

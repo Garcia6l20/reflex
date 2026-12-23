@@ -297,7 +297,7 @@ template <typename Tag, typename Super> struct meta_strings
 
   static constexpr auto properties = [] consteval
   {
-    validate_properties(^^Super);
+    static_assert(valid_properties<Super>);
     const auto declared = reachable(define_static_array(
         meta::nonstatic_data_members_annotated_with(^^Super,
                                                     ^^qt::prop,
