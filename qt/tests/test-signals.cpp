@@ -11,6 +11,7 @@
 #include <QtCore/QThread>
 #include <QtCore/QTimer>
 
+#include <memory>
 #include <type_traits>
 
 using namespace reflex::qt;
@@ -90,6 +91,8 @@ struct speller : reflex::qt::object<speller>
   {
     return this;
   }
+
+  [[= prop{}]] QString title;
 
   QString   heard;
   qsizetype count = 0;
@@ -558,4 +561,52 @@ TEST_CASE("a signal chains into a property's notify signal")
 
   source.set(source.level, 3);
   CHECK(level == 3);
+}
+
+TEST_CASE("a reflex signal and a moc signal write a property")
+{
+  emitter source;
+  emitter target;
+  REQUIRE(QObject::connect(&source, &emitter::pair, &target, &emitter::level));
+  source.pair(6);
+  CHECK(target.level == 6);
+
+  speller named;
+  QObject real;
+  REQUIRE(QObject::connect(&real, &QObject::objectNameChanged, &named, &speller::title));
+  real.setObjectName(QStringLiteral("moc"));
+  CHECK(named.title == "moc");
+}
+
+TEST_CASE("a queued connection writes a property, and a dead receiver gets nothing")
+{
+  application();
+
+  emitter source;
+  emitter target;
+  auto    gone = std::make_unique<emitter>();
+  REQUIRE(QObject::connect(
+      &source, &emitter::level, &target, &emitter::depth, Qt::QueuedConnection));
+  REQUIRE(QObject::connect(
+      &source, &emitter::level, gone.get(), &emitter::depth, Qt::QueuedConnection));
+
+  source.set(source.level, 4);
+  gone.reset();
+  CHECK(target.depth == 0);
+
+  QCoreApplication::processEvents();
+  CHECK(target.depth == 4);
+}
+
+TEST_CASE("a connection to a property is undone through its handle")
+{
+  emitter source;
+  emitter target;
+
+  const auto bound = QObject::connect(&source, &emitter::level, &target, &emitter::level);
+  CHECK(not QObject::disconnect(&source, &emitter::level, &target, &emitter::level));
+  CHECK(QObject::disconnect(bound));
+
+  source.set(source.level, 4);
+  CHECK(target.level == 0);
 }

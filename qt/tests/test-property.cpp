@@ -1002,15 +1002,16 @@ TEST_CASE("connect refuses a member whose notifier does not carry the value")
 
   consteval
   {
-    REFLEX_CONSTEVAL_NOTHROW(qtd::check_observable(^^observed, ^^int));
-    REFLEX_CONSTEVAL_THROWS_WITH("observed has no property of type unsigned int whose notify "
-                                 "signal carries the value",
-                                 qtd::check_observable(^^observed, ^^unsigned));
+    REFLEX_CONSTEVAL_NOTHROW(qtd::check_connectable(^^observed, ^^int));
+    REFLEX_CONSTEVAL_NOTHROW(qtd::check_connectable(^^observed, ^^unsigned));
+    REFLEX_CONSTEVAL_THROWS_WITH("observed has no property of type short int to connect; annotate "
+                                 "the member with prop{}",
+                                 qtd::check_connectable(^^observed, ^^short));
     REFLEX_CONSTEVAL_THROWS_WITH("observed has no writable property of type long int for set()",
                                  qtd::check_settable(^^observed, ^^long));
-    REFLEX_CONSTEVAL_THROWS_WITH("constant_only has no notifying property of type int, and fixed "
-                                 "is constant: it never changes and has no notify signal",
-                                 qtd::check_observable(^^constant_only, ^^int));
+    REFLEX_CONSTEVAL_THROWS_WITH("constant_only has no property of type int to connect, and "
+                                 "fixed is constant: it takes no write and has no notify signal",
+                                 qtd::check_connectable(^^constant_only, ^^int));
     REFLEX_CONSTEVAL_THROWS_WITH("set() was called on a const observed; a property is written "
                                  "through a non-const object",
                                  qtd::check_mutable(^^observed, true));
@@ -1051,7 +1052,8 @@ TEST_CASE("a member connection is found by disconnect and by fromSignal")
   CHECK(calls == 0);
 }
 
-TEST_CASE("set on a member that is not a property is fatal and says so")
+/** @brief the message @p run dies with, in a child process, empty when it survives */
+template <typename F> static auto fatal_message(F run) -> std::string
 {
   int ends[2];
   REQUIRE(::pipe(ends) == 0);
@@ -1064,12 +1066,14 @@ TEST_CASE("set on a member that is not a property is fatal and says so")
     qInstallMessageHandler(
         [](QtMsgType type, QMessageLogContext const&, QString const& message)
         {
-          const QByteArray text = message.toUtf8();
-          const auto       sent = ::write(report, text.constData(), std::size_t(text.size()));
-          ::_exit(type == QtFatalMsg and sent == text.size() ? 3 : 4);
+          if(type == QtFatalMsg)
+          {
+            const QByteArray text = message.toUtf8();
+            const auto       sent = ::write(report, text.constData(), std::size_t(text.size()));
+            ::_exit(sent == text.size() ? 3 : 4);
+          }
         });
-    observed o;
-    o.set(o.plain, 1);
+    run();
     ::_exit(0);
   }
   ::close(ends[1]);
@@ -1085,10 +1089,107 @@ TEST_CASE("set on a member that is not a property is fatal and says so")
   int status = 0;
   REQUIRE(::waitpid(child, &status, 0) == child);
   REQUIRE(WIFEXITED(status));
-  CHECK(WEXITSTATUS(status) == 3);
-  CHECK(text
-        == "reflex.qt: set() on observed was given a member that is not a writable property of this "
-           "object");
+  CHECK(WEXITSTATUS(status) == (text.empty() ? 0 : 3));
+  return text;
+}
+
+TEST_CASE("set on a member that is not a property of the object is fatal and says so")
+{
+  const std::string expected =
+      "reflex.qt: set() on observed was given a member that is not a writable property of this "
+      "object";
+
+  CHECK(fatal_message(
+            []
+            {
+              observed o;
+              o.set(o.plain, 1);
+            })
+        == expected);
+  CHECK(fatal_message(
+            []
+            {
+              observed o;
+              int      copy = o.first;
+              o.set(copy, 1);
+            })
+        == expected);
+  CHECK(fatal_message(
+            []
+            {
+              observed o;
+              observed other;
+              o.set(other.first, 1);
+            })
+        == expected);
+}
+
+TEST_CASE("a property is the target of a connection")
+{
+  observed a;
+  observed b;
+
+  REQUIRE(QObject::connect(&a, &observed::first, &b, &observed::second));
+  a.set(a.first, 3);
+  CHECK(b.second == 3);
+
+  int capped = 0;
+  REQUIRE(QObject::connect(&a, &observed::first, &b, &observed::capped));
+  REQUIRE(QObject::connect(&b, &observed::capped, [&capped](int value) { capped = value; }));
+  a.set(a.first, 40);
+  CHECK(b.capped == 10);
+  CHECK(capped == 10);
+
+  REQUIRE(QObject::connect(&a, &observed::second, &b, &observed::ratio));
+  a.set(a.second, 6);
+  CHECK(b.ratio == 6.0);
+
+  REQUIRE(QObject::connect(&a, &observed::second, &b, &observed::sink));
+  a.set(a.second, 7);
+  CHECK(b.sink == 7);
+}
+
+TEST_CASE("two plain properties bound both ways settle")
+{
+  observed a;
+  observed b;
+  int      writes = 0;
+  QObject::connect(&a, &observed::first, [&writes] { ++writes; });
+  QObject::connect(&b, &observed::first, [&writes] { ++writes; });
+  QObject::connect(&a, &observed::first, &b, &observed::first);
+  QObject::connect(&b, &observed::first, &a, &observed::first);
+
+  a.set(a.first, 5);
+  CHECK(b.first == 5);
+  CHECK(writes == 2);
+
+  b.set(b.first, 6);
+  CHECK(a.first == 6);
+  CHECK(writes == 4);
+}
+
+TEST_CASE("a property target names what it cannot do")
+{
+  CHECK(fatal_message(
+            []
+            {
+              observed a;
+              observed b;
+              QObject::connect(&a, &observed::first, &b, &observed::plain);
+              a.set(a.first, 1);
+            })
+        == "reflex.qt: set() on observed was given a member that is not a writable property of "
+           "this object");
+  CHECK(fatal_message(
+            []
+            {
+              observed a;
+              locked   other;
+              QObject::connect(&a, &observed::first, &other, &observed::second);
+              a.set(a.first, 1);
+            })
+        == "reflex.qt: a signal is connected to a property of observed, and the receiver is a "
+           "locked");
 }
 
 TEST_CASE("a write that changes nothing notifies nothing")

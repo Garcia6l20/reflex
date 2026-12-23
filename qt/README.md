@@ -361,10 +361,10 @@ carry:
 QObject::connect(&c, &counter::propertyChanged<"value">, [&seen](int value) { seen = value; });
 ```
 
-Naming a property that publishes no notify signal is a compile error. On the member, that
-is caught when no other property has its type. Otherwise `connect` answers an invalid
-connection and Qt warns `signal not found`, for a member with no `prop{}`, for a `.notify
-= false` property and for a write-only one.
+Naming a property that publishes no notify signal is a compile error. On the member, a
+type no property can either send or take is one too. Otherwise `connect` answers an
+invalid connection and Qt warns `signal not found`, for a member with no `prop{}`, for a
+`.notify = false` property and for a write-only one.
 
 Two shapes `connect` cannot see through, since Qt hands over an offset and no type:
 
@@ -378,8 +378,31 @@ A slot may write the property it observes. The slots connected after it then rec
 values in the wrong order, the newest first, as with any signal carrying its value. A slot
 that can run during another write reads the member instead of its argument.
 
-A property is observed by `connect` and cannot stand as the slot. Connect to a lambda
-calling `set`.
+A property stands as the slot too, for any signal whose first argument converts to its type:
+
+```cpp
+QObject::connect(&a, &counter::value, &b, &counter::value);           // property to property
+QObject::connect(&slider, &QSlider::valueChanged, &b, &counter::value);  // any signal
+```
+
+The delivery is a `set` on the receiver: setter, listener and notify signal run, and a
+member that is not a writable property ends in the same `qFatal`. So does a receiver of
+another class, which Qt does not check for a data member.
+
+Two properties bound both ways settle, because a write of the same value notifies nothing.
+**A property with a setter notifies on every write**, whatever the setter does with the
+value, so two of those recurse until the stack is gone. So does a `double` holding NaN,
+which never equals itself. Compare on one side:
+
+```cpp
+QObject::connect(&a, &dial::angle, &b, &dial::angle);
+QObject::connect(&b, &dial::angle, &a, [&a](int angle) {
+  if(angle != a.angle)
+  {
+    a.set(a.angle, angle);
+  }
+});
+```
 
 ### Timers
 
@@ -1273,10 +1296,10 @@ permanent consequence of declaring a signal as a data member. Slot and invocable
 names are emitted and match moc. This is cosmetic for `connect` and `invokeMethod` and
 shows only in tooling.
 
-**Disconnecting a signal-to-signal chain by naming the target signal.** Chaining works,
+**Disconnecting by naming a target signal or a target property.** Both connect,
 `connect(&a, &A::sig, &b, &B::sig)` delivers, but the matching `disconnect` overload
 returns `false` and disconnects nothing. Qt compares the stored slot object against a
-member function pointer, and a reflex signal is a data member. Keep the
+member function pointer, and a reflex signal or property is a data member. Keep the
 `QMetaObject::Connection` and disconnect that instead.
 
 ```cpp

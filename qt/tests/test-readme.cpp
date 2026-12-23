@@ -40,6 +40,16 @@ struct counter : qt::object<counter>
   }
 };
 
+struct dial : qt::object<dial>
+{
+  [[= qt::prop{}]] int angle = 0;
+
+  [[= qt::setter<^^angle>]] void setAngle(int value)
+  {
+    angle = value % 360;
+  }
+};
+
 struct own_set : qt::object<own_set>
 {
   [[= qt::prop{}]] int value = 0;
@@ -491,6 +501,37 @@ TEST_CASE("README: notify signals")
   QObject::connect(&c, &counter::propertyChanged<"value">, [&named](int value) { named = value; });
   c.set(c.value, 4);
   CHECK(named == 4);
+}
+
+TEST_CASE("README: a property stands as the slot")
+{
+  counter a;
+  counter b;
+  QObject::connect(&a, &counter::value, &b, &counter::value);
+  a.set(a.value, 3);
+  CHECK(b.value == 3);
+}
+
+TEST_CASE("README: two properties with setters are bound both ways")
+{
+  dial a;
+  dial b;
+  QObject::connect(&a, &dial::angle, &b, &dial::angle);
+  QObject::connect(&b,
+                   &dial::angle,
+                   &a,
+                   [&a](int angle)
+                   {
+                     if(angle != a.angle)
+                     {
+                       a.set(a.angle, angle);
+                     }
+                   });
+
+  a.set(a.angle, 370);
+  CHECK(b.angle == 10);
+  b.set(b.angle, 20);
+  CHECK(a.angle == 20);
 }
 
 TEST_CASE("README: a class with its own set reaches the one of the base")

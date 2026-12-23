@@ -246,6 +246,24 @@ void object<Super, ParentT>::trigger(detail::signal_decl<Super, Args...>* sig,
 }
 }
 
+namespace reflex::qt::detail
+{
+/** @brief writes a signal's argument to the property @p member of @p receiver */
+template <typename Super, typename T>
+void deliver_to_property(QObject* receiver, T Super::* member, std::type_identity_t<T> value)
+{
+  auto* const object = qobject_cast<Super*>(receiver);
+  if(object == nullptr)
+  {
+    static constexpr auto name = std::define_static_string(spelled_type_name(^^Super));
+    qFatal("reflex.qt: a signal is connected to a property of %s, and the receiver is a %s",
+           name,
+           receiver->metaObject()->className());
+  }
+  static_cast<gadget<Super>&>(*object).set(object->*member, std::move(value));
+}
+}
+
 QT_BEGIN_NAMESPACE
 namespace QtPrivate
 {
@@ -289,11 +307,15 @@ struct FunctionPointer<reflex::qt::detail::signal_decl<ObjectT, Args...> ObjectT
   }
 };
 
-/** @brief lets `connect` take a property's data member as its notify signal
+/** @brief lets `connect` take a property's data member, as signal and as slot
  *
- * The type promises one argument for every member it admits, so
- * `qt_static_metacall` recognizes only a property whose notify signal carries
- * the value. Qt reports any other as "signal not found".
+ * As a signal it stands for the notify signal. The type promises one argument
+ * for every member it admits, so `qt_static_metacall` recognizes only a
+ * property whose notify signal carries the value. Qt reports any other as
+ * "signal not found".
+ *
+ * As a slot it is a `set` on the receiver. Qt asks a receiver of a data member
+ * to be a `QObject` and nothing more, so its class is checked at delivery.
  */
 template <typename ObjectT, typename T>
   requires(not reflex::meta::is_function_type(^^T)
@@ -311,15 +333,18 @@ struct FunctionPointer<T ObjectT::*>
 
   enum
   {
-    ArgumentCount             = reflex::qt::detail::check_observable(^^ObjectT, ^^T) ? 1 : 0,
+    ArgumentCount             = reflex::qt::detail::check_connectable(^^ObjectT, ^^T) ? 1 : 0,
     IsPointerToMemberFunction = true
   };
 
-  template <typename SignalArgs, typename R> static void call(Function, QObject*, void**)
+  template <typename SignalArgs, typename R>
+  static void call(Function member, QObject* receiver, void** args)
   {
-    static_assert(false,
-                  "a reflex.qt property can be observed by connect and not used as a slot; connect "
-                  "to a lambda calling set()");
+    [&]<typename Argument>(List<Argument>)
+    {
+      reflex::qt::detail::deliver_to_property<Object>(
+          receiver, member, *reinterpret_cast<std::remove_reference_t<Argument>*>(args[1]));
+    }(SignalArgs());
   }
 };
 }
