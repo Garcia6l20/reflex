@@ -10,9 +10,6 @@ from reflex_build.config import build_dir
 
 _patched = set()
 
-PCONS_TESTED = (0, 30)
-_scan_warned = False
-
 
 def use_qt(project, env, modules, *, required=False):
     """Find Qt and apply the two workarounds this toolchain needs.
@@ -110,47 +107,20 @@ def _qrc_document(prefix, entries):
 
 
 def _set_node_vars(node, node_vars):
+    """Give @p node the variables its build rule reads.
+
+    ``_build_info`` is private to pcons and there is no public way in. Without
+    it the registration would be generated for no URI at all, so a pcons that
+    changed it is an error here rather than a broken module later.
+    """
     info = getattr(node, "_build_info", None)
-    if info is not None:
-        info["vars"] = node_vars
-
-
-def _pcons_version():
-    """The major and minor of the running pcons, or PCONS_TESTED when unreadable.
-
-    A pre-release or local segment is not an integer, and a version this cannot
-    read is not a reason to fail a configure.
-    """
-    parts = pcons.__version__.split(".")[:2]
-    try:
-        return tuple(int(part) for part in parts)
-    except ValueError:
-        return PCONS_TESTED
-
-
-def generated_env(env):
-    """A clone of @p env that takes no part in the C++ module scan.
-
-    pcons scans every C++ source of an environment that has a module
-    interface in it, and the scan is one build edge feeding one dyndep file.
-    A generated source in that set makes the dyndep depend on whatever
-    produces it, and the qmltyperegistrar output is produced by running a
-    program built from scanned sources, which closes a cycle ninja refuses to
-    build. The clone qualifies for nothing, so its objects compile outside the
-    scan, since it holds no module interface of its own. Nothing generated
-    here imports a module.
-    """
-    global _scan_warned
-
-    if not _scan_warned and _pcons_version() > PCONS_TESTED:
-        _scan_warned = True
-        tested = ".".join(str(part) for part in PCONS_TESTED)
-        print(
-            f"-- reflex.qt: the QML module clones its environment to dodge a dyndep"
-            f" cycle in pcons {tested}; pcons {pcons.__version__} is newer, check"
-            " whether the clone is still needed"
+    if info is None:
+        raise RuntimeError(
+            "qml_module() cannot pass the QML module's URI and version to"
+            f" qmltyperegistrar: pcons {pcons.__version__} keeps no _build_info on the"
+            " node. reflex_build/qt.py was last used with pcons 0.31"
         )
-    return env.clone()
+    info["vars"] = node_vars
 
 
 def qml_module(name, env, *, uri, qml_files, metatypes, link=(), version="1.0"):
@@ -188,7 +158,7 @@ def qml_module(name, env, *, uri, qml_files, metatypes, link=(), version="1.0"):
     qt_dir = Path(env.get("build_dir", "build")) / f"qt.{name}"
     qmltypes_name = f"{name}.qmltypes"
 
-    target = project.ObjectLibrary(name, generated_env(env), sources=[])
+    target = project.ObjectLibrary(name, env, sources=[])
     if link:
         target.link(*link)
 

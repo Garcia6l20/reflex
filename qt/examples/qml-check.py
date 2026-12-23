@@ -61,7 +61,7 @@ def run_example(build, name, expected):
 def run_qmllint(build, name, uri, staging):
     module = staging.joinpath(*uri.split("."))
     module.mkdir(parents=True)
-    generated = build / f"qt.reflex-qt-{name}-types"
+    generated = build / "qt" / f"qt.reflex-qt-{name}-types"
     shutil.copy(generated / "qmldir", module)
     for types in generated.glob("*.qmltypes"):
         shutil.copy(types, module)
