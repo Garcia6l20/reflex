@@ -713,13 +713,18 @@ consteval bool check_mutable(meta::info Super, bool is_const)
   return true;
 }
 
-/** @brief rejects a `connect` on a member no notifying property of @p Super has the type of */
-consteval bool check_observable(meta::info Super, meta::info type)
+/** @brief rejects a `connect` on a member of a type no property of @p Super has
+ *
+ * One type serves both ends of a connection, so a property only one of them can
+ * use is enough: a notifying one for the signal, a writable one for the slot.
+ */
+consteval bool check_connectable(meta::info Super, meta::info type)
 {
   for(auto p : meta::nonstatic_data_members_annotated_with(
           Super, ^^prop, meta::access_context::unchecked()))
   {
-    if(notifier_carries_value(p) and dealias(type_of(p)) == dealias(type))
+    if((notifier_carries_value(p) or property_spec_of(p).writable())
+       and dealias(type_of(p)) == dealias(type))
     {
       return true;
     }
@@ -729,16 +734,17 @@ consteval bool check_observable(meta::info Super, meta::info type)
   {
     REFLEX_META_CHECK(not property_spec_of(p).constant
                           or dealias(property_type_of(p)) != dealias(meta::remove_const(type)),
-                      class_name_of(Super) + " has no notifying property of type "
-                          + std::string{display_string_of(dealias(property_type_of(p)))} + ", and "
+                      class_name_of(Super) + " has no property of type "
+                          + std::string{display_string_of(dealias(property_type_of(p)))}
+                          + " to connect, and "
                           + std::string{identifier_of(p)}
-                          + " is constant: it never changes and has no notify signal",
+                          + " is constant: it takes no write and has no notify signal",
                       p);
   }
   REFLEX_META_ERROR(class_name_of(Super) + " has no property of type "
                         + std::string{display_string_of(dealias(type))}
-                        + " whose notify signal carries the value; annotate the member with "
-                          "prop{}, and leave .read and .notify on",
+                        + " to connect; annotate the member with prop{}, leaving .read and "
+                          ".notify on to observe it or .write on to write it",
                     Super);
 }
 

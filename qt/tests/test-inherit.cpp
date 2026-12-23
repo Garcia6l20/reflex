@@ -401,3 +401,15 @@ TEST_CASE("set and connect reach an inherited property through its member")
   base.set(base.level, 6);
   CHECK(level == 6);
 }
+
+TEST_CASE("an inherited property is the target of a connection")
+{
+  base_object    source;
+  driving_object target;
+
+  REQUIRE(QObject::connect(&source, &base_object::level, &target, &driving_object::level));
+  REQUIRE(QObject::connect(&source, &base_object::level, &target, &driving_object::height));
+  source.set(source.level, 3);
+  CHECK(target.level == 3);
+  CHECK(target.height == 3);
+}
