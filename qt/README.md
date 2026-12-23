@@ -391,8 +391,10 @@ struct scaled : qt::object<scaled>
   converting to it.
 - A **setter** is callable with one lvalue of the property's type: `QString const&` and
   `QStringView` do for a `QString`, `QString&&` does not. It replaces the assignment.
-- A **listener** is callable with no argument and runs after a change, before the notify
-  signal. It needs a property that notifies.
+- A **listener** runs after a change, before the notify signal. It is callable with the
+  value, `void onRawChanged(int value)`, or with no argument, and one that could take
+  either gets the value. For a write-only property there is no value to take. It needs a
+  property that notifies.
 - A **resetter** is callable with no argument, see [below](#resetting).
 
 Defaulted trailing arguments are fine, and so is a static member function. There is one
@@ -502,7 +504,8 @@ struct[[= qt::naming::qt_style]] conventional : qt::object<conventional>
 over a name.
 
 - Among overloads that can be called, one with exactly the property's type wins, then a
-  `const` one. A tie is a compile error asking for an annotation.
+  `const` one. A listener taking the value wins over one that does not, so the usual Qt slot
+  `onP1Changed(int)` works. A tie is a compile error asking for an annotation.
 - A name whose overloads can none of them be called is a compile error listing them.
 - Only what the property uses is looked for: a read-only one ignores its `setP1`, a
   write-only one its `getP1`.
