@@ -342,6 +342,52 @@ TEST_CASE("an interval too long for nanoseconds never fires")
   CHECK(spin_until([&t] { return t.ticks > 0; }, 2s));
 }
 
+template <typename Duration>
+concept startable = requires(ticker t, Duration interval) { t.tick_timer.start(interval); };
+
+static_assert(startable<std::chrono::milliseconds>);
+static_assert(startable<std::chrono::duration<unsigned long long, std::milli>>);
+static_assert(not startable<std::chrono::duration<double>>);
+static_assert(not startable<std::chrono::duration<float, std::milli>>);
+
+TEST_CASE("an interval of any integral type and period is taken as it is")
+{
+  application();
+
+  using unsigned_ms    = std::chrono::duration<unsigned long long, std::milli>;
+  using unsigned_hours = std::chrono::duration<unsigned long long, std::ratio<3600>>;
+  using picoseconds    = std::chrono::duration<long long, std::pico>;
+
+  const auto fires = [](auto interval)
+  {
+    ticker t;
+    REQUIRE(t.tick_timer.start(interval, Qt::PreciseTimer));
+    return spin_until([&t] { return t.ticks > 0; }, 30ms);
+  };
+
+  const auto messages = messages_during(
+      [&]
+      {
+        CHECK_FALSE(fires(unsigned_ms{3'600'000}));
+        CHECK_FALSE(fires(unsigned_hours{1}));
+        CHECK_FALSE(fires(unsigned_ms::max()));
+        CHECK_FALSE(fires(std::chrono::days::max()));
+        CHECK_FALSE(fires(std::chrono::years::max()));
+        CHECK_FALSE(fires(picoseconds::max()));
+        CHECK(fires(unsigned_ms{1}));
+        CHECK(fires(picoseconds{1'000'000'000}));
+      });
+  CHECK(messages.isEmpty());
+
+  const auto negative = messages_during(
+      [&]
+      {
+        CHECK(fires(std::chrono::days::min()));
+        CHECK(fires(-picoseconds{1'000'000'000}));
+      });
+  CHECK(negative.size() == 2);
+}
+
 TEST_CASE("a call from another thread leaves the timer alone and says so")
 {
   application();
