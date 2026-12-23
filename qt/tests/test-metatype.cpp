@@ -1,11 +1,16 @@
 #include <doctest/doctest.h>
 
+#include <reflex/const_check.hpp>
 #include <reflex/qt.hpp>
 
 #include <QtCore/QMetaType>
 #include <QtCore/QVariant>
 
+#include <functional>
+#include <map>
+#include <string>
 #include <string_view>
+#include <vector>
 
 /// Nothing in this file may name `staticMetaObject` before the metatype cases
 /// below: the cycle they guard against only fires when the metatype entry point
@@ -55,7 +60,50 @@ struct derived : base
 {
   [[= qt::prop{}]] int y = 0;
 };
+
+template <typename T, typename U = int> struct defaulted_args
+{
+};
+
+template <typename T, int N> struct sized
+{
+  template <typename U> struct part
+  {
+  };
+};
+
+enum class shade
+{
+  dark,
+  light
+};
+
+struct painted : qt::gadget<painted>
+{
+  [[= qt::prop{}]] int x = 0;
+};
 }
+
+namespace qtd = reflex::qt::detail;
+
+static_assert(qtd::normalized_type_name(^^const char*) == "const char*");
+static_assert(qtd::normalized_type_name(^^const char* const*) == "const char*const*");
+static_assert(qtd::normalized_type_name(^^const QString&) == "QString");
+static_assert(qtd::normalized_type_name(^^long double) == "long double");
+static_assert(qtd::normalized_type_name(^^QList<unsigned long long>) == "QList<qulonglong>");
+static_assert(qtd::normalized_type_name(^^QHash<QString, QVariant>) == "QVariantHash");
+static_assert(qtd::normalized_type_name(^^QList<Qt::Alignment>) == "QList<Qt::Alignment>");
+static_assert(qtd::normalized_type_name(^^std::map<int, unsigned>) == "std::map<int,uint>");
+static_assert(qtd::normalized_type_name(^^std::function<void(unsigned, const QString&)>)
+              == "std::function<void(uint,const QString&)>");
+static_assert(qtd::normalized_type_name(^^metatype_test::defaulted_args<unsigned>)
+              == "metatype_test::defaulted_args<uint>");
+static_assert(qtd::normalized_type_name(^^metatype_test::defaulted_args<int, char>)
+              == "metatype_test::defaulted_args<int,char>");
+static_assert(qtd::normalized_type_name(^^metatype_test::sized<unsigned, 5>::part<const char*>)
+              == "metatype_test::sized<uint,5>::part<const char*>");
+static_assert(qtd::normalized_type_name(^^QList<metatype_test::shade>)
+              == "QList<metatype_test::shade>");
 
 TEST_CASE("a gadget boxes into a QVariant with no metaobject warm-up")
 {
@@ -107,4 +155,15 @@ TEST_CASE("a gadget inheriting a gadget keeps its own metatype")
   CHECK(std::string_view{QMetaType{derived_id}.name()} == "metatype_test::derived");
   CHECK(std::string_view{QMetaType{base_id}.name()} == "metatype_test::base");
   CHECK(QMetaType::fromName("metatype_test::base").id() == base_id);
+}
+
+TEST_CASE("a string the table does not hold is an error and not an index past its end")
+{
+  consteval
+  {
+    REFLEX_CONSTEVAL_NOTHROW(qtd::gadget_impl<metatype_test::painted>::strings::index_of("x"));
+    REFLEX_CONSTEVAL_THROWS_WITH(
+        "the string table of metatype_test::painted does not hold \"nope\"",
+        qtd::gadget_impl<metatype_test::painted>::strings::index_of("nope"));
+  }
 }

@@ -12,6 +12,8 @@ QtObject {
 
     property int sizeArea: probe.size.width + probe.size.area()
 
+    property int following: probe.next(5)
+
     property Probe probe: Probe {
         id: probe
 

@@ -117,6 +117,28 @@ struct enum_entry
   meta::info keys;
 };
 
+/** @brief rejects a published method or signal taking an rvalue reference
+ *
+ * A metacall hands over the caller's storage, an lvalue. moc publishes the same
+ * declaration and its output does not compile.
+ */
+consteval bool check_method_parameters(meta::info Member)
+{
+  const std::string owner{display_string_of(parent_of(Member))};
+  for(auto parameter : parameters_of(call_function_of(Member)))
+  {
+    const auto        taken = meta::dealias(type_of(parameter));
+    const std::string bare{display_string_of(meta::dealias(meta::remove_cvref(taken)))};
+    REFLEX_META_CHECK(not meta::is_rvalue_reference_type(taken),
+                      owner + "::" + std::string{identifier_of(Member)} + " takes "
+                          + std::string{display_string_of(taken)}
+                          + ", and a metacall only has an lvalue to pass; take " + bare
+                          + " by value or by const reference instead",
+                      Member);
+  }
+  return true;
+}
+
 /** @brief the enumerations @p Super publishes, in declaration order
  *
  * @throws std::meta::exception when an annotation of @p Super or of one of its
@@ -280,6 +302,7 @@ template <typename Tag, typename Super> struct meta_strings
 
     for(auto s : signal_members)
     {
+      check_method_parameters(s);
       const auto total = parameters_of(call_function_of(s)).size();
       push(s, method_kind::signal_member, total, total - signal_default_count_of(s));
     }
@@ -296,11 +319,13 @@ template <typename Tag, typename Super> struct meta_strings
     for(auto fn : slot_members)
     {
       check_method_return(fn);
+      check_method_parameters(fn);
       push(fn, method_kind::slot, parameters_of(fn).size(), meta::min_arity_of(fn));
     }
     for(auto fn : invocables)
     {
       check_method_return(fn);
+      check_method_parameters(fn);
       push(fn, method_kind::invocable, parameters_of(fn).size(), meta::min_arity_of(fn));
     }
     return std::define_static_array(list);
@@ -454,6 +479,8 @@ template <typename Tag, typename Super> struct meta_strings
    *
    * moc emits each distinct string once and indexes it from everywhere it is
    * needed, so the table is deduplicated and every index is a lookup.
+   *
+   * @throws std::meta::exception when the table does not hold @p s
    */
   static consteval uint index_of(std::string_view s)
   {
@@ -464,7 +491,9 @@ template <typename Tag, typename Super> struct meta_strings
         return uint(i);
       }
     }
-    return uint(strings.size());
+    REFLEX_META_ERROR("the string table of " + std::string{display_string_of(^^Super)}
+                          + " does not hold \"" + std::string{s} + "\"",
+                      ^^Super);
   }
 
   static constexpr uint empty_string_index = index_of("");

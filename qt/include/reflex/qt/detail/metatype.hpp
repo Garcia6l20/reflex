@@ -7,8 +7,10 @@
 #include <QtCore/qmetatype.h>
 
 #include <bit>
-#include <ranges>
+#include <cstddef>
 #include <string>
+#include <string_view>
+#include <vector>
 
 namespace reflex::qt::detail
 {
@@ -20,7 +22,7 @@ consteval meta::info normalized_type_of(meta::info R)
   return meta::remove_const(meta::remove_reference(meta::dealias(R)));
 }
 
-/** @brief the name Qt's own static type table gives @p R, empty when it holds none
+/** @brief the name Qt's own static type table gives exactly @p R, empty when it holds none
  *
  * The table is where moc reads the spelling it writes: `uint` for `unsigned
  * int`, `ushort` for `unsigned short`, `qlonglong` for `long long`. It is
@@ -29,7 +31,7 @@ consteval meta::info normalized_type_of(meta::info R)
  */
 consteval std::string builtin_type_name_of(meta::info R)
 {
-  const auto T = normalized_type_of(R);
+  const auto T = meta::dealias(R);
   if(false)
   {
   }
@@ -41,24 +43,6 @@ consteval std::string builtin_type_name_of(meta::info R)
   QT_FOR_EACH_STATIC_TYPE(X)
 #undef X
   return {};
-}
-
-/** @brief the type name moc would emit for @p R
- *
- * A type Qt's static table names is spelled as that table spells it. Anything
- * else keeps its `display_string_of` spelling with every space removed, which
- * is what moc writes for a template argument list.
- */
-consteval std::string normalized_type_name(meta::info R)
-{
-  const auto T = normalized_type_of(R);
-  if(auto builtin = builtin_type_name_of(T); not builtin.empty())
-  {
-    return builtin;
-  }
-  return meta::display_string_of(T)
-       | std::views::filter([](char c) { return c != ' '; })
-       | std::ranges::to<std::string>();
 }
 
 /** @brief @p R's qualified name, an alias left unexpanded
@@ -121,6 +105,144 @@ consteval std::string flags_alias_name_of(meta::info R)
 {
   const auto alias = flags_alias_of(R);
   return alias == meta::null ? std::string{} : qualified_name_of(alias);
+}
+
+/** @brief @p name with every space gone that does not separate two words */
+consteval std::string without_padding(std::string_view name)
+{
+  const auto word = [](char c)
+  {
+    return (c >= 'a' and c <= 'z') or (c >= 'A' and c <= 'Z') or (c >= '0' and c <= '9')
+        or c == '_';
+  };
+
+  std::string kept;
+  for(std::size_t i = 0; i < name.size(); ++i)
+  {
+    if(name[i] != ' '
+       or (not kept.empty() and word(kept.back()) and i + 1 < name.size() and word(name[i + 1])))
+    {
+      kept += name[i];
+    }
+  }
+  return kept;
+}
+
+/** @brief the arguments of the specialization @p R, trailing defaults left out */
+consteval auto written_arguments_of(meta::info R) -> std::vector<meta::info>
+{
+  const auto from      = meta::template_of(R);
+  auto       arguments = meta::template_arguments_of(R);
+  while(not arguments.empty())
+  {
+    const std::vector<meta::info> shorter(arguments.begin(), arguments.end() - 1);
+    if(not meta::can_substitute(from, shorter)
+       or meta::dealias(meta::substitute(from, shorter)) != R)
+    {
+      break;
+    }
+    arguments = shorter;
+  }
+  return arguments;
+}
+
+consteval std::string spelled_type_name(meta::info R);
+
+/** @brief @p types spelled by @ref spelled_type_name, comma-separated */
+consteval std::string spelled_list(std::vector<meta::info> const& arguments)
+{
+  std::string list;
+  for(auto a : arguments)
+  {
+    list += list.empty() ? "" : ",";
+    list += meta::is_type(a) ? spelled_type_name(a)
+                             : without_padding(std::string{meta::display_string_of(a)});
+  }
+  return list;
+}
+
+/** @brief the class template @p R is a specialization of, with its scope */
+consteval std::string template_name_of(meta::info R)
+{
+  const auto        scope = meta::parent_of(R);
+  const std::string name{meta::identifier_of(meta::template_of(R))};
+  if(meta::is_type(scope))
+  {
+    return spelled_type_name(scope) + "::" + name;
+  }
+  return meta::has_identifier(scope) ? std::string{meta::display_string_of(scope)} + "::" + name
+                                     : name;
+}
+
+/** @brief the type @p R spelled with moc's normalization, qualifiers kept
+ *
+ * Rebuilt from the reflection, because `display_string_of` answers
+ * `long long unsigned int` where moc writes `qulonglong`. An alias is gone by
+ * then, so `qint64` reads `qlonglong`. The `QFlags` aliases are the exception,
+ * found again by @ref flags_alias_name_of.
+ */
+consteval std::string spelled_type_name(meta::info R)
+{
+  const auto T = meta::dealias(R);
+  if(auto builtin = builtin_type_name_of(T); not builtin.empty())
+  {
+    return builtin;
+  }
+  if(meta::is_lvalue_reference_type(T))
+  {
+    return spelled_type_name(meta::remove_reference(T)) + "&";
+  }
+  if(meta::is_rvalue_reference_type(T))
+  {
+    return spelled_type_name(meta::remove_reference(T)) + "&&";
+  }
+  if(meta::is_const_type(T) and not meta::is_array_type(T))
+  {
+    const auto bare = meta::remove_const(T);
+    return meta::is_pointer_type(bare) ? spelled_type_name(bare) + "const"
+                                       : "const " + spelled_type_name(bare);
+  }
+  if(meta::is_volatile_type(T) and not meta::is_array_type(T))
+  {
+    const auto bare = meta::remove_volatile(T);
+    return meta::is_pointer_type(bare) ? spelled_type_name(bare) + "volatile"
+                                       : "volatile " + spelled_type_name(bare);
+  }
+  if(meta::is_pointer_type(T) and not meta::is_function_type(meta::remove_pointer(T))
+     and not meta::is_array_type(meta::remove_pointer(T)))
+  {
+    return spelled_type_name(meta::remove_pointer(T)) + "*";
+  }
+
+  const std::string displayed{meta::display_string_of(T)};
+  if(meta::is_function_type(T) and displayed.ends_with(')') and not displayed.contains("..."))
+  {
+    return spelled_type_name(meta::return_type_of(T)) + "("
+         + spelled_list(meta::parameters_of(T)) + ")";
+  }
+  if(auto flags = flags_alias_name_of(T); not flags.empty())
+  {
+    return flags;
+  }
+  if(meta::has_template_arguments(T))
+  {
+    return template_name_of(T) + "<" + spelled_list(written_arguments_of(T)) + ">";
+  }
+  if(meta::is_class_type(T) and meta::has_identifier(T) and meta::is_type(meta::parent_of(T)))
+  {
+    return spelled_type_name(meta::parent_of(T)) + "::" + std::string{meta::identifier_of(T)};
+  }
+  return without_padding(displayed);
+}
+
+/** @brief the type name moc would emit for a value, a parameter or a property of type @p R
+ *
+ * A reference and a top-level `const` are dropped, since the metacall stores
+ * the value. moc keeps the reference of a `T&` parameter.
+ */
+consteval std::string normalized_type_name(meta::info R)
+{
+  return spelled_type_name(normalized_type_of(R));
 }
 
 /** @brief whether @p R names an enumeration or a `QFlags` specialization */
