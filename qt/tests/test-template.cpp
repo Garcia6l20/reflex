@@ -4,6 +4,7 @@
 
 #include <QtCore/QMetaMethod>
 #include <QtCore/QMetaProperty>
+#include <QtCore/QMetaType>
 #include <QtCore/QString>
 #include <QtCore/QVariant>
 
@@ -49,6 +50,12 @@ template <typename T, int N> struct fixed : qt::gadget<fixed<T, N>>
   {
     return N;
   }
+};
+
+template <typename A, typename B> struct duo : qt::gadget<duo<A, B>>
+{
+  [[= qt::prop{}]] A first{};
+  [[= qt::prop{}]] B second{};
 };
 
 struct int_stack : qt::object<int_stack, stack<int>>
@@ -138,6 +145,20 @@ TEST_CASE("a gadget template takes non-type parameters")
   const auto value = mo.property(mo.indexOfProperty("value"));
   REQUIRE(value.writeOnGadget(&f, 2.5));
   CHECK(f.value == 2.5);
+}
+
+TEST_CASE("a gadget template registers under the name Qt looks it up by")
+{
+  const auto check_lookup = [](QMetaType type, std::string_view name)
+  {
+    CHECK(std::string_view{type.name()} == name);
+    const int id = type.id();
+    CHECK(id >= QMetaType::User);
+    CHECK(QMetaType::fromName(type.name()).id() == id);
+  };
+
+  check_lookup(QMetaType::fromType<duo<int, unsigned>>(), "duo<int,uint>");
+  check_lookup(QMetaType::fromType<fixed<double, 4>>(), "fixed<double,4>");
 }
 
 TEST_CASE("a plain class inherits a template instantiation")

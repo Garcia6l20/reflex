@@ -131,9 +131,10 @@ struct QMetaTypeId<Super>
     {
       return id;
     }
-    const auto name  = reflex::meta::display_string_of(^^Super);
-    const int  newId = qRegisterNormalizedMetaType<Super>(
-        QByteArray(name.data(), qsizetype(name.size())));
+    const auto       name = reflex::meta::display_string_of(^^Super);
+    const QByteArray raw(name.data(), qsizetype(name.size()));
+    const int        newId =
+        qRegisterNormalizedMetaType<Super>(QMetaObject::normalizedType(raw.constData()));
     metatype_id.storeRelease(newId);
     return newId;
   }
