@@ -146,6 +146,7 @@ static_assert(sizeof(one_signal) == sizeof(no_signal) + sizeof(void*),
               "a signal costs one pointer");
 static_assert(sizeof(two_signals) == sizeof(no_signal) + 2 * sizeof(void*));
 static_assert(not std::is_default_constructible_v<decltype(one_signal::only)>);
+static_assert(not std::is_copy_constructible_v<decltype(one_signal::only)>);
 
 struct spread : reflex::qt::object<spread>
 {
