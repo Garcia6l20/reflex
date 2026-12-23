@@ -55,6 +55,12 @@ struct plain
   int x = 0;
 };
 
+template <typename A, typename B> struct duo
+{
+  [[= qt::prop{}]] A first{};
+  [[= qt::prop{}]] B second{};
+};
+
 struct signalling
 {
   qtd::signal_decl<signalling, int> beeped{nullptr};
@@ -64,6 +70,7 @@ struct signalling
 consteval
 {
   qt::make_gadget(^^adopt_test::point);
+  qt::make_gadget(^^adopt_test::duo<int, unsigned>);
 }
 
 using namespace adopt_test;
@@ -137,6 +144,19 @@ TEST_CASE("Qt sees an adopted struct as a gadget carrying its metaobject")
 
   CHECK(QMetaType::fromType<twin>().flags().testFlag(QMetaType::IsGadget));
   CHECK(not QMetaType::fromType<plain>().flags().testFlag(QMetaType::IsGadget));
+}
+
+TEST_CASE("an adopted type registers under the name Qt looks it up by")
+{
+  const QMetaType pair = QMetaType::fromType<duo<int, unsigned>>();
+  CHECK(std::string{pair.name()} == "adopt_test::duo<int,uint>");
+  const int pair_id = pair.id();
+  CHECK(pair_id >= QMetaType::User);
+  CHECK(QMetaType::fromName(pair.name()).id() == pair_id);
+
+  const QMetaType plain_name = QMetaType::fromType<point>();
+  const int       point_id   = plain_name.id();
+  CHECK(QMetaType::fromName("adopt_test::point").id() == point_id);
 }
 
 TEST_CASE("an adopted struct crosses a QVariant unchanged")
