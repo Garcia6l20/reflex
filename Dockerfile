@@ -2,7 +2,7 @@
 #
 # Mirrors .github/workflows/main.yaml, plus the Qt packages reflex.qt needs.
 # The Qt version is whatever Ubuntu ships, 6.10.2 today. reflex.qt static_asserts
-# on 6.10.x and 6.11.x, both measured; another version fails the build on purpose,
+# on 6.10.x to 6.12.x, all measured; another version fails the build on purpose,
 # and `pcons REFLEX_QT_ALLOW_UNTESTED_QT=true` is the way past it.
 #
 #   docker build -t reflex-ci .
