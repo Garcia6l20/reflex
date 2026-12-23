@@ -87,7 +87,7 @@ consteval bool is_adopted(meta::info T)
 /** @brief Publishes the class @p T to Qt as a gadget.
  *
  * @throws std::meta::exception when @p T is not a complete class type, or when
- *         it already derives `qt::gadget`, which publishes it already.
+ *         it derives a reflex.qt class or a `QObject`.
  */
 consteval void make_gadget(meta::info T)
 {
@@ -96,10 +96,7 @@ consteval void make_gadget(meta::info T)
                     std::string{meta::display_string_of(T)}
                         + " is not a complete class type and cannot be adopted as a gadget",
                     T);
-  REFLEX_META_CHECK(not meta::is_subclass_of(T, ^^qt::gadget, meta::access_context::unchecked()),
-                    std::string{meta::display_string_of(T)}
-                        + " already derives reflex::qt::gadget and is published to Qt already",
-                    T);
+  detail::check_adoptable(T, "make_gadget");
   detail::mark_adopted(T);
 }
 

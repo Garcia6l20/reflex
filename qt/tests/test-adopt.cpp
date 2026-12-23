@@ -105,6 +105,30 @@ struct [[= qt::publish]] redundant_object : qt::object<redundant_object>
 {
 };
 
+struct inherited_object : qt::object<inherited_object>
+{
+  [[= qt::prop{}]] int a = 0;
+};
+
+struct [[= qt::publish]] over_object : inherited_object
+{
+  [[= qt::prop{}]] int b = 0;
+};
+
+struct [[= qt::publish]] over_gadget : twin
+{
+  [[= qt::prop{}]] int b = 0;
+};
+
+struct unmarked_over_gadget : twin
+{
+};
+
+struct [[= qt::publish]] over_qobject : QObject
+{
+  [[= qt::prop{}]] int b = 0;
+};
+
 struct signalling
 {
   qtd::signal_decl<signalling, int> beeped{nullptr};
@@ -202,14 +226,30 @@ TEST_CASE("the annotation publishes the class it is written on and no other")
   CHECK(not QMetaType::fromType<inheriting>().flags().testFlag(QMetaType::IsGadget));
 }
 
-TEST_CASE("the annotation on a class deriving a reflex.qt base is rejected")
+TEST_CASE("the annotation on a class a base already decides for is rejected")
 {
   consteval
   {
-    REFLEX_CONSTEVAL_THROWS_WITH("adopt_test::redundant carries qt::publish and derives",
-                                 qtd::is_annotated_gadget(^^redundant));
-    REFLEX_CONSTEVAL_THROWS_WITH("adopt_test::redundant_object carries qt::publish and derives",
-                                 qtd::validate_publish(^^redundant_object));
+    REFLEX_CONSTEVAL_THROWS_WITH(
+        "adopt_test::redundant derives reflex::qt::gadget or reflex::qt::object and is published "
+        "already; drop qt::publish",
+        qtd::is_annotated_gadget(^^redundant));
+    REFLEX_CONSTEVAL_THROWS_WITH(
+        "adopt_test::redundant_object derives reflex::qt::gadget or reflex::qt::object and is "
+        "published already; drop qt::publish",
+        qtd::published_enums<redundant_object>());
+    REFLEX_CONSTEVAL_THROWS_WITH(
+        "derive reflex::qt::object<adopt_test::over_object, adopt_test::inherited_object> instead",
+        qtd::published_enums<over_object>());
+    REFLEX_CONSTEVAL_THROWS_WITH(
+        "adopt_test::over_gadget derives the gadget adopt_test::twin, which qt::publish cannot "
+        "publish it over, since a gadget does not extend another; hold the adopt_test::twin in a "
+        "property instead",
+        qtd::is_annotated_gadget(^^over_gadget));
+    REFLEX_CONSTEVAL_THROWS_WITH(
+        "adopt_test::over_qobject derives the QObject class QObject, which qt::publish cannot "
+        "publish it over; derive reflex::qt::object<adopt_test::over_qobject, QObject> instead",
+        qtd::is_annotated_gadget(^^over_qobject));
   }
 }
 
@@ -304,7 +344,10 @@ TEST_CASE("adopting something that is already a reflex.qt class is rejected")
 {
   consteval
   {
-    REFLEX_CONSTEVAL_THROWS_WITH("already derives reflex::qt::gadget", qt::make_gadget(^^twin));
+    REFLEX_CONSTEVAL_THROWS_WITH("is published already; drop make_gadget",
+                                 qt::make_gadget(^^twin));
+    REFLEX_CONSTEVAL_THROWS_WITH("derives the gadget adopt_test::twin, which make_gadget cannot",
+                                 qt::make_gadget(^^unmarked_over_gadget));
     REFLEX_CONSTEVAL_THROWS_WITH("is not a complete class type", qt::make_gadget(^^int));
   }
 }

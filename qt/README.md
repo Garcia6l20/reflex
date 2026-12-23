@@ -435,9 +435,19 @@ struct [[= qt::publish]] vec2
 the two apart: the same property and method tables, `QMetaType::IsGadget`, `QVariant`, the
 metatypes document, QML value types. What it does not carry is the base, so `vec2{3, 4}`
 braces flat where the CRTP spelling needs `vec2{{}, 3, 4}`. A class template takes the
-annotation too, and every instantiation is then a gadget of its own. A struct deriving an
-annotated one is not published by it, and a class deriving `qt::gadget` or `qt::object` is
-published already, so the annotation on one is a compile error.
+annotation too, and every instantiation is then a gadget of its own.
+
+The annotation publishes the class it is written on. A struct deriving an annotated one is not
+published by it, and when it carries its own annotation it publishes its own members and not
+the inherited ones. Three classes cannot carry it, and the error says what to write instead:
+
+- one that names itself in `qt::gadget` or `qt::object`, which is published already
+- one that derives a `QObject`, reflex or not: write `qt::object<widget, base>`
+- one that derives a gadget: hold the base in a property
+
+The error comes when something asks about the class, such as `meta_object_of`, `QVariant` or a
+`REFLEX_QT_MODULE`. Calling only `metaObject()` on a class deriving a `qt::object` class asks
+nothing, and answers the base's metaobject.
 
 The metaobject lives outside the class, since nothing can add a member to one from outside:
 
@@ -633,7 +643,9 @@ private:
   what moc gives an enumeration without `Q_ENUM`.
 - An unnamed enumeration is never published, since Qt looks one up by name.
 - `qt::publish` on an unnamed enumeration, or on an alias over an enumeration of another
-  class, and both annotations on one member, are compile errors.
+  class, and both annotations on one member, are compile errors. So is either annotation on a
+  data member or a member function. An alias over a template other than `QFlags` is not looked
+  at, and an annotation on it does nothing.
 
 ---
 
@@ -925,9 +937,9 @@ document or nowhere.
   mark, whatever the access. This publishes every public nested enumeration and every public
   `QFlags` alias over one, minus `qt::skip` and plus `qt::publish`, so a class with a flag
   alias gets one more descriptor than moc emits for the same shape, and
-  `QMetaObject::enumeratorCount()` reads the difference. moc can emit the same pair: `Q_DECLARE_FLAGS(Options, Option)` plus `Q_ENUM(Option)`
-  plus `Q_FLAG(Options)` gets it there, measured. Only the alias spelling loses
-  it - `Q_ENUM(E)` and `Q_FLAG(QFlags<E>)` over a `using` alias yields a single descriptor
+  `QMetaObject::enumeratorCount()` reads the difference. moc can emit the same pair:
+  `Q_DECLARE_FLAGS(Options, Option)` plus `Q_ENUM(Option)` plus `Q_FLAG(Options)` gets it
+  there, measured. Only the alias spelling loses it - `Q_ENUM(E)` and `Q_FLAG(QFlags<E>)` over a `using` alias yields a single descriptor
   and drops the flag entry.
 - **Signal parameter names.** Empty, where moc has them. See
   [Not supported yet](#not-supported-yet).

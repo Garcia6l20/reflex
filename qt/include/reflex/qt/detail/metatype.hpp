@@ -76,6 +76,22 @@ consteval std::string qualified_name_of(meta::info R)
   return std::string{meta::display_string_of(scope)} + "::" + std::string{meta::identifier_of(R)};
 }
 
+/** @brief the unqualified name of the class @p R, template arguments included
+ *
+ * `identifier_of` throws on a template specialization, which has no identifier
+ * of its own.
+ */
+consteval std::string class_name_of(meta::info R)
+{
+  if(meta::has_identifier(R))
+  {
+    return std::string{meta::identifier_of(R)};
+  }
+  const std::string name{meta::display_string_of(R)};
+  const std::string scope = std::string{meta::display_string_of(meta::parent_of(R))} + "::";
+  return name.starts_with(scope) ? name.substr(scope.size()) : name;
+}
+
 /** @brief the alias the `QFlags` specialization @p R is declared as
  *
  * moc echoes the alias the author wrote, and `type_of` on a data member answers

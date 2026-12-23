@@ -140,7 +140,7 @@ consteval auto required_timer_member_of(meta::info Super, meta::info handler) ->
 {
   const auto m = timer_member_of(Super, handler);
   REFLEX_META_CHECK(m != meta::null,
-                    "no timer member of " + std::string{identifier_of(Super)} + " declares "
+                    "no timer member of " + class_name_of(Super) + " declares "
                         + std::string{display_string_of(handler)}
                         + "; add a timer<^^handler> data member",
                     handler);
