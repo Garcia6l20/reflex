@@ -98,11 +98,6 @@ consteval uint moc_method_flag_of(method_kind kind)
   return QtMocConstants::MethodMethod;
 }
 
-consteval std::string notifier_name_of(meta::info Property)
-{
-  return std::string{identifier_of(Property)} + "Changed";
-}
-
 /** @brief one `QMetaEnum` a class publishes
  *
  * `type` names the entry: the enumeration itself, or the member alias of a
@@ -124,7 +119,7 @@ struct enum_entry
  */
 consteval bool check_method_parameters(meta::info Member)
 {
-  const std::string owner{display_string_of(parent_of(Member))};
+  const std::string owner = class_name_of(parent_of(Member));
   for(auto parameter : parameters_of(call_function_of(Member)))
   {
     const auto        taken = meta::dealias(type_of(parameter));
@@ -213,7 +208,7 @@ consteval bool validate_gadget_members(meta::info Super)
   for(auto m : meta::nonstatic_data_members_of(Super, meta::access_context::unchecked()))
   {
     REFLEX_META_CHECK(
-        not meta::is_template_instance_of(dealias(remove_const(type_of(m))), ^^signal_decl),
+        not is_signal(m),
         "the signal " + std::string{identifier_of(m)} + " is declared on the gadget "
             + class_name_of(Super)
             + ", which is not a QObject and has no QMetaObject::activate to emit it; derive from "
@@ -274,8 +269,7 @@ template <typename Tag, typename Super> struct meta_strings
       return reachable(define_static_array(
           meta::nonstatic_data_members_of(^^Super, meta::access_context::unchecked())
           | std::views::filter([](meta::info m) {
-              return meta::is_template_instance_of(dealias(remove_const(type_of(m))),
-                                                   ^^detail::signal_decl);
+              return is_signal(m);
             })));
     }
     else

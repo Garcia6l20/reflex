@@ -393,8 +393,9 @@ struct scaled : qt::object<scaled>
   `QStringView` do for a `QString`, `QString&&` does not. It replaces the assignment.
 - A **listener** runs after a change, before the notify signal. It is callable with the
   value, `void onRawChanged(int value)`, or with no argument, and one that could take
-  either gets the value. For a write-only property there is no value to take. It needs a
-  property that notifies.
+  either gets the value. For a write-only property there is no value to take. A listener
+  is allowed wherever something can change the property, `.notify = false` included, and
+  is a compile error on a constant one or a read-only one with no resetter.
 - A **resetter** is callable with no argument, see [below](#resetting).
 
 Defaulted trailing arguments are fine, and so is a static member function. There is one
@@ -470,6 +471,8 @@ void applied()
 ```
 
 A property with [a signal of your own](#a-signal-of-your-own) emits that signal instead.
+In a derived class, name the class that declares the property:
+`motor::propertyChanged<"speed">`.
 
 ### Naming conventions
 
@@ -509,7 +512,6 @@ over a name.
 - A name whose overloads can none of them be called is a compile error listing them.
 - Only what the property uses is looked for: a read-only one ignores its `setP1`, a
   write-only one its `getP1`.
-- `onP1Changed()` runs on a `.notify = false` property too.
 
 ### Timers
 

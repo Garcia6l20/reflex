@@ -457,6 +457,30 @@ struct settled : reflex::qt::object<settled>
   mutable int quiet_reads = 0;
 };
 
+struct silent_listener : reflex::qt::object<silent_listener>
+{
+  [[= prop{.notify = false}]] int p1    = 0;
+  [[= prop{.write = false}]] int  count = 3;
+
+  [[= listener<^^p1>]] void onP1Changed(int value)
+  {
+    heard = value;
+  }
+
+  [[= resetter<^^count>]] void clear()
+  {
+    count = 0;
+  }
+
+  [[= listener<^^count>]] void onCount()
+  {
+    ++cleared;
+  }
+
+  int heard   = 0;
+  int cleared = 0;
+};
+
 struct listening : reflex::qt::object<listening>
 {
   [[= prop{}]] int              level  = 0;
@@ -812,9 +836,17 @@ struct mismatched_getter : reflex::qt::object<mismatched_getter>
   }
 };
 
-struct listening_to_nothing : reflex::qt::object<listening_to_nothing>
+struct listening_to_a_constant : reflex::qt::object<listening_to_a_constant>
 {
-  [[= prop{.notify = false}]] int p1 = 0;
+  [[= prop{.constant = true}]] int p1 = 0;
+
+  [[= listener<^^p1>]] void onP1Changed()
+  {}
+};
+
+struct listening_to_a_read_only : reflex::qt::object<listening_to_a_read_only>
+{
+  [[= prop{.write = false}]] int p1 = 0;
 
   [[= listener<^^p1>]] void onP1Changed()
   {}
@@ -1218,9 +1250,11 @@ TEST_CASE("a property or accessor that cannot be honoured is rejected at compile
                                  qtd::validate_properties(^^bad::mismatched_setter));
     REFLEX_CONSTEVAL_THROWS_WITH("the getter getP1 must return int, the type of p1",
                                  qtd::validate_properties(^^bad::mismatched_getter));
-    REFLEX_CONSTEVAL_THROWS_WITH("the listener onP1Changed needs p1 to notify; drop its "
-                                 ".notify = false",
-                                 qtd::validate_properties(^^bad::listening_to_nothing));
+    REFLEX_CONSTEVAL_NOTHROW(qtd::validate_properties(^^silent_listener));
+    REFLEX_CONSTEVAL_THROWS_WITH("the listener onP1Changed can never run: nothing changes p1",
+                                 qtd::validate_properties(^^bad::listening_to_a_constant));
+    REFLEX_CONSTEVAL_THROWS_WITH("the listener onP1Changed can never run: nothing changes p1",
+                                 qtd::validate_properties(^^bad::listening_to_a_read_only));
     REFLEX_CONSTEVAL_THROWS_WITH("the property p1 is neither readable nor writable; set .read or "
                                  ".write",
                                  qtd::validate_properties(^^bad::neither_readable_nor_writable));
@@ -1338,18 +1372,18 @@ TEST_CASE("a move-only property without the accessor it needs is rejected by nam
     REFLEX_CONSTEVAL_NOTHROW(qtd::validate_properties(^^owning));
 
     REFLEX_CONSTEVAL_THROWS_WITH(
-        "cannot be copied out of the member p1 of bad::move_only; give it a getter, or hold a "
+        "cannot be copied out of the member p1 of move_only; give it a getter, or hold a "
         "std::shared_ptr",
         qtd::validate_properties(^^bad::move_only));
     REFLEX_CONSTEVAL_THROWS_WITH(
-        "cannot be copied out of the member p1 of bad::const_move_only; give it a getter",
+        "cannot be copied out of the member p1 of const_move_only; give it a getter",
         qtd::validate_properties(^^bad::const_move_only));
     REFLEX_CONSTEVAL_THROWS_WITH(
-        "cannot be copied into the member p1 of bad::move_only_without_setter; give it a setter, "
+        "cannot be copied into the member p1 of move_only_without_setter; give it a setter, "
         "declare it .write = false, or hold a std::shared_ptr",
         qtd::validate_properties(^^bad::move_only_without_setter));
     REFLEX_CONSTEVAL_THROWS_WITH(
-        "cannot be copied into the member p1 of bad::move_only_write_only; give it a setter",
+        "cannot be copied into the member p1 of move_only_write_only; give it a setter",
         qtd::validate_properties(^^bad::move_only_write_only));
   }
 }
@@ -1385,6 +1419,9 @@ TEST_CASE("a property query the class cannot answer is rejected at compile time"
     REFLEX_CONSTEVAL_THROWS_WITH("the property bare is a const member and publishes no notify "
                                  "signal",
                                  qtd::check_notifying(^^immutable::bare));
+    REFLEX_CONSTEVAL_THROWS_WITH("the property open of driving is declared by locked; write "
+                                 "locked::propertyChanged<\"open\">",
+                                 qtd::required_property_named(^^driving, "open"));
     REFLEX_CONSTEVAL_THROWS_WITH("accessed declares no property named nope",
                                  qtd::required_property_named(^^accessed, "nope"));
     REFLEX_CONSTEVAL_THROWS_WITH("accessed and its bases declare no member named nope",
@@ -1754,7 +1791,7 @@ TEST_CASE("a notifier that cannot be honoured is rejected by name")
     REFLEX_CONSTEVAL_NOTHROW(qtd::validate_properties(^^redeclaring));
     REFLEX_CONSTEVAL_NOTHROW(qtd::validate_properties(^^reusing_a_silent_name));
     REFLEX_CONSTEVAL_THROWS_WITH("the property value is notified by the declared signal told; "
-                                 "connect to that signal",
+                                 "connect to it, or emit it, instead",
                                  qtd::check_notifying(^^noted::value));
   }
 }
@@ -2226,6 +2263,15 @@ TEST_CASE("a listener takes the value a read answers after the change")
 
   l.set(l.sink, 7);
   CHECK(l.sunk == -1);
+}
+
+TEST_CASE("a listener runs wherever something can change the property")
+{
+  silent_listener s;
+  s.set(s.p1, 4);
+  CHECK(s.heard == 4);
+  s.reset(s.count);
+  CHECK(s.cleared == 1);
 }
 
 TEST_CASE("the convention finds a listener taking the value, and prefers it")

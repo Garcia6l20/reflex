@@ -188,6 +188,9 @@ public:
   {
   }
 
+  signal_decl(signal_decl const&)            = delete("a copy of a signal would reach nobody");
+  signal_decl& operator=(signal_decl const&) = delete("a copy of a signal would reach nobody");
+
   template <typename... CallArgs>
     requires(sizeof...(CallArgs) <= argument_count and sizeof...(CallArgs) >= required_count)
   void operator()(CallArgs&&... args)
