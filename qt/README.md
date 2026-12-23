@@ -392,10 +392,11 @@ struct scaled : qt::object<scaled>
 - A **setter** is callable with one lvalue of the property's type: `QString const&` and
   `QStringView` do for a `QString`, `QString&&` does not. It replaces the assignment.
 - A **listener** runs after a change, before the notify signal. It is callable with the
-  value, `void onRawChanged(int value)`, or with no argument, and one that could take
-  either gets the value. For a write-only property there is no value to take. A listener
-  is allowed wherever something can change the property, `.notify = false` included, and
-  is a compile error on a constant one or a read-only one with no resetter.
+  value, `void onRawChanged(int value)`, or with no argument. One that could take either
+  gets the value when its parameter has exactly the property's type. For a write-only
+  property there is no value to take. A listener is allowed wherever something can change
+  the property, `.notify = false` included, and is a compile error on a constant one or a
+  read-only one with no resetter.
 - A **resetter** is callable with no argument, see [below](#resetting).
 
 Defaulted trailing arguments are fine, and so is a static member function. There is one

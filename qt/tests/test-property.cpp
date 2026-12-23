@@ -457,6 +457,36 @@ struct settled : reflex::qt::object<settled>
   mutable int quiet_reads = 0;
 };
 
+
+struct sharing_accessors : reflex::qt::object<sharing_accessors>
+{
+  [[= prop{}]] int     x    = 0;
+  [[= prop{}]] int     y    = 0;
+  [[= prop{}]] QString name;
+  [[= prop{}]] int     flag = 0;
+
+  [[= listener<^^x>, = listener<^^y>, = listener<^^name>]] void onAny()
+  {
+    ++any;
+  }
+
+  [[= listener<^^flag>]] void onFlag(bool force = false)
+  {
+    forced = force;
+    ++flags;
+  }
+
+  [[= resetter<^^x>, = resetter<^^y>]] void clear()
+  {
+    x = 0;
+    y = 0;
+  }
+
+  int  any    = 0;
+  int  flags  = 0;
+  bool forced = true;
+};
+
 struct silent_listener : reflex::qt::object<silent_listener>
 {
   [[= prop{.notify = false}]] int p1    = 0;
@@ -956,6 +986,37 @@ struct[[= reflex::qt::naming::qt_style]] listener_with_argument
   {}
 };
 
+struct getter_of_two : reflex::qt::object<getter_of_two>
+{
+  [[= prop{}]] int p1 = 0;
+  [[= prop{}]] int p2 = 0;
+
+  [[= getter<^^p1>, = getter<^^p2>]] int read() const
+  {
+    return p1;
+  }
+};
+
+struct setter_of_two : reflex::qt::object<setter_of_two>
+{
+  [[= prop{}]] int p1 = 0;
+  [[= prop{}]] int p2 = 0;
+
+  [[= setter<^^p1>, = setter<^^p2>]] void write(int value)
+  {
+    p1 = value;
+  }
+};
+
+struct listener_of_two_types : reflex::qt::object<listener_of_two_types>
+{
+  [[= prop{}]] int     p1 = 0;
+  [[= prop{}]] QString p2;
+
+  [[= listener<^^p1>, = listener<^^p2>]] void onAny(int)
+  {}
+};
+
 struct listener_of_another_type : reflex::qt::object<listener_of_another_type>
 {
   [[= prop{}]] int p1 = 0;
@@ -1307,6 +1368,14 @@ TEST_CASE("a conventional accessor that cannot be called is rejected by name")
                                  qtd::validate_properties(^^bad::annotated_read_only));
     REFLEX_CONSTEVAL_THROWS_WITH("the property p1 of listener_with_argument has no usable listener",
                                  qtd::validate_properties(^^bad::listener_with_argument));
+    REFLEX_CONSTEVAL_THROWS_WITH("the getter read names both p1 and p2, and cannot tell which one "
+                                 "it is called for; write one getter per property",
+                                 qtd::validate_properties(^^bad::getter_of_two));
+    REFLEX_CONSTEVAL_THROWS_WITH("the setter write names both p1 and p2",
+                                 qtd::validate_properties(^^bad::setter_of_two));
+    REFLEX_CONSTEVAL_THROWS_WITH("the listener onAny must be callable with no argument or with one "
+                                 "QString, the value of p2",
+                                 qtd::validate_properties(^^bad::listener_of_two_types));
     REFLEX_CONSTEVAL_THROWS_WITH("the listener onP1 must be callable with no argument or with one "
                                  "int, the value of p1",
                                  qtd::validate_properties(^^bad::listener_of_another_type));
@@ -2263,6 +2332,30 @@ TEST_CASE("a listener takes the value a read answers after the change")
 
   l.set(l.sink, 7);
   CHECK(l.sunk == -1);
+}
+
+TEST_CASE("one function listens to several properties and resets several")
+{
+  sharing_accessors s;
+  s.set(s.x, 1);
+  s.set(s.y, 1);
+  s.set(s.name, "n");
+  CHECK(s.any == 3);
+
+  const QMetaObject& mo = sharing_accessors::staticMetaObject;
+  CHECK(mo.property(mo.indexOfProperty("x")).isResettable());
+  CHECK(mo.property(mo.indexOfProperty("y")).isResettable());
+  s.reset(s.y);
+  CHECK(s.y == 0);
+  CHECK(s.any == 4);
+}
+
+TEST_CASE("a listener's unrelated default argument is left alone")
+{
+  sharing_accessors s;
+  s.set(s.flag, 4);
+  CHECK(s.flags == 1);
+  CHECK_FALSE(s.forced);
 }
 
 TEST_CASE("a listener runs wherever something can change the property")

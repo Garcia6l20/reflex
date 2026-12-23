@@ -218,6 +218,21 @@ TEST_CASE("an emission converts its arguments as a call does")
   CHECK(measured == 3.0);
 }
 
+TEST_CASE("an omitted default outlives a slot that deletes the sender")
+{
+  auto*     doomed = new converting_emitter;
+  qsizetype length = 0;
+  QObject::connect(doomed,
+                   &converting_emitter::noted,
+                   [&length, doomed](int, QString const& s)
+                   {
+                     delete doomed;
+                     length = s.size();
+                   });
+  doomed->noted(1);
+  CHECK(length == QStringLiteral("a default on the heap").size());
+}
+
 TEST_CASE("two empty signals next to each other emit separately")
 {
   two_signals s;

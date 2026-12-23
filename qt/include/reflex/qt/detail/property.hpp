@@ -592,12 +592,20 @@ consteval bool converts_between(meta::info from, meta::info to)
 
 /** @brief whether the listener @p fn is passed the value of a property of type @p type
  *
+ * One callable with nothing as well is passed the value only as exactly @p type:
+ * `onCountChanged(bool force = false)` has another use for its argument.
+ *
  * @p type is `meta::null` for a write-only property, which has none to pass.
  */
 consteval bool listens_to_value(meta::info fn, meta::info type)
 {
-  return type != meta::null and callable_with(fn, 1)
-     and converts_between(meta::add_lvalue_reference(type), meta::parameter_types_of(fn).front());
+  if(type == meta::null or not callable_with(fn, 1))
+  {
+    return false;
+  }
+  const auto taken = meta::parameter_types_of(fn).front();
+  return converts_between(meta::add_lvalue_reference(type), taken)
+     and (not callable_with(fn, 0) or dealias(meta::remove_cvref(taken)) == dealias(type));
 }
 
 /** @brief the type of @p Property as its @p Accessor meets it, see @ref listens_to_value */
@@ -671,7 +679,6 @@ consteval auto scan_accessors(meta::info Super, meta::info Accessor) -> std::vec
     for(auto a : meta::annotations_of_with(fn.member, Accessor))
     {
       found.push_back({fn.member, extract<meta::info>(template_arguments_of(type_of(a))[0])});
-      break;
     }
   }
   return found;
@@ -891,6 +898,18 @@ template <meta::info Accessor> consteval void check_accessors_of(meta::info Supe
                       "the property " + std::string{identifier_of(p)} + " already has a " + noun
                           + ", " + meta::spelling_of(first) + "; keep one",
                       fn);
+    if constexpr(Accessor == ^^getter_t or Accessor == ^^setter_t)
+    {
+      for(auto const& other : annotated_accessors_of(Super, Accessor))
+      {
+        REFLEX_META_CHECK(other.member != fn or other.property == p,
+                          "the " + named + " names both " + std::string{identifier_of(p)} + " and "
+                              + std::string{identifier_of(other.property)}
+                              + ", and cannot tell which one it is called for; write one " + noun
+                              + " per property",
+                          fn);
+      }
+    }
     REFLEX_META_CHECK(Accessor == ^^getter_t or not meta::is_const_type(type_of(p)),
                       "the " + named + " names " + std::string{identifier_of(p)}
                           + ", which is a const member and never changes; drop the " + noun
