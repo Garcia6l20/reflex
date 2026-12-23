@@ -703,6 +703,16 @@ consteval bool check_settable(meta::info Super, meta::info type)
   return true;
 }
 
+/** @brief rejects a `set` through a `const` object */
+consteval bool check_mutable(meta::info Super, bool is_const)
+{
+  REFLEX_META_CHECK(not is_const,
+                    "set() was called on a const " + class_name_of(Super)
+                        + "; a property is written through a non-const object",
+                    Super);
+  return true;
+}
+
 /** @brief rejects a `connect` on a member no notifying property of @p Super has the type of */
 consteval bool check_observable(meta::info Super, meta::info type)
 {
@@ -713,6 +723,17 @@ consteval bool check_observable(meta::info Super, meta::info type)
     {
       return true;
     }
+  }
+  for(auto p : meta::nonstatic_data_members_annotated_with(
+          Super, ^^prop, meta::access_context::unchecked()))
+  {
+    REFLEX_META_CHECK(not property_spec_of(p).constant
+                          or dealias(property_type_of(p)) != dealias(meta::remove_const(type)),
+                      class_name_of(Super) + " has no notifying property of type "
+                          + std::string{display_string_of(dealias(property_type_of(p)))} + ", and "
+                          + std::string{identifier_of(p)}
+                          + " is constant: it never changes and has no notify signal",
+                      p);
   }
   REFLEX_META_ERROR(class_name_of(Super) + " has no property of type "
                         + std::string{display_string_of(dealias(type))}

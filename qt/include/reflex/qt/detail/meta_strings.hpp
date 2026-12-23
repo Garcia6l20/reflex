@@ -139,6 +139,53 @@ consteval bool check_method_parameters(meta::info Member)
   return true;
 }
 
+/** @brief whether `connect` finds @p Member of @p Super by its offset */
+consteval bool matched_by_offset(meta::info Member)
+{
+  return meta::is_template_instance_of(dealias(remove_const(type_of(Member))), ^^signal_decl)
+      or (meta::has_annotation(Member, ^^qt::prop) and notifier_carries_value(Member));
+}
+
+/** @brief rejects two members of @p Super that `connect` cannot tell apart
+ *
+ * A pointer to data member reaches Qt as an offset and nothing else. An empty
+ * `[[no_unique_address]]` member can share the one of a signal or a property,
+ * and the slot then reads an argument of the wrong type. A member of a type
+ * `connect` refuses does no harm.
+ */
+consteval bool check_offsets(meta::info Super)
+{
+  const auto members =
+      meta::nonstatic_data_members_of(Super, meta::access_context::unchecked());
+  const auto connectable = [&](meta::info m)
+  {
+    return std::ranges::any_of(members,
+                               [&](meta::info other)
+                               {
+                                 return matched_by_offset(other)
+                                    and dealias(type_of(other)) == dealias(type_of(m));
+                               });
+  };
+
+  for(auto m : members)
+  {
+    if(not matched_by_offset(m))
+    {
+      continue;
+    }
+    for(auto other : members)
+    {
+      REFLEX_META_CHECK(other == m or offset_of(other) != offset_of(m) or not connectable(other),
+                        std::string{display_string_of(m)} + " and "
+                            + std::string{display_string_of(other)}
+                            + " share an address, which connect cannot tell apart; drop "
+                              "[[no_unique_address]]",
+                        m);
+    }
+  }
+  return true;
+}
+
 /** @brief the enumerations @p Super publishes, in declaration order
  *
  * @throws std::meta::exception when an annotation of @p Super or of one of its
@@ -308,6 +355,7 @@ template <typename Tag, typename Super> struct meta_strings
     }
     if constexpr(is_object)
     {
+      check_offsets(^^Super);
       for(auto p : properties)
       {
         if(property_spec_of(p).notifying())

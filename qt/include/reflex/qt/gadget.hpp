@@ -74,36 +74,47 @@ public:
    * property is found by the member's type at compile time and by its address
    * at run time.
    *
-   * A member whose type no writable property has is a compile error. One that
-   * is not a property, next to a property of the same type, is fatal at run
-   * time: `setProperty<"name">` rejects that at compile time.
+   * A member whose type no writable property has is a compile error. Next to a
+   * property of the same type, three mistakes are fatal at run time instead: a
+   * member that is not a property, a copy, and a member of another object.
+   * `setProperty<"name">` cannot make them.
    */
   template <typename T> void set(this auto& self, T& member, std::type_identity_t<T> value)
   {
-    [[maybe_unused]] static constexpr bool checked = detail::check_settable(^^Super, ^^T);
-
-    auto& object = static_cast<Super&>(self);
-    template for(constexpr auto p :
-                 define_static_array(detail::settable_properties_of(^^Super, ^^T)))
+    static constexpr bool is_const = std::is_const_v<std::remove_reference_t<decltype(self)>>;
+    if constexpr(is_const)
     {
-      using owner  = [:meta::parent_of(p):];
-      auto& holder = static_cast<owner&>(object);
-      if(std::addressof(access<owner>::template member<p>(holder)) == std::addressof(member))
-      {
-        if constexpr(detail::accessor_for<^^setter_t>(^^owner, p) != meta::null)
-        {
-          detail::write_property<owner, p>(holder, value);
-        }
-        else
-        {
-          detail::write_property<owner, p>(holder, std::move(value));
-        }
-        return;
-      }
+      [[maybe_unused]] static constexpr bool checked = detail::check_mutable(^^Super, is_const);
     }
+    else
+    {
+      [[maybe_unused]] static constexpr bool checked = detail::check_settable(^^Super, ^^T);
 
-    static constexpr auto name = std::define_static_string(detail::spelled_type_name(^^Super));
-    qFatal("reflex.qt: set() on %s was given a member that is not a writable property", name);
+      auto& object = static_cast<Super&>(self);
+      template for(constexpr auto p :
+                   define_static_array(detail::settable_properties_of(^^Super, ^^T)))
+      {
+        using owner  = [:meta::parent_of(p):];
+        auto& holder = static_cast<owner&>(object);
+        if(std::addressof(access<owner>::template member<p>(holder)) == std::addressof(member))
+        {
+          if constexpr(detail::accessor_for<^^setter_t>(^^owner, p) != meta::null)
+          {
+            detail::write_property<owner, p>(holder, value);
+          }
+          else
+          {
+            detail::write_property<owner, p>(holder, std::move(value));
+          }
+          return;
+        }
+      }
+
+      static constexpr auto name = std::define_static_string(detail::spelled_type_name(^^Super));
+      qFatal("reflex.qt: set() on %s was given a member that is not a writable property of this "
+             "object",
+             name);
+    }
   }
 
   template <meta::info Property, typename T> void setProperty(this auto& self, T&& value)

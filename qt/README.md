@@ -208,10 +208,13 @@ The value is converted to the property's type at the call, as for any function a
 so a string literal does for a `QString`. An assignment, `s.volume = 7`, only changes the
 member: no setter, no listener, no signal.
 
-`set` recognizes the property by the member's type at compile time and by its address at run
-time. A member of a type no writable property has does not compile. One that carries no
-`prop{}` next to a property of the same type does, and `set` on it is a `qFatal` naming the
-class.
+`set` recognizes the property by the member's type at compile time and by its address at
+run time. A member of a type no writable property has does not compile. Next to a property
+of the same type, three mistakes do compile and end in a `qFatal` naming the class:
+
+- a member that carries no `prop{}`
+- a copy, `int v = s.volume; s.set(v, 7)`
+- a member of another object, `s.set(other.volume, 7)`
 
 The same write by name is checked entirely at compile time, and `QObject`'s own `QVariant`
 form still works:
@@ -362,6 +365,18 @@ Naming a property that publishes no notify signal is a compile error. On the mem
 is caught when no other property has its type. Otherwise `connect` answers an invalid
 connection and Qt warns `signal not found`, for a member with no `prop{}`, for a `.notify
 = false` property and for a write-only one.
+
+Two shapes `connect` cannot see through, since Qt hands over an offset and no type:
+
+- Members that share an address through `[[no_unique_address]]`, when one is a signal or a
+  notifying property. This is a compile error naming both.
+- A virtual member function that is not a signal. By mistake in the signal's place, it can
+  bind a `bool` property where moc's class warns `signal not found`, and the slot then reads
+  the wrong argument. Nothing can diagnose it.
+
+A slot may write the property it observes. The slots connected after it then receive the
+values in the wrong order, the newest first, as with any signal carrying its value. A slot
+that can run during another write reads the member instead of its argument.
 
 A property is observed by `connect` and cannot stand as the slot. Connect to a lambda
 calling `set`.
@@ -1066,10 +1081,12 @@ and a `T&` parameter. The other three show up in the metatypes document or nowhe
   namespace. This matters to a string-based `connect` only: spell the type in `SIGNAL()`
   and `SLOT()` the way `methodSignature()` answers it, or connect by pointer.
 - **A function type inside a type name.** Reflex writes `std::function<int(uint)>` and
-  `std::function<void(const QString&)>`, which is what `QMetaType::name()` answers. moc and
-  `QMetaObject::normalizedSignature()` keep `unsigned int` between the parentheses, and move
-  a `const` out of them, `std::function<const void(QString&)>`. `SIGNAL()` and `SLOT()` go
-  through that normalization, so a string-based `connect` on such a signature finds nothing.
+  `std::function<void(const QString&)>`, which is what `QMetaType::name()` answers. moc
+  and `QMetaObject::normalizedSignature()` keep `unsigned int` between the parentheses,
+  and move a `const` out of them, `std::function<const void(QString&)>`. `SIGNAL()` and
+  `SLOT()` go through that normalization, so a string-based `connect` on such a signature
+  finds nothing. A function pointer parameter is found only when the string spells it
+  exactly as `methodSignature()` does.
   Connect by pointer.
 - **A `T&` parameter is published as `T`.** moc publishes `void bump(int&)` as
   `bump(int&)`, which QML cannot call, a queued connection cannot deliver and
