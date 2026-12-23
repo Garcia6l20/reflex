@@ -90,10 +90,10 @@ public:
 Q_SIGNALS:
   void bumped(int amount);
   void nudged(int amount);
-  void countChanged();
-  void extraChanged();
-  void modeChanged();
-  void alignChanged();
+  void countChanged(int count);
+  void extraChanged(int extra);
+  void modeChanged(Mode mode);
+  void alignChanged(Qt::Alignment align);
 
 public Q_SLOTS:
   void increment(int by)
@@ -130,7 +130,7 @@ public:
   int level = 0;
 
 Q_SIGNALS:
-  void levelChanged();
+  void levelChanged(int level);
 };
 
 /** @brief the gadget half of the pair, mirroring `twin_gadget`
@@ -190,7 +190,7 @@ public:
   int level = 0;
 
 Q_SIGNALS:
-  void levelChanged();
+  void levelChanged(int level);
 
 public Q_SLOTS:
   void climb()
@@ -210,7 +210,7 @@ public:
   int depth = 0;
 
 Q_SIGNALS:
-  void depthChanged();
+  void depthChanged(int depth);
 
 public Q_SLOTS:
   void dive()
@@ -235,6 +235,9 @@ public Q_SLOTS:
  * name dropped, which does not compile - for a `MEMBER` property typed with the
  * class's own unqualified `QFlags` alias. The qualified spelling takes the
  * ordinary member path and the metatypes document is the same either way.
+ *
+ * `optionsChanged` repeats the qualified spelling. moc 6.12.1 compares the two
+ * as text and emits the signal without its argument when they differ.
  */
 class mirror_flags : public QObject
 {
@@ -256,7 +259,7 @@ public:
   Options options;
 
 Q_SIGNALS:
-  void optionsChanged();
+  void optionsChanged(mirror_flags::Options options);
 
 protected Q_SLOTS:
   void guarded()
@@ -286,7 +289,7 @@ public:
   int weight = 0;
 
 Q_SIGNALS:
-  void weightChanged();
+  void weightChanged(int weight);
 };
 
 /** @brief the QML value type an adopted struct produces, mirroring `twin_adopted` */
@@ -368,8 +371,8 @@ private:
   Bits  bits;
 
 Q_SIGNALS:
-  void stateChanged();
-  void bitsChanged();
+  void stateChanged(State state);
+  void bitsChanged(mirror_policy::Bits bits);
 
 private Q_SLOTS:
   void take(Cache cache, State next, Speed speed, Bits mask)

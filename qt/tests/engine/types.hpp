@@ -63,6 +63,12 @@ public:
   /** @brief an annotated struct reached as a QML value type */
   [[= qt::prop{}]] extent size{6};
 
+  /** @brief Raises @ref level by one from C++. */
+  [[= qt::invocable]] void raise()
+  {
+    set(level, level + 1);
+  }
+
   /** @brief Emits @ref pinged with @ref level plus one. */
   [[= qt::invocable]] void ping()
   {

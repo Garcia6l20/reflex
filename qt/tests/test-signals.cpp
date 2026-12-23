@@ -486,3 +486,37 @@ TEST_CASE("a private signal is published public the way every moc signal is")
   sender.fire();
   CHECK(receiver.heard == 1);
 }
+
+TEST_CASE("a queued connection to a property delivers the value it had")
+{
+  application();
+
+  emitter   sender;
+  QList<int> levels;
+  REQUIRE(QObject::connect(
+      &sender,
+      &emitter::level,
+      &sender,
+      [&levels](int value) { levels.push_back(value); },
+      Qt::QueuedConnection));
+
+  sender.set(sender.level, 1);
+  sender.set(sender.level, 2);
+  CHECK(levels.isEmpty());
+
+  QCoreApplication::processEvents();
+  CHECK(levels == QList<int>{1, 2});
+}
+
+TEST_CASE("a signal chains into a property's notify signal")
+{
+  emitter source;
+  emitter relay;
+  int     level = 0;
+  QObject::connect(&relay, &emitter::level, [&level](int value) { level = value; });
+  REQUIRE(QObject::connect(
+      &source, &emitter::level, &relay, &emitter::propertyChanged<"level">));
+
+  source.set(source.level, 3);
+  CHECK(level == 3);
+}

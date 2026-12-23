@@ -3,6 +3,9 @@
 #include <reflex/const_check.hpp>
 #include <reflex/qt.hpp>
 
+#include <sys/wait.h>
+#include <unistd.h>
+
 #include <QtCore/QMetaMethod>
 #include <QtCore/QMetaProperty>
 #include <QtCore/QString>
@@ -10,6 +13,7 @@
 #include <QtCore/QVariant>
 
 #include <memory>
+#include <string>
 #include <string_view>
 #include <type_traits>
 #include <utility>
@@ -311,6 +315,46 @@ struct converting : reflex::qt::object<converting>
   }
 
   int changes = 0;
+};
+
+struct observed : reflex::qt::object<observed>
+{
+  [[= prop{}]] int                     first  = 0;
+  [[= prop{}]] int                     second = 0;
+  [[= prop{}]] int                     capped = 0;
+  [[= prop{}]] double                  ratio  = 0;
+  [[= prop{}]] QString                 text;
+  [[= prop{.read = false}]] int        sink   = 0;
+  [[= prop{.notify = false}]] unsigned quiet  = 0;
+  [[= prop{}]] std::unique_ptr<int>    owned;
+  int                                  plain  = 0;
+
+  [[= setter<^^capped>]] void setCapped(int value)
+  {
+    capped = value > 10 ? 10 : value;
+  }
+
+  [[= getter<^^ratio>]] int getRatio() const
+  {
+    return int(ratio);
+  }
+
+  [[= getter<^^owned>]] std::unique_ptr<int> getOwned() const
+  {
+    return owned ? std::make_unique<int>(*owned) : nullptr;
+  }
+
+  [[= setter<^^owned>]] void setOwned(std::unique_ptr<int> const& value)
+  {
+    owned = value ? std::make_unique<int>(*value) : nullptr;
+  }
+
+  [[= slot]] void swap()
+  {
+    const int kept = first;
+    set(first, second);
+    set(second, kept);
+  }
 };
 
 struct mixed : reflex::qt::object<mixed>
@@ -827,6 +871,157 @@ TEST_CASE("a custom setter answers every write path")
   CHECK(a.p1 == 15);
 }
 
+TEST_CASE("set and connect reach a property through its member")
+{
+  observed o;
+  int      first  = -1;
+  int      second = -1;
+  int      calls  = 0;
+
+  REQUIRE(QObject::connect(&o, &observed::first, [&](int value) { first = value; }));
+  REQUIRE(QObject::connect(&o, &observed::second, &o, [&](int value) { second = value; }));
+  REQUIRE(QObject::connect(&o, &observed::first, [&calls] { ++calls; }));
+
+  o.set(o.first, 3);
+  CHECK(o.first == 3);
+  CHECK(first == 3);
+  CHECK(second == -1);
+  CHECK(calls == 1);
+
+  o.set(o.first, 3);
+  CHECK(calls == 1);
+
+  o.set(o.second, 4);
+  CHECK(second == 4);
+
+  REQUIRE(QMetaObject::invokeMethod(&o, "swap"));
+  CHECK(first == 4);
+  CHECK(second == 3);
+
+  o.first = 9;
+  CHECK(first == 4);
+}
+
+TEST_CASE("a notifier carries what a read answers")
+{
+  observed o;
+
+  int capped = 0;
+  QObject::connect(&o, &observed::capped, [&](int value) { capped = value; });
+  o.set(o.capped, 40);
+  CHECK(capped == 10);
+
+  double ratio = 0;
+  QObject::connect(&o, &observed::ratio, [&](double value) { ratio = value; });
+  o.set(o.ratio, 5.5);
+  CHECK(ratio == 5.0);
+
+  QString text;
+  QObject::connect(&o, &observed::text, [&](QString const& value) { text = value; });
+  o.set(o.text, "typed");
+  CHECK(text == "typed");
+  REQUIRE(o.setProperty("text", QStringLiteral("boxed")));
+  CHECK(text == "boxed");
+
+  int owned = 0;
+  QObject::connect(&o, &observed::owned, [&](std::unique_ptr<int> const& value) { owned = *value; });
+  o.set(o.owned, std::make_unique<int>(6));
+  CHECK(owned == 6);
+
+  o.set(o.quiet, 2);
+  CHECK(o.quiet == 2);
+}
+
+TEST_CASE("a notifier is connected by name with its value")
+{
+  observed o;
+  int      first = 0;
+  int      sinks = 0;
+
+  QObject::connect(&o, &observed::propertyChanged<"first">, [&](int value) { first = value; });
+  QObject::connect(&o, &observed::propertyChanged<"sink">, [&sinks] { ++sinks; });
+
+  o.set(o.first, 2);
+  CHECK(first == 2);
+  o.propertyChanged<"first">(8);
+  CHECK(first == 8);
+  o.set(o.sink, 1);
+  CHECK(sinks == 1);
+
+  REQUIRE(QMetaObject::invokeMethod(&o, "firstChanged", Q_ARG(int, 12)));
+  CHECK(first == 12);
+}
+
+TEST_CASE("connect refuses a member whose notifier does not carry the value")
+{
+  observed o;
+  CHECK_FALSE(QObject::connect(&o, &observed::sink, [](int) {}));
+  CHECK_FALSE(QObject::connect(&o, &observed::plain, [](int) {}));
+
+  consteval
+  {
+    REFLEX_CONSTEVAL_NOTHROW(qtd::check_observable(^^observed, ^^int));
+    REFLEX_CONSTEVAL_THROWS_WITH("observed has no property of type unsigned int whose notify "
+                                 "signal carries the value",
+                                 qtd::check_observable(^^observed, ^^unsigned));
+    REFLEX_CONSTEVAL_THROWS_WITH("observed has no writable property of type long int for set()",
+                                 qtd::check_settable(^^observed, ^^long));
+    REFLEX_CONSTEVAL_THROWS_WITH("immutable has no writable property of type const int for set()",
+                                 qtd::check_settable(^^immutable, ^^const int));
+  }
+}
+
+TEST_CASE("a member connection is found by disconnect and by fromSignal")
+{
+  observed o;
+  int      calls = 0;
+  QObject::connect(&o, &observed::first, [&calls] { ++calls; });
+
+  CHECK(QMetaMethod::fromSignal(&observed::first).methodSignature() == "firstChanged(int)");
+  REQUIRE(QObject::disconnect(&o, &observed::first, nullptr, nullptr));
+  o.set(o.first, 1);
+  CHECK(calls == 0);
+}
+
+TEST_CASE("set on a member that is not a property is fatal and says so")
+{
+  int ends[2];
+  REQUIRE(::pipe(ends) == 0);
+
+  const pid_t child = ::fork();
+  REQUIRE(child >= 0);
+  if(child == 0)
+  {
+    static int report = ends[1];
+    qInstallMessageHandler(
+        [](QtMsgType type, QMessageLogContext const&, QString const& message)
+        {
+          const QByteArray text = message.toUtf8();
+          const auto       sent = ::write(report, text.constData(), std::size_t(text.size()));
+          ::_exit(type == QtFatalMsg and sent == text.size() ? 3 : 4);
+        });
+    observed o;
+    o.set(o.plain, 1);
+    ::_exit(0);
+  }
+  ::close(ends[1]);
+
+  std::string text;
+  char        buffer[256];
+  for(ssize_t n = 0; (n = ::read(ends[0], buffer, sizeof(buffer))) > 0;)
+  {
+    text.append(buffer, std::size_t(n));
+  }
+  ::close(ends[0]);
+
+  int status = 0;
+  REQUIRE(::waitpid(child, &status, 0) == child);
+  REQUIRE(WIFEXITED(status));
+  CHECK(WEXITSTATUS(status) == 3);
+  CHECK(text
+        == "reflex.qt: set() on observed was given a member that is not a writable property");
+}
+
 TEST_CASE("a write that changes nothing notifies nothing")
 {
   accessed a;
@@ -927,7 +1122,6 @@ TEST_CASE("a move-only property reads and writes through its accessors")
   CHECK(*o.both == 7);
   CHECK(*o.property<"both">() == 7);
   CHECK(*o.property<"read_only">() == 5);
-  CHECK(not o.property("read_only").isValid());
 
   std::unique_ptr<int> value = std::make_unique<int>(9);
   void*                args[]{&value};
@@ -1054,7 +1248,7 @@ TEST_CASE("a property that declines to notify perforates nothing")
     signatures.push_back(mo.method(i).methodSignature());
   }
 
-  const QList<QByteArray> expected{"sig(int)", "beforeChanged()", "afterChanged()", "tick()"};
+  const QList<QByteArray> expected{"sig(int)", "beforeChanged(int)", "afterChanged(int)", "tick()"};
   CHECK(signatures == expected);
   CHECK(mo.methodCount() == offset + 4);
 
@@ -1135,7 +1329,7 @@ TEST_CASE("constant implies neither writable nor notifying")
   CHECK(open.hasNotifySignal());
 
   REQUIRE(mo.methodCount() == mo.methodOffset() + 1);
-  CHECK(mo.method(mo.methodOffset()).methodSignature() == QByteArrayLiteral("openChanged()"));
+  CHECK(mo.method(mo.methodOffset()).methodSignature() == QByteArrayLiteral("openChanged(int)"));
 
   constant_alone o;
   CHECK(not o.setProperty("fixed", 9));

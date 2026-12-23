@@ -41,7 +41,7 @@ struct slot_t
 /** @brief marks a member function as a slot
  *
  * ```cpp
- * [[= reflex::qt::slot]] void bump() { setProperty<^^value>(value + 1); }
+ * [[= reflex::qt::slot]] void bump() { set(value, value + 1); }
  * ```
  */
 inline constexpr slot_t slot{};

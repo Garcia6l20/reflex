@@ -20,7 +20,12 @@ QtObject {
         level: 41
 
         onPinged: value => root.heard = value
+        onLevelChanged: level => root.levels.push(level)
     }
+
+    property var levels: []
+
+    property int boundLevel: probe.level
 
     property int held: 0
 
@@ -34,6 +39,9 @@ QtObject {
 
     Component.onCompleted: {
         probe.ping()
+        root.levels = []
+        probe.raise()
+        probe.level = 50
         holder.twice()
     }
 }

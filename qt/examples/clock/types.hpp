@@ -106,8 +106,8 @@ public:
   /** @brief Rewinds to the start of @ref run. */
   [[= qt::invocable]] void rewind()
   {
-    setProperty<^^ticks>(run.low);
-    setProperty<^^label>(QString{});
+    set(ticks, run.low);
+    set(label, {});
   }
 
   /** @brief a copy of @p s grown by @p by at both ends */
@@ -154,8 +154,8 @@ public:
 private:
   void tick()
   {
-    setProperty<^^ticks>(ticks + 1);
-    setProperty<^^label>(QStringLiteral("tick %1").arg(ticks));
+    set(ticks, ticks + 1);
+    set(label, QStringLiteral("tick %1").arg(ticks));
     if(ticks >= run.high)
     {
       stop();

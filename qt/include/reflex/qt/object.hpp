@@ -14,6 +14,7 @@
 #include <QtCore/qobject.h>
 #include <QtCore/qobjectdefs.h>
 
+#include <memory>
 #include <ranges>
 #include <type_traits>
 #include <utility>
@@ -27,12 +28,12 @@ namespace reflex::qt
  *
  * struct counter : qt::object<counter>
  * {
- *   signal<int> changed{this};
- *
- *   [[= qt::slot]] void bump() { setProperty<"value">(value + 1); }
- *
  *   [[= qt::prop{}]] int value = 0;
+ *
+ *   [[= qt::slot]] void bump() { set(value, value + 1); }
  * };
+ *
+ * QObject::connect(&c, &counter::value, [](int value) { });
  * ```
  *
  * No `Q_OBJECT` macro is written and moc never runs. `metaObject`,
@@ -40,11 +41,12 @@ namespace reflex::qt
  * from `gadget<Super>`, and the `QtPrivate` specializations below make stock
  * Qt accept @p Super as a moc'ed class: `HasQ_OBJECT_Macro` so that `connect`
  * and `qobject_cast` admit it, and `FunctionPointer` so that new-style
- * `connect` accepts a `signal` data member where it expects a member function.
+ * `connect` accepts a `signal` or a property where it expects a member function.
  *
- * A property gets a `<name>Changed` notify signal unless its annotation says
- * `.notify = false` or `.constant = true`, reachable from `connect` as
- * `&Super::propertyChanged<"name">`.
+ * A property gets a `<name>Changed` notify signal carrying the new value,
+ * unless its annotation says `.notify = false` or `.constant = true`. The
+ * member is what `connect` takes. `&Super::propertyChanged<"name">` is the same
+ * signal by name, for a private property or a write-only one.
  *
  * A `timer<^^handler>` data member declares a timer driving the member
  * function `handler`; `timerEvent` is overridden here to dispatch it, so a
@@ -81,6 +83,8 @@ public:
 
   using inherited_names::setProperty;
   using gadget<Super>::setProperty;
+
+  using gadget<Super>::set;
 
   using inherited_names::startTimer;
   using inherited_names::killTimer;
@@ -124,21 +128,27 @@ public:
     return true;
   }
 
-  /** @brief emits the notify signal of the property named @p name
+  /** @brief emits the notify signal of the property named @p name with @p value
    *
    * Only a property whose annotation leaves `.notify` on has one, so naming a
    * property declared `.notify = false` is a compile error rather than a
    * connect target that never fires.
    */
-  template <constant_string name> void propertyChanged()
+  template <constant_string name>
+    requires(detail::notifier_carries_value(detail::required_property_named(^^Super, *name)))
+  void propertyChanged(
+      typename[:detail::property_type_of(detail::required_property_named(^^Super, *name)):] value)
   {
-    using strings                  = typename detail::gadget_impl<Super>::strings;
-    static constexpr auto declared = detail::required_property_named(^^Super, *name);
+    void* args[] = {nullptr, std::addressof(value)};
+    notify<name>(args);
+  }
 
-    [[maybe_unused]] static constexpr bool checked = detail::check_notifying(declared);
-
-    constexpr auto index = strings::notifier_index_of(*name);
-    QMetaObject::activate(this, &staticMetaObject, int(index), nullptr);
+  /** @brief emits the notify signal of the write-only property named @p name */
+  template <constant_string name>
+    requires(not detail::notifier_carries_value(detail::required_property_named(^^Super, *name)))
+  void propertyChanged()
+  {
+    notify<name>(nullptr);
   }
 
 protected:
@@ -153,6 +163,17 @@ protected:
   void timerEvent(QTimerEvent* event) override;
 
 private:
+  template <constant_string name> void notify(void** args)
+  {
+    using strings                  = typename detail::gadget_impl<Super>::strings;
+    static constexpr auto declared = detail::required_property_named(^^Super, *name);
+
+    [[maybe_unused]] static constexpr bool checked = detail::check_notifying(declared);
+
+    constexpr auto index = strings::notifier_index_of(*name);
+    QMetaObject::activate(this, &staticMetaObject, int(index), args);
+  }
+
   template <typename... Args, typename... CallArgs>
   void trigger(detail::signal_decl<Super, Args...>* sig, CallArgs const&... args);
 
@@ -265,6 +286,40 @@ struct FunctionPointer<reflex::qt::detail::signal_decl<ObjectT, Args...> ObjectT
         (self->*f)(*reinterpret_cast<std::remove_reference_t<CallArgs>*>(arg[I + 1])...);
       }(std::index_sequence_for<CallArgs...>());
     }(SignalArgs());
+  }
+};
+
+/** @brief lets `connect` take a property's data member as its notify signal
+ *
+ * The type promises one argument for every member it admits, so
+ * `qt_static_metacall` recognizes only a property whose notify signal carries
+ * the value. Qt reports any other as "signal not found".
+ */
+template <typename ObjectT, typename T>
+  requires(not reflex::meta::is_function_type(^^T)
+           and not reflex::meta::is_template_instance_of(^^T, ^^reflex::qt::detail::signal_decl)
+           and reflex::meta::is_complete_type(^^ObjectT)
+           and reflex::meta::is_subclass_of(^^ObjectT,
+                                            ^^reflex::qt::object,
+                                            reflex::meta::access_context::unchecked()))
+struct FunctionPointer<T ObjectT::*>
+{
+  using Object     = ObjectT;
+  using Arguments  = List<T>;
+  using ReturnType = void;
+  using Function   = T ObjectT::*;
+
+  enum
+  {
+    ArgumentCount             = reflex::qt::detail::check_observable(^^ObjectT, ^^T) ? 1 : 0,
+    IsPointerToMemberFunction = true
+  };
+
+  template <typename SignalArgs, typename R> static void call(Function, QObject*, void**)
+  {
+    static_assert(false,
+                  "a reflex.qt property can be observed by connect and not used as a slot; connect "
+                  "to a lambda calling set()");
   }
 };
 }

@@ -58,6 +58,17 @@ struct deep_object : reflex::qt::object<deep_object, derived_object>
   [[= prop{}]] double weight = 0;
 };
 
+struct driving_object : reflex::qt::object<driving_object, base_object>
+{
+  [[= slot]] void raise()
+  {
+    set(level, level + 1);
+    set(height, level * 10);
+  }
+
+  [[= prop{}]] int height = 0;
+};
+
 struct shadow_base : reflex::qt::object<shadow_base>
 {
   [[= prop{}]] int value = 0;
@@ -125,11 +136,11 @@ TEST_CASE("a reflex superclass produces the offsets moc would produce")
   CHECK(child.propertyCount() == child.propertyOffset() + 1);
 
   const QList<QByteArray> parent_expected{
-      "baseSig(int)", "levelChanged()", "baseSlot(int)", "baseCalc(int)"};
+      "baseSig(int)", "levelChanged(int)", "baseSlot(int)", "baseCalc(int)"};
   CHECK(local_signatures(parent) == parent_expected);
 
   const QList<QByteArray> child_expected{
-      "derivedSig(QString)", "depthChanged()", "derivedSlot(QString)", "tag()"};
+      "derivedSig(QString)", "depthChanged(int)", "derivedSlot(QString)", "tag()"};
   CHECK(local_signatures(child) == child_expected);
 }
 
@@ -153,12 +164,12 @@ TEST_CASE("both levels keep moc's method kinds and property notify indices")
   const auto level = parent.property(parent.propertyOffset());
   CHECK(std::string_view{level.name()} == "level");
   CHECK(level.notifySignalIndex() == parent.methodOffset() + 1);
-  CHECK(level.notifySignal().methodSignature() == QByteArrayLiteral("levelChanged()"));
+  CHECK(level.notifySignal().methodSignature() == QByteArrayLiteral("levelChanged(int)"));
 
   const auto depth = child.property(child.propertyOffset());
   CHECK(std::string_view{depth.name()} == "depth");
   CHECK(depth.notifySignalIndex() == child.methodOffset() + 1);
-  CHECK(depth.notifySignal().methodSignature() == QByteArrayLiteral("depthChanged()"));
+  CHECK(depth.notifySignal().methodSignature() == QByteArrayLiteral("depthChanged(int)"));
 }
 
 TEST_CASE("a derived instance reports the derived metaobject")
@@ -297,7 +308,7 @@ TEST_CASE("writing an inherited property notifies through the declaring class")
 
   QObject::connect(
       &d, &base_object::propertyChanged<"level">, [&typed_notified] { ++typed_notified; });
-  REQUIRE(QObject::connect(&d, SIGNAL(levelChanged()), &sink, SLOT(ping())));
+  REQUIRE(QObject::connect(&d, SIGNAL(levelChanged(int)), &sink, SLOT(ping())));
 
   d.setProperty<"level">(3);
   CHECK(typed_notified == 1);
@@ -368,4 +379,25 @@ TEST_CASE("a shadowing property resolves to the derived declaration")
   CHECK(d.property<"value">() == 9);
   CHECK(derived_notified == 1);
   CHECK(base_notified == 0);
+}
+
+TEST_CASE("set and connect reach an inherited property through its member")
+{
+  driving_object d;
+  int            level  = 0;
+  int            height = 0;
+
+  REQUIRE(QObject::connect(&d, &driving_object::level, [&level](int value) { level = value; }));
+  REQUIRE(QObject::connect(&d, &driving_object::height, [&height](int value) { height = value; }));
+
+  REQUIRE(QMetaObject::invokeMethod(&d, "raise"));
+  CHECK(level == 1);
+  CHECK(height == 10);
+
+  d.set(d.level, 5);
+  CHECK(level == 5);
+
+  base_object& base = d;
+  base.set(base.level, 6);
+  CHECK(level == 6);
 }

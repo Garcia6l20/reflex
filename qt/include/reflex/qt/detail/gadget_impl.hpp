@@ -18,10 +18,11 @@ namespace reflex::qt::detail
 /** @brief matches an `IndexOfMethod` candidate against a notify signal
  *
  * `QtMocHelpers::indexOfMethod` reads `_a[1]` as an object of the type it is
- * given. A notify signal is a pointer to member function, twice the size of the
- * pointer to data member a reflex signal is, so reading one where the caller
- * stored the other runs off the end of the caller's object. Only the leading
- * word is compared here, which is in bounds for either.
+ * given. A notify signal is named by its member function, twice the size of the
+ * pointer to data member a signal or a property is, so reading one where the
+ * caller stored the other runs off the end of the caller's object. Only the
+ * leading word is compared here, which is in bounds for either. It holds an
+ * address for the function and an offset for the member.
  */
 template <typename Notifier> inline bool index_of_notifier(void** a, Notifier notifier, int index) noexcept
 {
@@ -142,7 +143,8 @@ template <typename Super> struct gadget_impl
         {
           if constexpr(strings::methods[i].kind == method_kind::notifier)
           {
-            QMetaObject::activate(self, &Super::staticMetaObject, int(i), nullptr);
+            void* args[] = {nullptr, strings::methods[i].arity == 0 ? nullptr : a[1]};
+            QMetaObject::activate(self, &Super::staticMetaObject, int(i), args);
           }
           else
           {
@@ -177,6 +179,14 @@ template <typename Super> struct gadget_impl
             if(index_of_notifier(a, notifier, int(i)))
             {
               return;
+            }
+            if constexpr(strings::methods[i].arity == 1)
+            {
+              if(index_of_notifier(
+                     a, qt::access<Super>::template pointer<strings::methods[i].member>(), int(i)))
+              {
+                return;
+              }
             }
           }
         }

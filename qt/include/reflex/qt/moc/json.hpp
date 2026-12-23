@@ -303,6 +303,13 @@ template <typename T> auto describe() -> class_meta
       described_method.lineNumber = int(source_location_of(entry.member).line());
       described_method.name       = std::string{notify_text};
       described_method.returnType = "void";
+      if constexpr(entry.arity == 1)
+      {
+        constexpr auto value_text =
+            std::define_static_string(detail::type_name_of<T>(type_of(entry.member)));
+        described_method.arguments.push_back(
+            {.name = std::string{identifier_of(entry.member)}, .type = std::string{value_text}});
+      }
     }
     else
     {

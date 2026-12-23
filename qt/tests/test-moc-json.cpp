@@ -10,6 +10,7 @@
 #include <QtCore/QMetaMethod>
 #include <QtCore/QMetaProperty>
 
+#include <algorithm>
 #include <filesystem>
 #include <format>
 #include <source_location>
@@ -144,6 +145,13 @@ TEST_CASE("a class describes itself the way moc describes its Q_OBJECT mirror")
     CHECK_EQ(extra.name, "extra");
     CHECK_EQ(extra.member, "extra");
     CHECK_EQ(extra.notify, "extraChanged");
+
+    const auto notifier = std::ranges::find(
+        described.signal_methods, std::string{"extraChanged"}, &moc::method_meta::name);
+    REQUIRE(notifier != described.signal_methods.end());
+    REQUIRE_EQ(notifier->arguments.size(), 1u);
+    CHECK_EQ(notifier->arguments.front().name, "extra");
+    CHECK_EQ(notifier->arguments.front().type, "int");
     CHECK_FALSE(extra.read.has_value());
     CHECK_FALSE(extra.write.has_value());
   }
@@ -353,6 +361,20 @@ static auto method_rows(QMetaObject const& meta) -> std::vector<std::string>
   return rows;
 }
 
+/** @brief @p rows with the class prefix off a leading argument, see `mirror_flags` */
+static auto unqualified_notifiers(std::vector<std::string> rows, std::string_view qualified)
+    -> std::vector<std::string>
+{
+  for(auto& row : rows)
+  {
+    if(const auto at = row.find(qualified); at != std::string::npos)
+    {
+      row.erase(at + 1, qualified.size() - 1);
+    }
+  }
+  return rows;
+}
+
 static auto property_rows(QMetaObject const& meta) -> std::vector<std::string>
 {
   std::vector<std::string> rows;
@@ -431,10 +453,24 @@ TEST_CASE("the metaobject reflex builds is the one moc builds for the mirror")
 
   CHECK(enum_rows(twin_flags::staticMetaObject) == enum_rows(mirror_flags::staticMetaObject));
   CHECK(property_rows(twin_flags::staticMetaObject)
-        == property_rows(mirror_flags::staticMetaObject));
-  CHECK(method_rows(twin_flags::staticMetaObject) == method_rows(mirror_flags::staticMetaObject));
+        == unqualified_notifiers(property_rows(mirror_flags::staticMetaObject), "(CLASS_flags::"));
+  CHECK(method_rows(twin_flags::staticMetaObject)
+        == unqualified_notifiers(method_rows(mirror_flags::staticMetaObject), "(CLASS_flags::"));
 
   CHECK(property_rows(twin_styled::staticMetaObject)
         == property_rows(mirror_styled::staticMetaObject));
   CHECK(method_rows(twin_styled::staticMetaObject) == method_rows(mirror_styled::staticMetaObject));
+
+  CHECK(property_rows(twin_policy::staticMetaObject)
+        == unqualified_notifiers(property_rows(mirror_policy::staticMetaObject), "(CLASS_policy::"));
+  CHECK(method_rows(twin_policy::staticMetaObject)
+        == unqualified_notifiers(method_rows(mirror_policy::staticMetaObject), "(CLASS_policy::"));
+
+  CHECK(property_rows(twin_const::staticMetaObject)
+        == property_rows(mirror_const::staticMetaObject));
+
+  CHECK(property_rows(twin_spelling::staticMetaObject)
+        == property_rows(mirror_spelling::staticMetaObject));
+  CHECK(method_rows(twin_spelling::staticMetaObject)
+        == method_rows(mirror_spelling::staticMetaObject));
 }
