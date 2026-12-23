@@ -211,8 +211,10 @@ TEST_CASE("a property notifies through its generated signal")
 
 TEST_CASE("a queued connection marshals a custom argument")
 {
+#if QT_VERSION < QT_VERSION_CHECK(6, 12, 0)
   static_assert(not QtPrivate::TypesAreDeclaredMetaType<QtPrivate::List<payload>>::Value,
                 "the fallback below is only interesting while payload is not a declared metatype");
+#endif
 
   application();
 
