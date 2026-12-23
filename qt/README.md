@@ -248,11 +248,17 @@ struct scaled : qt::object<scaled>
 };
 ```
 
-- A getter takes no argument and returns the property's type.
-- A setter takes exactly one argument of the property's type. It replaces the whole write,
-  change detection included, so a property with a setter notifies on every write.
-- A listener takes no argument, runs after the write and before the notify signal, and is
-  rejected on a property declared `.notify = false`.
+- A getter is callable with no argument and returns the property's type or one converting to
+  it. A read answers the property's type either way.
+- A setter is callable with one lvalue of the property's type, so `QString const&` and
+  `QStringView` both do for a `QString`, and `QString&&` does not. It replaces the whole
+  write, change detection included, so a property with a setter notifies on every write.
+- A listener is callable with no argument, runs after the write and before the notify
+  signal, and is rejected on a property declared `.notify = false`.
+- A floating-point value may not pass through an integer: a `double` getter on an `int`
+  property and an `int` setter on a `double` one are compile errors. The other way round is
+  fine.
+- Defaulted trailing arguments are fine on all three, and so is a static member function.
 - One accessor of each kind per property. A second one is a compile error.
 
 ### Naming conventions
@@ -287,6 +293,19 @@ struct[[= qt::naming::qt_style]] conventional : qt::object<conventional>
 An annotated accessor still wins over a conventionally named one. The listener is
 `onP1Changed` and not `p1Changed`, because `p1Changed` is the name the metaobject already
 publishes for the property's notify signal.
+
+The conventional functions follow the rules above, and an overload set is resolved:
+
+- Among the overloads that can be called, one with exactly the property's type wins, then a
+  `const` one. So `setP1(int)` is taken next to `setP1(QString const&)`, in either order.
+- A tie, such as `setP1(long)` next to `setP1(short)` for an `int`, is a compile error
+  asking for an annotation.
+- A name whose overloads can none of them be called is a compile error listing them. Rename
+  the function or annotate another one.
+- Only the accessors the property calls are looked for. A read-only property ignores its
+  `setP1` and its `onP1Changed`, a write-only one its `getP1`.
+- `onP1Changed()` runs on a `.notify = false` property too, where an annotated listener is
+  rejected.
 
 ### Notify signals
 
