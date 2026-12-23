@@ -144,6 +144,24 @@ consteval
 
 using namespace adopt_test;
 
+namespace adopt_test
+{
+struct marked_late
+{
+  int x = 0;
+};
+}
+
+static_assert(not qt::adopted<marked_late>);
+
+consteval
+{
+  qt::make_gadget(^^adopt_test::marked_late);
+}
+
+static_assert(not qt::adopted<marked_late>, "a mark after the first query is lost");
+static_assert(qt::adopted<point>);
+
 TEST_CASE("an adopted struct and a CRTP twin publish the same tables")
 {
   const QMetaObject& adopted = qt::meta_object_of<point>();
