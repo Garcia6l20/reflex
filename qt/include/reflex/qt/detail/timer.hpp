@@ -4,6 +4,8 @@
 #include <reflex/meta.hpp>
 #include <reflex/qt/access.hpp>
 
+#include <QtCore/qlogging.h>
+#include <QtCore/qmetaobject.h>
 #include <QtCore/qnamespace.h>
 #include <QtCore/qobject.h>
 #include <QtCore/qthread.h>
@@ -17,6 +19,7 @@
 
 namespace reflex::qt
 {
+template <typename Super> class gadget;
 template <typename Super, typename ParentT> class object;
 
 namespace detail
@@ -73,7 +76,7 @@ public:
   timer() = delete("a timer is constructed with its owner: write timer<^^handler> name{this}");
 
   /** @brief Ties the timer to @p owner, whose class has to declare it. */
-  template <typename Owner> explicit(false) timer(Owner* owner) noexcept
+  template <typename Owner> timer(Owner* owner) noexcept
   {
     [[maybe_unused]] static constexpr bool checked = detail::check_timer_owner(^^Owner, Handler);
     if constexpr(std::is_convertible_v<Owner*, QObject*>)
@@ -87,18 +90,26 @@ public:
 
   /** @brief Starts the timer, or restarts a running one with @p interval.
    *
-   * @return `false` when it is not running afterwards: Qt refused, which it does
-   *         on a thread with no event dispatcher. Also `false`, with nothing
-   *         changed, when called from another thread than the owner's.
+   * An interval over a hundred years counts as a hundred years, so
+   * `std::chrono::milliseconds::max()` never fires. Qt warns about a negative
+   * one and takes a millisecond.
+   *
+   * @return whether the timer was started. `false` when Qt refused, which it
+   *         does on a thread with no event dispatcher, and the timer is then
+   *         stopped. Also `false`, with a warning and nothing changed, when
+   *         called from another thread than the owner's.
    */
-  bool start(std::chrono::nanoseconds interval, Qt::TimerType type = Qt::CoarseTimer)
+  template <typename Rep, typename Period>
+    requires(not std::chrono::treat_as_floating_point_v<Rep>)
+  bool start(std::chrono::duration<Rep, Period> interval,
+             Qt::TimerType                      type = Qt::CoarseTimer)
   {
-    if(not on_owner_thread())
+    if(not on_owner_thread("start"))
     {
       return false;
     }
     stop();
-    id_ = owner_->startTimer(interval, type);
+    id_ = owner_->startTimer(in_nanoseconds(interval), type);
     return isActive();
   }
 
@@ -110,12 +121,12 @@ public:
 
   /** @brief Stops the timer.
    *
-   * @return whether it was running. `false`, with nothing changed, when called
-   *         from another thread than the owner's.
+   * @return whether it was running. `false`, with a warning and nothing
+   *         changed, when called from another thread than the owner's.
    */
   bool stop()
   {
-    if(not isActive() or not on_owner_thread())
+    if(not on_owner_thread("stop") or not isActive())
     {
       return false;
     }
@@ -132,9 +143,42 @@ public:
 private:
   template <typename, typename> friend class object;
 
-  bool on_owner_thread() const
+  template <typename Rep, typename Period>
+  static constexpr auto in_nanoseconds(std::chrono::duration<Rep, Period> interval)
+      -> std::chrono::nanoseconds
   {
-    return owner_ != nullptr and owner_->thread() == QThread::currentThread();
+    constexpr std::chrono::hours longest{24 * 36'500};
+    if(interval > longest)
+    {
+      return longest;
+    }
+    if(interval < -longest)
+    {
+      return -longest;
+    }
+    return std::chrono::duration_cast<std::chrono::nanoseconds>(interval);
+  }
+
+  bool on_owner_thread(const char* call) const
+  {
+    static constexpr auto handler = std::define_static_string(display_string_of(Handler));
+    if(owner_ == nullptr)
+    {
+      qWarning("reflex.qt: %s() on the timer of %s does nothing, its owner is not a QObject",
+               call,
+               handler);
+      return false;
+    }
+    if(owner_->thread() != QThread::currentThread())
+    {
+      qWarning("reflex.qt: %s() on the timer of %s was called from another thread than the one its "
+               "%s lives in",
+               call,
+               handler,
+               owner_->metaObject()->className());
+      return false;
+    }
+    return true;
   }
 
   QObject* owner_ = nullptr;
@@ -205,14 +249,36 @@ consteval auto timer_members_of(meta::info Super) -> std::vector<meta::info>
   return list;
 }
 
-/** @brief rejects an owner whose `timerEvent` would never dispatch @p handler */
+/** @brief rejects an owner whose `timerEvent` would never dispatch @p handler
+ *
+ * `object<Super>` dispatches the timers `Super` declares, so the class holding
+ * the member has to be some `object`'s own argument. A gadget has its rejection
+ * when its metaobject is built.
+ */
 consteval bool check_timer_owner(meta::info Owner, meta::info handler)
 {
-  REFLEX_META_CHECK(timer_member_of(Owner, handler) != meta::null,
+  constexpr auto ctx    = meta::access_context::unchecked();
+  const auto     member = timer_member_of(Owner, handler);
+  REFLEX_META_CHECK(member != meta::null,
                     "a timer for " + std::string{display_string_of(handler)} + " is owned by a "
                         + class_name_of(Owner)
                         + ", which declares no such timer and would never fire it; write {this}",
                     handler);
+
+  const auto declaring = parent_of(member);
+  for(auto b : bases_of(declaring, ctx))
+  {
+    const auto base = dealias(type_of(b));
+    REFLEX_META_CHECK(
+        meta::is_subclass_of(declaring, substitute(^^qt::gadget, {declaring}), ctx)
+            or (not meta::is_subclass_of(base, ^^QObject, ctx) and base != ^^QObject),
+        "the timer " + std::string{identifier_of(member)} + " of " + class_name_of(declaring)
+            + " would never fire, since " + class_name_of(declaring)
+            + " does not name itself in reflex::qt::object; derive reflex::qt::object<"
+            + std::string{display_string_of(declaring)} + ", "
+            + std::string{display_string_of(base)} + ">",
+        member);
+  }
   return true;
 }
 

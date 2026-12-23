@@ -326,9 +326,11 @@ compared with the member. With one, and on a reset, the property is read before 
 the function, through its getter if it has one, so a clamping setter at its limit is
 silent.
 
-Where nothing can be compared, every write notifies: a type without `operator==`, and a
-property with a setter declared `.read = false`. The two reads are left out when the
-property has neither a listener nor a notify signal.
+Where nothing can be compared, every write notifies: a type without `operator==`, a view
+such as `std::string_view` or `QStringView` with a setter, since the setter may free what
+it points at, and a property with a setter declared `.read = false`. A pointer is compared
+as a pointer: a setter that changes what a `std::shared_ptr` points at notifies nobody.
+The two reads are left out when the property has neither a listener nor a notify signal.
 
 A setter that notifies by itself is counted on top. Calling `propertyChanged<"x">(value)`,
 or `set` on its own property, gives two notifications for a write that changes the value.
@@ -448,10 +450,14 @@ QObject::connect(&slider, &QSlider::valueChanged, &b, &counter::value);  // any 
 ```
 
 The delivery is a `set` on the receiver: setter, listener and notify signal run, and a
-member that is not a writable property ends in the same `qFatal`. So does a receiver of
-another class, which Qt does not check for a data member. The same goes for a signal
-chained into a `signal` member. Name the receiver: without one, `connect(&a,
-&counter::value, &counter::value)` writes into the sender.
+member that is not a writable property ends in the same `qFatal`. Name the receiver:
+without one, `connect(&a, &counter::value, &counter::value)` writes into the sender.
+
+Qt does not check the class of a receiver for a data member. A delivery to an object of
+another class is dropped with a warning naming both, for a property and for a signal chained
+into a `signal` member. A correct program can print it while it closes: a base class that
+deletes its children in its destructor, as `QWidget` does, still delivers their signals when
+the reflex class of the receiver is already gone.
 
 Two properties bound both ways settle, with setters or without, because a write that leaves
 the value unchanged notifies nothing:
@@ -534,20 +540,28 @@ p.poll.isActive();     // true
 p.poll.stop();         // true, false when it was not running
 ```
 
-`start` takes any `std::chrono` duration or an `int` in milliseconds, and a `Qt::TimerType`
-after it. Qt refuses on a thread with no event dispatcher, and the timer is then inactive.
-Called from another thread than the object's, `start` and `stop` change nothing and answer
-`false`. A handler may stop or restart its own timer.
+`start` takes an integral `std::chrono` duration or an `int` in milliseconds, and a
+`Qt::TimerType` after it. An interval over a hundred years counts as a hundred years. Qt
+refuses on a thread with no event dispatcher, and the timer is then inactive. Called from
+another thread than the object's, `start` and `stop` change nothing, print a warning and
+answer `false`. A handler may stop or restart its own timer. `isActive()` still answers
+`true` after the object's thread has finished, where Qt drops the timer: `start` it again.
 
 The timer costs two words in the class that wants it, and a class with no timer pays
 nothing. A derived object drives a timer its base declares. A class that overrides
 `timerEvent` itself takes over the dispatch. `QObject::startTimer` and `QObject::killTimer`
 are untouched, for a timer you dispatch yourself.
 
-These are compile errors: a handler that is not a non-static member function or that cannot
-be called with no argument, one that belongs to neither the class nor a base, two timers
-with one handler, and an owner whose class declares no such timer. Another object of the
-same class as the owner is not caught, so write `{this}`.
+These are compile errors: a handler that is not a non-static member function or that
+cannot be called with no argument, one that belongs to neither the class nor a base, two
+timers with one handler, an owner whose class declares no such timer, and a class that
+declares one without naming itself in `qt::object`. Another object of the same class as
+the owner is not caught, so write `{this}`.
+
+Name one handler once. A base with `qt::timer<^^t>` and a derived class with
+`qt::timer<^^base::t>` spell one function in two ways, and GCC 16.2.1 then emits the
+timer's functions twice: the assembler stops on `symbol ... is already defined`, with no
+line of your code.
 
 ---
 

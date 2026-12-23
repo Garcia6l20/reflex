@@ -9,10 +9,12 @@
 #include <QtCore/QMetaMethod>
 #include <QtCore/QMetaProperty>
 #include <QtCore/QString>
+#include <QtCore/QStringList>
 #include <QtCore/QStringView>
 #include <QtCore/QVariant>
 
 #include <memory>
+#include <span>
 #include <string>
 #include <cmath>
 #include <string_view>
@@ -453,6 +455,36 @@ struct settled : reflex::qt::object<settled>
   int         heard       = 0;
   int         pending     = 0;
   mutable int quiet_reads = 0;
+};
+
+struct viewing : reflex::qt::object<viewing>
+{
+  std::string store = "initial text of the length that takes the heap";
+
+  [[= prop{}]] std::string_view title = store;
+
+  [[= setter<^^title>]] void setTitle(std::string_view value)
+  {
+    std::string(value).swap(store);
+    title = store;
+  }
+};
+
+struct adopting : QObject
+{
+  ~adopting() override
+  {
+    const auto adopted = children();
+    for(auto* child : adopted)
+    {
+      delete child;
+    }
+  }
+};
+
+struct adopting_heir : reflex::qt::object<adopting_heir, adopting>
+{
+  signal<QObject*> gone{this};
 };
 
 struct noted : reflex::qt::object<noted>
@@ -1982,6 +2014,69 @@ TEST_CASE("two plain properties bound both ways settle")
   CHECK(writes == 4);
 }
 
+/** @brief the one message Qt's logging gets while @p run runs */
+template <typename F> static auto message_during(F run) -> QString
+{
+  static QStringList messages;
+  messages.clear();
+  const auto previous = qInstallMessageHandler(
+      [](QtMsgType, QMessageLogContext const&, QString const& message)
+      { messages.push_back(message); });
+  run();
+  qInstallMessageHandler(previous);
+  REQUIRE(messages.size() == 1);
+  return messages.front();
+}
+
+TEST_CASE("a delivery to a receiver of another class is dropped with a warning")
+{
+  locked other;
+
+  mixed chained;
+  QObject::connect(&chained, &mixed::sig, &other, &mixed::sig);
+  CHECK(message_during([&] { chained.sig(1); })
+        == "reflex.qt: a signal connected to a signal of mixed was dropped: the receiver is a "
+           "locked, or is being destroyed and no longer a full object");
+
+  observed source;
+  QObject::connect(&source, &observed::first, &other, &observed::second);
+  CHECK(message_during([&] { source.set(source.first, 1); })
+        == "reflex.qt: a signal connected to a property of observed was dropped: the receiver is a "
+           "locked, or is being destroyed and no longer a full object");
+}
+
+TEST_CASE("a base class deleting its children does not end the program")
+{
+  auto* const parent = new adopting_heir;
+  auto* const child  = new QObject(parent);
+  QObject::connect(child, &QObject::destroyed, parent, &adopting_heir::gone);
+
+  CHECK(message_during([parent] { delete parent; })
+            .startsWith("reflex.qt: a signal connected to a signal of adopting_heir was dropped: "
+                        "the receiver is a QObject"));
+}
+
+TEST_CASE("a view is not compared after the setter freed what it pointed at")
+{
+  static_assert(qtd::is_view<std::string_view>);
+  static_assert(qtd::is_view<std::span<int>>);
+  static_assert(qtd::is_view<QStringView>);
+  static_assert(qtd::is_view<QByteArrayView>);
+  static_assert(qtd::is_view<QAnyStringView>);
+  static_assert(qtd::is_view<QLatin1StringView>);
+  static_assert(qtd::is_view<QUtf8StringView>);
+  static_assert(not qtd::is_view<QString>);
+  static_assert(not qtd::is_view<std::vector<int>>);
+
+  viewing v;
+  int     calls = 0;
+  QObject::connect(&v, &viewing::title, [&calls] { ++calls; });
+  v.set(v.title, "another text of the length that takes the heap");
+  v.set(v.title, "another text of the length that takes the heap");
+  CHECK(v.title == "another text of the length that takes the heap");
+  CHECK(calls == 2);
+}
+
 TEST_CASE("a property target names what it cannot do")
 {
   CHECK(fatal_message(
@@ -1994,25 +2089,6 @@ TEST_CASE("a property target names what it cannot do")
             })
         == "reflex.qt: set() on observed was given a member that is not a writable property of "
            "this object");
-  CHECK(fatal_message(
-            []
-            {
-              mixed  a;
-              locked other;
-              QObject::connect(&a, &mixed::sig, &other, &mixed::sig);
-              a.sig(1);
-            })
-        == "reflex.qt: a signal is connected to a signal of mixed, and the receiver is a locked");
-  CHECK(fatal_message(
-            []
-            {
-              observed a;
-              locked   other;
-              QObject::connect(&a, &observed::first, &other, &observed::second);
-              a.set(a.first, 1);
-            })
-        == "reflex.qt: a signal is connected to a property of observed, and the receiver is a "
-           "locked");
 }
 
 TEST_CASE("a write that changes nothing notifies nothing")

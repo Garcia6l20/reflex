@@ -5,7 +5,9 @@
 
 #include <QtCore/QCoreApplication>
 #include <QtCore/QDeadlineTimer>
+#include <QtCore/QMutex>
 #include <QtCore/QObject>
+#include <QtCore/QStringList>
 #include <QtCore/QThread>
 
 #include <chrono>
@@ -102,6 +104,13 @@ struct self_driven : reflex::qt::object<self_driven>
   int steps  = 0;
 };
 
+struct unnamed_heir : base_ticker
+{
+  void late() {}
+
+  timer<^^late> late_timer;
+};
+
 struct wants_an_argument
 {
   void tick(int) {}
@@ -161,6 +170,10 @@ TEST_CASE("a timer a class cannot dispatch is rejected at compile time")
     REFLEX_CONSTEVAL_THROWS_WITH("a timer for void ticker::tick() is owned by a base_ticker, which "
                                  "declares no such timer and would never fire it; write {this}",
                                  timer_meta::check_timer_owner(^^base_ticker, ^^ticker::tick));
+    REFLEX_CONSTEVAL_THROWS_WITH(
+        "the timer late_timer of unnamed_heir would never fire, since unnamed_heir does not name "
+        "itself in reflex::qt::object; derive reflex::qt::object<unnamed_heir, base_ticker>",
+        timer_meta::check_timer_owner(^^unnamed_heir, ^^unnamed_heir::late));
   }
 }
 
@@ -293,22 +306,67 @@ TEST_CASE("a timer Qt refuses to start is inactive")
   CHECK_FALSE(active);
 }
 
-TEST_CASE("a call from another thread leaves the timer alone")
+/** @brief the messages Qt's logging gets while @p run runs */
+template <typename F> static auto messages_during(F run) -> QStringList
+{
+  static QMutex      mutex;
+  static QStringList messages;
+  messages.clear();
+  const auto previous = qInstallMessageHandler(
+      [](QtMsgType, QMessageLogContext const&, QString const& message)
+      {
+        const QMutexLocker lock(&mutex);
+        messages.push_back(message);
+      });
+  run();
+  qInstallMessageHandler(previous);
+  return messages;
+}
+
+TEST_CASE("an interval too long for nanoseconds never fires")
+{
+  application();
+
+  ticker t;
+  for(auto type : {Qt::PreciseTimer, Qt::CoarseTimer, Qt::VeryCoarseTimer})
+  {
+    REQUIRE(t.tick_timer.start(std::chrono::milliseconds::max(), type));
+    REQUIRE(t.tock_timer.start(std::chrono::nanoseconds::max(), type));
+    CHECK_FALSE(spin_until([&t] { return t.ticks + t.tocks > 0; }, 20ms));
+  }
+  CHECK(t.tick_timer.stop());
+
+  const auto messages = messages_during([&t] { CHECK(t.tick_timer.start(-1h)); });
+  REQUIRE(messages.size() == 1);
+  CHECK(messages.front().contains("negative intervals aren't allowed"));
+  CHECK(spin_until([&t] { return t.ticks > 0; }, 2s));
+}
+
+TEST_CASE("a call from another thread leaves the timer alone and says so")
 {
   application();
 
   ticker t;
   REQUIRE(t.tick_timer.start(1ms));
 
-  bool        stopped   = true;
-  bool        restarted = true;
-  std::thread other(
+  bool       stopped   = true;
+  bool       restarted = true;
+  const auto messages  = messages_during(
       [&]
       {
-        stopped   = t.tick_timer.stop();
-        restarted = t.tick_timer.start(1h);
+        std::thread other(
+            [&]
+            {
+              stopped   = t.tick_timer.stop();
+              restarted = t.tick_timer.start(1h);
+            });
+        other.join();
       });
-  other.join();
+  CHECK(messages
+        == QStringList{"reflex.qt: stop() on the timer of void ticker::tick() was called from "
+                       "another thread than the one its ticker lives in",
+                       "reflex.qt: start() on the timer of void ticker::tick() was called from "
+                       "another thread than the one its ticker lives in"});
   CHECK_FALSE(stopped);
   CHECK_FALSE(restarted);
   CHECK(t.tick_timer.isActive());
