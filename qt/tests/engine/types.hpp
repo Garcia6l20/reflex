@@ -67,6 +67,7 @@ public:
   [[= qt::invocable]] void raise()
   {
     set(level, level + 1);
+    set(gauge, gauge + 1);
   }
 
   /** @brief Emits @ref pinged with @ref level plus one. */
@@ -80,6 +81,11 @@ public:
   {
     return ++value;
   }
+
+  /** @brief a property notified by the declared @ref gaugeChanged */
+  [[= qt::prop{}]] int gauge = 0;
+
+  [[= qt::notifier<^^gauge>]] signal<int> gaugeChanged{this};
 
 private:
   signal<int> pinged{this};

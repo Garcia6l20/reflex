@@ -256,7 +256,10 @@ template <typename T> auto describe() -> class_meta
     }
     if constexpr(strings::is_object and spec.notifying())
     {
-      constexpr auto notify_text = std::define_static_string(qt::detail::notifier_name_of(p));
+      constexpr auto declared    = qt::detail::notifier_for(p);
+      constexpr auto notify_text = std::define_static_string(
+          declared == meta::null ? qt::detail::notifier_name_of(p)
+                                 : std::string{identifier_of(declared)});
       described_property.notify  = std::string{notify_text};
     }
     described.properties.push_back(std::move(described_property));

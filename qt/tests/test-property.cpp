@@ -362,6 +362,45 @@ struct observed : reflex::qt::object<observed>
   }
 };
 
+struct noted : reflex::qt::object<noted>
+{
+  [[= prop{}]] int               value  = 0;
+  [[= prop{}]] int               width  = 0;
+  [[= prop{}]] int               height = 0;
+  [[= prop{}]] int               capped = 0;
+  [[= prop{}]] int               maybe  = 0;
+  [[= prop{.read = false}]] int  sink   = 0;
+  [[= prop{}]] int               plain  = 0;
+
+  [[= setter<^^capped>]] void setCapped(int next)
+  {
+    capped = next > 10 ? 10 : next;
+  }
+
+  [[= listener<^^value>]] void onValue()
+  {
+    value += 100;
+  }
+
+  [[= notifier<^^value>]] signal<int, defaulted<int>>                              told{this, 9};
+  [[= notifier<^^width>, = notifier<^^height>, = notifier<^^sink>]] signal<>       sized{this};
+  [[= notifier<^^capped>]] signal<int const&>                                      capping{this};
+  [[= notifier<^^maybe>]] signal<defaulted<int>>                                   maybeSent{this, -1};
+};
+
+struct[[= reflex::qt::naming::qt_style]] styled_notifier : reflex::qt::object<styled_notifier>
+{
+  friend reflex::qt::access<styled_notifier>;
+
+  signal<int> levelChanged{this};
+  signal<int> quietChanged{this};
+
+  [[= prop{.notify = false}]] int quiet = 0;
+
+private:
+  [[= prop{}]] int level = 0;
+};
+
 struct empty_value
 {
   bool operator==(empty_value const&) const = default;
@@ -619,6 +658,91 @@ struct overlapping_plain : reflex::qt::object<overlapping_plain>
   [[no_unique_address]] [[= prop{}]] empty_value e1;
   [[no_unique_address]] empty_value              plain;
   [[= prop{}]] int                               x = 5;
+};
+
+struct notifier_of_nothing : reflex::qt::object<notifier_of_nothing>
+{
+  int p1 = 0;
+
+  [[= notifier<^^p1>]] signal<> told{this};
+};
+
+struct inherited_target : reflex::qt::object<inherited_target, locked>
+{
+  [[= notifier<^^locked::open>]] signal<> told{this};
+};
+
+struct two_notifiers : reflex::qt::object<two_notifiers>
+{
+  [[= prop{}]] int p1 = 0;
+
+  [[= notifier<^^p1>]] signal<>    told{this};
+  [[= notifier<^^p1>]] signal<int> said{this};
+};
+
+struct notifier_of_the_silent : reflex::qt::object<notifier_of_the_silent>
+{
+  [[= prop{.notify = false}]] int p1 = 0;
+
+  [[= notifier<^^p1>]] signal<> told{this};
+};
+
+struct notifier_of_a_constant : reflex::qt::object<notifier_of_a_constant>
+{
+  [[= prop{}]] const int p1 = 0;
+
+  [[= notifier<^^p1>]] signal<> told{this};
+};
+
+struct notifier_on_a_member : reflex::qt::object<notifier_on_a_member>
+{
+  [[= prop{}]] int p1 = 0;
+
+  [[= notifier<^^p1>]] int told = 0;
+};
+
+struct notifier_on_a_method : reflex::qt::object<notifier_on_a_method>
+{
+  [[= prop{}]] int p1 = 0;
+
+  [[= notifier<^^p1>]] void told()
+  {}
+};
+
+struct notifier_of_another_type : reflex::qt::object<notifier_of_another_type>
+{
+  [[= prop{}]] int p1 = 0;
+
+  [[= notifier<^^p1>]] signal<QString> told{this};
+};
+
+struct notifier_wanting_two : reflex::qt::object<notifier_wanting_two>
+{
+  [[= prop{}]] int p1 = 0;
+
+  [[= notifier<^^p1>]] signal<int, int> told{this};
+};
+
+struct notifier_of_the_unreadable : reflex::qt::object<notifier_of_the_unreadable>
+{
+  [[= prop{.read = false}]] int p1 = 0;
+
+  [[= notifier<^^p1>]] signal<int> told{this};
+};
+
+struct colliding_signal : reflex::qt::object<colliding_signal>
+{
+  [[= prop{}]] int p1 = 0;
+
+  signal<int> p1Changed{this};
+};
+
+struct colliding_slot : reflex::qt::object<colliding_slot>
+{
+  [[= prop{}]] int p1 = 0;
+
+  [[= slot]] void p1Changed()
+  {}
 };
 
 struct setter_on_const : reflex::qt::object<setter_on_const>
@@ -1037,6 +1161,153 @@ TEST_CASE("two members connect cannot tell apart are rejected by name")
     REFLEX_CONSTEVAL_THROWS_WITH(
         "bad::overlapping_plain::x and bad::overlapping_plain::plain share an address",
         qtd::check_offsets(^^bad::overlapping_plain));
+  }
+}
+
+TEST_CASE("a declared signal notifies the properties it names")
+{
+  const QMetaObject& mo = noted::staticMetaObject;
+
+  QList<QByteArray> signatures;
+  for(int i = mo.methodOffset(); i < mo.methodCount(); ++i)
+  {
+    signatures.push_back(mo.method(i).methodSignature());
+  }
+  CHECK(signatures
+        == QList<QByteArray>{"told(int,int)",
+                             "told(int)",
+                             "sized()",
+                             "capping(int)",
+                             "maybeSent(int)",
+                             "maybeSent()",
+                             "plainChanged(int)"});
+
+  const auto notify_of = [&mo](const char* name)
+  { return mo.property(mo.indexOfProperty(name)).notifySignalIndex(); };
+  CHECK(notify_of("value") == mo.indexOfSignal("told(int,int)"));
+  CHECK(notify_of("width") == mo.indexOfSignal("sized()"));
+  CHECK(notify_of("height") == notify_of("width"));
+  CHECK(notify_of("maybe") == mo.indexOfSignal("maybeSent(int)"));
+}
+
+TEST_CASE("a declared notifier fires once per write with what a read answers")
+{
+  noted       n;
+  QList<int>  told;
+  QList<int>  extra;
+  QList<int>  capping;
+  QList<int>  maybe;
+  int         sized = 0;
+  QObject::connect(&n, &noted::told, [&](int value, int more) { told << value; extra << more; });
+  QObject::connect(&n, &noted::capping, [&](int value) { capping << value; });
+  QObject::connect(&n, &noted::maybeSent, [&](int value) { maybe << value; });
+  QObject::connect(&n, &noted::sized, [&sized] { ++sized; });
+
+  n.set(n.value, 1);
+  CHECK(told == QList<int>{101});
+  CHECK(extra == QList<int>{9});
+  REQUIRE(n.setProperty("value", 2));
+  CHECK(told == QList<int>{101, 102});
+  n.setProperty<"value">(102);
+  CHECK(told.size() == 2);
+
+  n.set(n.capped, 40);
+  CHECK(capping == QList<int>{10});
+  n.set(n.maybe, 3);
+  CHECK(maybe == QList<int>{3});
+
+  n.set(n.width, 1);
+  n.set(n.height, 1);
+  n.set(n.sink, 1);
+  CHECK(sized == 3);
+}
+
+TEST_CASE("connect on a member follows its declared notifier, as signal and as slot")
+{
+  noted a;
+  noted b;
+  int   value = 0;
+
+  REQUIRE(QObject::connect(&a, &noted::value, [&value](int next) { value = next; }));
+  a.set(a.value, 1);
+  CHECK(value == 101);
+
+  CHECK_FALSE(QObject::connect(&a, &noted::width, [](int) {}));
+  CHECK_FALSE(QObject::connect(&a, &noted::sink, [](int) {}));
+
+  int capped = 0;
+  REQUIRE(QObject::connect(&a, &noted::maybe, &b, &noted::capped));
+  REQUIRE(QObject::connect(&b, &noted::capped, [&capped](int next) { capped = next; }));
+  REQUIRE(QObject::connect(&b, &noted::capped, &b, &noted::plain));
+  a.set(a.maybe, 25);
+  CHECK(capped == 10);
+  CHECK(b.plain == 10);
+
+  CHECK(QMetaMethod::fromSignal(&noted::value).methodSignature() == "told(int,int)");
+}
+
+TEST_CASE("the naming convention finds a declared notifier")
+{
+  const QMetaObject& mo = styled_notifier::staticMetaObject;
+  CHECK(mo.methodCount() == mo.methodOffset() + 2);
+  CHECK(mo.property(mo.indexOfProperty("level")).notifySignal().methodSignature()
+        == "levelChanged(int)");
+  CHECK(not mo.property(mo.indexOfProperty("quiet")).hasNotifySignal());
+
+  styled_notifier s;
+  int             level = 0;
+  int             quiet = 0;
+  QObject::connect(&s, &styled_notifier::levelChanged, [&level](int value) { level = value; });
+  QObject::connect(&s, &styled_notifier::quietChanged, [&quiet](int) { ++quiet; });
+  REQUIRE(s.setProperty("level", 6));
+  s.set(s.quiet, 1);
+  CHECK(level == 6);
+  CHECK(quiet == 0);
+}
+
+TEST_CASE("a notifier that cannot be honoured is rejected by name")
+{
+  consteval
+  {
+    REFLEX_CONSTEVAL_NOTHROW(qtd::validate_properties(^^noted));
+    REFLEX_CONSTEVAL_NOTHROW(qtd::validate_properties(^^styled_notifier));
+
+    REFLEX_CONSTEVAL_THROWS_WITH("the notifier told names bad::notifier_of_nothing::p1, which is "
+                                 "not a data member of notifier_of_nothing annotated with prop{}",
+                                 qtd::validate_properties(^^bad::notifier_of_nothing));
+    REFLEX_CONSTEVAL_THROWS_WITH("the notifier told names locked::open, which is not a data member "
+                                 "of inherited_target annotated with prop{}",
+                                 qtd::validate_properties(^^bad::inherited_target));
+    REFLEX_CONSTEVAL_THROWS_WITH("the property p1 already has a notifier; keep one",
+                                 qtd::validate_properties(^^bad::two_notifiers));
+    REFLEX_CONSTEVAL_THROWS_WITH("the notifier told names p1, which never notifies",
+                                 qtd::validate_properties(^^bad::notifier_of_the_silent));
+    REFLEX_CONSTEVAL_THROWS_WITH("the notifier told names p1, which never notifies",
+                                 qtd::validate_properties(^^bad::notifier_of_a_constant));
+    REFLEX_CONSTEVAL_THROWS_WITH("the notifier told is not a signal<...> data member",
+                                 qtd::validate_properties(^^bad::notifier_on_a_member));
+    REFLEX_CONSTEVAL_THROWS_WITH("the member function told carries qt::notifier, which goes on a "
+                                 "signal<...> data member",
+                                 qtd::validate_properties(^^bad::notifier_on_a_method));
+    REFLEX_CONSTEVAL_THROWS_WITH("the signal told cannot notify p1: it has to be callable with no "
+                                 "argument, or with one int",
+                                 qtd::validate_properties(^^bad::notifier_of_another_type));
+    REFLEX_CONSTEVAL_THROWS_WITH("the signal told cannot notify p1",
+                                 qtd::validate_properties(^^bad::notifier_wanting_two));
+    REFLEX_CONSTEVAL_THROWS_WITH("the signal told takes the value of p1, which is declared .read = "
+                                 "false and has none to send",
+                                 qtd::validate_properties(^^bad::notifier_of_the_unreadable));
+    REFLEX_CONSTEVAL_THROWS_WITH(
+        "the property p1 of colliding_signal generates the signal p1Changed, and the class "
+        "declares one of that name; delete it, the generated one carries the value, or annotate it "
+        "with qt::notifier<^^p1> below the property, or declare the property .notify = false",
+        qtd::validate_properties(^^bad::colliding_signal));
+    REFLEX_CONSTEVAL_THROWS_WITH(
+        "generates the signal p1Changed, and the class publishes a member function of that name",
+        qtd::validate_properties(^^bad::colliding_slot));
+    REFLEX_CONSTEVAL_THROWS_WITH("the property value is notified by the declared signal told; "
+                                 "connect to that signal",
+                                 qtd::check_notifying(^^noted::value));
   }
 }
 
