@@ -143,16 +143,23 @@ public:
 private:
   template <typename, typename> friend class object;
 
+  /** @brief @p interval in nanoseconds, at most a hundred years either way
+   *
+   * Compared as `long double`: the common type of an unsigned interval and a
+   * signed limit is unsigned, and other pairs overflow on the way to it.
+   */
   template <typename Rep, typename Period>
   static constexpr auto in_nanoseconds(std::chrono::duration<Rep, Period> interval)
       -> std::chrono::nanoseconds
   {
+    using wide = std::chrono::duration<long double>;
+
     constexpr std::chrono::hours longest{24 * 36'500};
-    if(interval > longest)
+    if(wide{interval} > wide{longest})
     {
       return longest;
     }
-    if(interval < -longest)
+    if(wide{interval} < -wide{longest})
     {
       return -longest;
     }

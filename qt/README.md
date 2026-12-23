@@ -314,8 +314,9 @@ QObject::connect(&b, &dial::angle, &a, &dial::angle);
 
 **Three kinds of pair never settle and recurse until the stack is gone**: a `double`
 holding NaN, which never equals itself, a type [nothing can
-compare](#what-counts-as-a-change), and two setters that never agree on a value. Bind such
-a pair one way, or through a lambda that decides when to stop.
+compare](#what-counts-as-a-change), a view with a setter included, and two setters that
+never agree on a value. Bind such a pair one way, or through a lambda that decides when to
+stop.
 
 Qt does not check the class of the receiver here. A delivery to an object of another class
 is dropped with a warning naming both, for a property and for a signal chained into a
