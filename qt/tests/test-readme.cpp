@@ -66,6 +66,24 @@ struct dial : qt::object<dial>
   }
 };
 
+struct motor : qt::object<motor>
+{
+  [[= qt::prop{}]] int speed = 0;
+
+  [[= qt::setter<^^speed>]] void setSpeed(int value)
+  {
+    requested = value;
+  }
+
+  void applied()
+  {
+    speed = requested;
+    propertyChanged<"speed">(speed);
+  }
+
+  int requested = 0;
+};
+
 struct own_set : qt::object<own_set>
 {
   [[= qt::prop{}]] int value = 0;
@@ -549,21 +567,24 @@ TEST_CASE("README: two properties with setters are bound both ways")
   dial a;
   dial b;
   QObject::connect(&a, &dial::angle, &b, &dial::angle);
-  QObject::connect(&b,
-                   &dial::angle,
-                   &a,
-                   [&a](int angle)
-                   {
-                     if(angle != a.angle)
-                     {
-                       a.set(a.angle, angle);
-                     }
-                   });
+  QObject::connect(&b, &dial::angle, &a, &dial::angle);
 
   a.set(a.angle, 370);
   CHECK(b.angle == 10);
   b.set(b.angle, 20);
   CHECK(a.angle == 20);
+}
+
+TEST_CASE("README: a setter that applies later notifies by itself")
+{
+  motor m;
+  int   speed = 0;
+  QObject::connect(&m, &motor::speed, [&speed](int value) { speed = value; });
+
+  m.set(m.speed, 5);
+  CHECK(speed == 0);
+  m.applied();
+  CHECK(speed == 5);
 }
 
 TEST_CASE("README: a class with its own set reaches the one of the base")

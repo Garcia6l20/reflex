@@ -97,6 +97,7 @@ TEST_CASE("the engine follows a property written from C++ and from QML")
 
   CHECK(root->property("gauges").value<QJSValue>().toVariant().toList() == QVariantList{1, 9});
   CHECK(root->property("boundGauge").toInt() == 9);
+  CHECK(root->property("limits").value<QJSValue>().toVariant().toList() == QVariantList{10});
 }
 
 TEST_CASE("the engine reads adopted gadgets as QML value types")

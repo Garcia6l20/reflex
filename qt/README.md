@@ -232,8 +232,7 @@ member function `set` of its own hides this one, and reaches it as `this->object
 class template the base is dependent, so write `this->set(...)`.
 
 A write of the value the property already holds notifies nothing, as moc's own
-`setProperty` does. A property whose type is not equality-comparable is allowed and always
-notifies.
+`setProperty` does. See [what counts as a change](#what-counts-as-a-change).
 
 A read copies the member out and a write copies the value in, so a move-only type such as
 `std::unique_ptr` needs a [getter](#accessors) to be readable and a setter to be writable.
@@ -276,8 +275,9 @@ struct scaled : qt::object<scaled>
 - A getter is callable with no argument and returns the property's type or one converting to
   it. A read answers the property's type either way.
 - A setter is callable with one lvalue of the property's type, so `QString const&` and
-  `QStringView` both do for a `QString`, and `QString&&` does not. It replaces the whole
-  write, change detection included, so a property with a setter notifies on every write.
+  `QStringView` both do for a `QString`, and `QString&&` does not. It replaces the
+  assignment. The listener and the notify signal run when a read after it differs from a
+  read before it, see [below](#what-counts-as-a-change).
 - A listener is callable with no argument, runs after the write and before the notify
   signal, and is rejected on a property declared `.notify = false`.
 - A floating-point value may not pass through an integer: a `double` getter on an `int`
@@ -285,6 +285,32 @@ struct scaled : qt::object<scaled>
   fine.
 - Defaulted trailing arguments are fine on all three, and so is a static member function.
 - One accessor of each kind per property. A second one is a compile error.
+
+#### What counts as a change
+
+A write that changes nothing notifies nobody. Without a setter the new value is compared
+with the member. With one, the property is read before and after the setter, through its
+getter if it has one, so a clamping setter at its limit is silent.
+
+Where nothing can be compared, every write notifies: a type without `operator==`, and a
+property with a setter declared `.read = false`. The two reads are left out when the
+property has neither a listener nor a notify signal.
+
+A setter that notifies by itself is counted on top. Calling `propertyChanged<"x">(value)`,
+or `set` on its own property, gives two notifications for a write that changes the value.
+A setter that stores the request and applies it later changes nothing when it returns, so
+it does have to notify once the value lands:
+
+```cpp
+void applied()
+{
+  speed = requested;
+  propertyChanged<"speed">(speed);
+}
+```
+
+A property with a [declared signal](#declaring-the-signal-yourself) emits that signal
+instead.
 
 ### Naming conventions
 
@@ -390,20 +416,18 @@ The delivery is a `set` on the receiver: setter, listener and notify signal run,
 member that is not a writable property ends in the same `qFatal`. So does a receiver of
 another class, which Qt does not check for a data member.
 
-Two properties bound both ways settle, because a write of the same value notifies nothing.
-**A property with a setter notifies on every write**, whatever the setter does with the
-value, so two of those recurse until the stack is gone. So does a `double` holding NaN,
-which never equals itself. Compare on one side:
+Two properties bound both ways settle, with setters or without, because a write that leaves
+the value unchanged notifies nothing:
 
 ```cpp
 QObject::connect(&a, &dial::angle, &b, &dial::angle);
-QObject::connect(&b, &dial::angle, &a, [&a](int angle) {
-  if(angle != a.angle)
-  {
-    a.set(a.angle, angle);
-  }
-});
+QObject::connect(&b, &dial::angle, &a, &dial::angle);
 ```
+
+**Two kinds of pair recurse until the stack is gone**, since every write of theirs
+notifies: a `double` holding NaN, which never equals itself, and a property with nothing
+to compare, of a type without `operator==`. Two setters that never agree on a value do the
+same. Bind such a pair one way, or through a lambda that decides when to stop.
 
 #### Declaring the signal yourself
 
