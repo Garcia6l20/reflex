@@ -314,10 +314,18 @@ h.resetProperty<"target">();    // the same by name
 the value: the listener and the notify signal follow by themselves when it did, where a moc
 class has to emit its own signal.
 
+**Calling `resetTarget()` itself notifies nobody.** Connect a button to a lambda calling
+`reset`, or to a slot that does:
+
+```cpp
+QObject::connect(&button, &QPushButton::clicked, &h, [&h] { h.reset(h.target); });
+```
+
 `reset(member)` finds the property the way `set` does, with the same compile errors and the
-same `qFatal`. A member function named `reset` in the class hides it, and
-`this->object::reset(member)` reaches it. A property declared `.write = false` may have a
-resetter. A constant one may not, which is stricter than moc.
+same `qFatal`. In a class with a `reset` of its own, write `resetProperty(member)`. A
+property declared `.write = false` may have a resetter, for C++ and `QMetaProperty::reset`:
+QML refuses any assignment to it, `undefined` included. A constant one may not, which is
+stricter than moc.
 
 #### What counts as a change
 

@@ -216,7 +216,7 @@ template <typename Super> Super* checked_receiver(QObject* receiver, const char*
   {
     static constexpr auto name     = std::define_static_string(spelled_type_name(^^Super));
     const char* const     received = receiver->metaObject()->className();
-    qWarning("reflex.qt: a signal connected to a %s of %s was dropped: the receiver is a %s%s",
+    qWarning("reflex.qt: a signal connected to a %s of %s delivered nothing: the receiver is a %s%s",
              target,
              name,
              received,

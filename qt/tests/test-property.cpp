@@ -551,6 +551,21 @@ struct resettable : reflex::qt::object<resettable>
   int heard = 0;
 };
 
+struct own_reset : reflex::qt::object<own_reset>
+{
+  [[= prop{}]] int level = 0;
+
+  [[= resetter<^^level>]] void resetLevel()
+  {
+    level = 7;
+  }
+
+  [[= slot]] void reset()
+  {
+    resetProperty(level);
+  }
+};
+
 struct resettable_heir : reflex::qt::object<resettable_heir, resettable>
 {
   [[= prop{}]] int own = 5;
@@ -1732,6 +1747,24 @@ TEST_CASE("every reset path runs the resetter and notifies a change")
   CHECK(calls == 8);
 }
 
+TEST_CASE("a class with its own reset names the member through resetProperty")
+{
+  own_reset o;
+  int       level = 0;
+  QObject::connect(&o, &own_reset::level, [&level](int value) { level = value; });
+
+  REQUIRE(QMetaObject::invokeMethod(&o, "reset"));
+  CHECK(level == 7);
+  o.set(o.level, 1);
+  o.resetProperty(o.level);
+  CHECK(level == 7);
+
+  o.set(o.level, 1);
+  o.resetLevel();
+  CHECK(o.level == 7);
+  CHECK(level == 1);
+}
+
 TEST_CASE("only a property with a resetter is resettable")
 {
   const QMetaObject& mo = resettable::staticMetaObject;
@@ -2035,13 +2068,13 @@ TEST_CASE("a delivery to a receiver of another class is dropped with a warning")
   mixed chained;
   QObject::connect(&chained, &mixed::sig, &other, &mixed::sig);
   CHECK(message_during([&] { chained.sig(1); })
-        == "reflex.qt: a signal connected to a signal of mixed was dropped: the receiver is a "
+        == "reflex.qt: a signal connected to a signal of mixed delivered nothing: the receiver is a "
            "locked, or is being destroyed and no longer a full object");
 
   observed source;
   QObject::connect(&source, &observed::first, &other, &observed::second);
   CHECK(message_during([&] { source.set(source.first, 1); })
-        == "reflex.qt: a signal connected to a property of observed was dropped: the receiver is a "
+        == "reflex.qt: a signal connected to a property of observed delivered nothing: the receiver is a "
            "locked, or is being destroyed and no longer a full object");
 }
 
@@ -2052,7 +2085,7 @@ TEST_CASE("a base class deleting its children does not end the program")
   QObject::connect(child, &QObject::destroyed, parent, &adopting_heir::gone);
 
   CHECK(message_during([parent] { delete parent; })
-            .startsWith("reflex.qt: a signal connected to a signal of adopting_heir was dropped: "
+            .startsWith("reflex.qt: a signal connected to a signal of adopting_heir delivered nothing: "
                         "the receiver is a QObject"));
 }
 
