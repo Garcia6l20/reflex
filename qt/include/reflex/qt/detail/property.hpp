@@ -246,18 +246,25 @@ consteval auto notifier_for(meta::info Property) -> meta::info
   return meta::null;
 }
 
-/** @brief whether the first argument of the declared @p Signal takes @p Property's value */
-consteval bool takes_value_of(meta::info Signal, meta::info Property)
+/** @brief the type of the first argument of the declared @p Signal, `meta::null` with none */
+consteval auto first_argument_of(meta::info Signal) -> meta::info
 {
   const auto arguments = template_arguments_of(dealias(meta::remove_const(type_of(Signal))));
   if(arguments.size() < 2)
   {
-    return false;
+    return meta::null;
   }
   const auto first = dealias(arguments[1]);
-  const auto taken =
-      meta::is_template_instance_of(first, ^^defaulted) ? template_arguments_of(first)[0] : first;
-  return dealias(meta::remove_cvref(taken)) == dealias(property_type_of(Property));
+  return meta::is_template_instance_of(first, ^^defaulted) ? dealias(template_arguments_of(first)[0])
+                                                           : first;
+}
+
+/** @brief whether the first argument of the declared @p Signal takes @p Property's value */
+consteval bool takes_value_of(meta::info Signal, meta::info Property)
+{
+  const auto taken = first_argument_of(Signal);
+  return taken != meta::null
+     and dealias(meta::remove_cvref(taken)) == dealias(property_type_of(Property));
 }
 
 /** @brief how many arguments the declared @p Signal cannot be emitted without */
@@ -283,6 +290,33 @@ consteval bool notifier_carries_value(meta::info Property)
   }
   const auto declared = notifier_for(Property);
   return declared == meta::null or takes_value_of(declared, Property);
+}
+
+/** @brief whether `connect` on the member @p Property observes it
+ *
+ * The notify signal has to carry the value, and to notify no other property: a
+ * shared one would deliver theirs as if it were this one's.
+ */
+consteval bool observed_through_member(meta::info Property)
+{
+  if(not notifier_carries_value(Property))
+  {
+    return false;
+  }
+  const auto declared = notifier_for(Property);
+  if(declared == meta::null)
+  {
+    return true;
+  }
+  for(auto p : meta::nonstatic_data_members_annotated_with(
+          parent_of(Property), ^^prop, meta::access_context::unchecked()))
+  {
+    if(p != Property and notifier_for(p) == declared)
+    {
+      return false;
+    }
+  }
+  return true;
 }
 
 /** @brief the data member of @p Super named @p name and annotated as a property */
@@ -712,15 +746,30 @@ consteval void check_notifier_of(meta::info Super, meta::info Property)
   {
     const std::string signal{identifier_of(declared)};
     const auto        required = required_arguments_of(declared);
+    const auto        taken    = first_argument_of(declared);
+    const auto        targets  = notifier_targets_of(declared);
+    const std::string by_name =
+        std::ranges::contains(targets, Property)
+            ? ""
+            : "; naming::qt_style picked it by its name, so rename it or declare " + property
+                  + " .notify = false";
     REFLEX_META_CHECK(
         required == 0 or (required == 1 and takes_value_of(declared, Property)),
         "the signal " + signal + " cannot notify " + property
             + ": it has to be callable with no argument, or with one "
-            + std::string{display_string_of(dealias(property_type_of(Property)))},
+            + std::string{display_string_of(dealias(property_type_of(Property)))} + by_name,
         declared);
+    REFLEX_META_CHECK(not takes_value_of(declared, Property) or not meta::is_reference_type(taken)
+                          or meta::is_const_type(meta::remove_reference(taken)),
+                      "the signal " + signal + " takes the value of " + property + " as "
+                          + std::string{display_string_of(taken)}
+                          + ", and a write has only a copy to send; take it by value or by const "
+                            "reference"
+                          + by_name,
+                      declared);
     REFLEX_META_CHECK(required == 0 or spec.read,
                       "the signal " + signal + " takes the value of " + property
-                          + ", which is declared .read = false and has none to send",
+                          + ", which is declared .read = false and has none to send" + by_name,
                       declared);
     return;
   }
@@ -747,6 +796,48 @@ consteval void check_notifier_of(meta::info Super, meta::info Property)
                           + ", and the class publishes a member function of that name; rename it, "
                             "or declare the property .notify = false",
                       fn);
+  }
+}
+
+/** @brief rejects a signal of @p Super named as the one an inherited property generates
+ *
+ * Every write emits the inherited one, so a slot on the new one never runs. A
+ * signal notifying a property of @p Super itself is another matter.
+ */
+consteval void check_shadowed_notifiers(meta::info Super, meta::info Base)
+{
+  constexpr auto ctx = meta::access_context::unchecked();
+  for(auto b : bases_of(Base, ctx))
+  {
+    const auto base = dealias(type_of(b));
+    check_shadowed_notifiers(Super, base);
+    if(not meta::is_subclass_of(base, substitute(^^qt::gadget, {base}), ctx))
+    {
+      continue;
+    }
+    for(auto p : meta::nonstatic_data_members_annotated_with(base, ^^prop, ctx))
+    {
+      if(not property_spec_of(p).notifying() or notifier_for(p) != meta::null)
+      {
+        continue;
+      }
+      const std::string name = std::string{identifier_of(p)} + "Changed";
+      for(auto m : meta::nonstatic_data_members_of(Super, ctx))
+      {
+        const bool same = is_signal(m) and has_identifier(m) and identifier_of(m) == name;
+        REFLEX_META_CHECK(
+            not same
+                or std::ranges::any_of(
+                    meta::nonstatic_data_members_annotated_with(Super, ^^prop, ctx),
+                    [m](meta::info own) { return notifier_for(own) == m; }),
+            "the signal " + name + " of " + class_name_of(Super)
+                + " has the name of the notify signal the inherited property "
+                + std::string{identifier_of(p)} + " of " + class_name_of(base)
+                + " generates, and no write emits it; delete it and connect to the property, or "
+                  "rename it",
+            m);
+      }
+    }
   }
 }
 
@@ -790,6 +881,7 @@ consteval auto validate_properties(meta::info Super) -> bool
       check_notifier_of(Super, p);
     }
   }
+  check_shadowed_notifiers(Super, Super);
   return true;
 }
 
@@ -938,7 +1030,7 @@ consteval bool check_connectable(meta::info Super, meta::info type)
   for(auto p : meta::nonstatic_data_members_annotated_with(
           Super, ^^prop, meta::access_context::unchecked()))
   {
-    if((notifier_carries_value(p) or property_spec_of(p).writable())
+    if((observed_through_member(p) or property_spec_of(p).writable())
        and dealias(type_of(p)) == dealias(type))
     {
       return true;

@@ -139,49 +139,39 @@ consteval bool check_method_parameters(meta::info Member)
   return true;
 }
 
-/** @brief whether `connect` finds @p Member of @p Super by its offset */
+/** @brief whether `connect` finds @p Member of its class by its offset */
 consteval bool matched_by_offset(meta::info Member)
 {
   return is_signal(Member)
-      or (meta::has_annotation(Member, ^^qt::prop) and notifier_carries_value(Member));
+      or (meta::has_annotation(Member, ^^qt::prop) and observed_through_member(Member));
 }
 
 /** @brief rejects two members of @p Super that `connect` cannot tell apart
  *
  * A pointer to data member reaches Qt as an offset and nothing else. An empty
- * `[[no_unique_address]]` member can share the one of a signal or a property,
- * and the slot then reads an argument of the wrong type. A member of a type
- * `connect` refuses does no harm.
+ * `[[no_unique_address]]` member can share the one of a signal or a property.
+ * When `connect` finds both, a slot can be bound to the wrong one and read past
+ * its argument.
  */
 consteval bool check_offsets(meta::info Super)
 {
-  const auto members =
-      meta::nonstatic_data_members_of(Super, meta::access_context::unchecked());
-  const auto connectable = [&](meta::info m)
-  {
-    return std::ranges::any_of(members,
-                               [&](meta::info other)
-                               {
-                                 return matched_by_offset(other)
-                                    and dealias(type_of(other)) == dealias(type_of(m));
-                               });
-  };
-
-  for(auto m : members)
+  std::vector<meta::info> matched;
+  for(auto m : meta::nonstatic_data_members_of(Super, meta::access_context::unchecked()))
   {
     if(not matched_by_offset(m))
     {
       continue;
     }
-    for(auto other : members)
+    for(auto other : matched)
     {
-      REFLEX_META_CHECK(other == m or offset_of(other) != offset_of(m) or not connectable(other),
-                        std::string{display_string_of(m)} + " and "
-                            + std::string{display_string_of(other)}
+      REFLEX_META_CHECK(offset_of(other) != offset_of(m),
+                        std::string{display_string_of(other)} + " and "
+                            + std::string{display_string_of(m)}
                             + " share an address, which connect cannot tell apart; drop "
                               "[[no_unique_address]]",
                         m);
     }
+    matched.push_back(m);
   }
   return true;
 }

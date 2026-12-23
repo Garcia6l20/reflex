@@ -415,7 +415,8 @@ QObject::connect(&slider, &QSlider::valueChanged, &b, &counter::value);  // any 
 The delivery is a `set` on the receiver: setter, listener and notify signal run, and a
 member that is not a writable property ends in the same `qFatal`. So does a receiver of
 another class, which Qt does not check for a data member. The same goes for a signal
-chained into a `signal` member.
+chained into a `signal` member. Name the receiver: without one, `connect(&a,
+&counter::value, &counter::value)` writes into the sender.
 
 Two properties bound both ways settle, with setters or without, because a write that leaves
 the value unchanged notifies nothing:
@@ -457,14 +458,19 @@ public:
 - The signal goes below the properties it names, since `^^width` has to be declared.
 - It is sent the value when its first argument has the property's type, and nothing
   otherwise. Any further argument has to be `qt::defaulted<>`.
-- `connect(&c, &canvas::zoom, ...)` follows it when it carries the value. For `resized` it
-  does not, so connect to `&canvas::resized`: on the member, Qt warns `signal not found`.
+- `connect(&c, &canvas::zoom, ...)` follows it when it carries the value and notifies that
+  property alone. A shared signal would deliver the other properties' values, and `resized`
+  sends none, so for `width` connect to `&canvas::resized`. On the member, Qt warns `signal
+  not found`.
 - A property with such a signal has no `propertyChanged<"x">`. Naming it is a compile error.
 - The signal and the property are declared in the same class.
 
 A signal, a slot or an invocable named `<p>Changed` next to a property `p` that generates
 its own is a compile error, since Qt would see two of one name. Under `naming::qt_style` a
 signal of that name is the notifier, with no annotation.
+
+A signal named after the generated notify signal of an *inherited* property is a compile
+error too, since no write would emit it. Connect to the property, or rename the signal.
 
 ### Timers
 
