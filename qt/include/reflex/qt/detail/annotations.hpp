@@ -114,6 +114,7 @@ template <typename T> struct drop_default<defaulted<T>>
 
 template <typename T> using drop_default_t = typename drop_default<T>::type;
 
+/** @brief the types a signal stores its defaults as, a reference as the value behind it */
 consteval auto default_types_of(std::initializer_list<meta::info> args) -> std::vector<meta::info>
 {
   std::vector<meta::info> types;
@@ -121,7 +122,7 @@ consteval auto default_types_of(std::initializer_list<meta::info> args) -> std::
   {
     if(meta::is_template_instance_of(a, ^^defaulted))
     {
-      types.push_back(template_arguments_of(a)[0]);
+      types.push_back(dealias(meta::remove_cvref(template_arguments_of(a)[0])));
     }
   }
   return types;
@@ -170,8 +171,7 @@ template <typename ObjectT, typename... Args> class signal_decl
   }
 
 public:
-  using arguments_type = std::tuple<drop_default_t<Args>...>;
-  using defaults_type  = [:substitute(^^std::tuple, default_types_of({^^Args...})):];
+  using defaults_type = [:substitute(^^std::tuple, default_types_of({^^Args...})):];
 
   static constexpr std::size_t argument_count = sizeof...(Args);
   static constexpr std::size_t default_count  = std::tuple_size_v<defaults_type>;
@@ -215,11 +215,19 @@ private:
     }
   }
 
+  /** @brief Emits, each argument converted at the call as for a function.
+   *
+   * What a conversion makes for a reference parameter outlives the emission.
+   */
+  void emit_values(drop_default_t<Args>... values)
+  {
+    owner_->trigger(this, values...);
+  }
+
   template <std::size_t... I, typename... CallArgs>
   void emit_with(std::index_sequence<I...>, CallArgs&&... args)
   {
-    arguments_type full = arguments_type(argument_at<I>(std::forward<CallArgs>(args)...)...);
-    std::apply([this](auto const&... a) { owner_->trigger(this, a...); }, full);
+    emit_values(argument_at<I>(std::forward<CallArgs>(args)...)...);
   }
 
   ObjectT*                            owner_ = nullptr;
