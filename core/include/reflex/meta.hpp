@@ -245,24 +245,16 @@ REFLEX_EXPORT namespace reflex::meta
    * means to make, so they become a diagnostic instead of a member that
    * silently fails to publish.
    *
-   * Catching rather than testing the kind up front ties the answer to
-   * `annotations_of`: the day it describes a template, every query built on
-   * this one reports the annotations instead of nothing.
+   * The kind is tested up front rather than caught, since `try` is rejected
+   * under `-fno-exceptions` even in a consteval function.
    */
   consteval auto annotations_of_or_empty(info R) -> std::vector<info>
   {
-    try
+    if(is_template(R) or (is_bit_field(R) and not has_identifier(R)))
     {
-      return annotations_of(R);
+      return {};
     }
-    catch(std::meta::exception const&)
-    {
-      if(is_template(R) or is_bit_field(R))
-      {
-        return {};
-      }
-      throw;
-    }
+    return annotations_of(R);
   }
 
   consteval auto annotations_of_with(info R, info A)
