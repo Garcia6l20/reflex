@@ -557,6 +557,13 @@ restart its own timer, and a derived object drives a timer its base declares.
   timer's functions twice: the assembler stops on `symbol ... is already defined`, with no
   line of your code.
 
+### Translations
+
+`tr("text")` looks the text up under the class, as in a `Q_OBJECT` class, and `lupdate`
+files it there. `lupdate` also prints `Class 'x' lacks Q_OBJECT macro`, which can be
+ignored. In a class template it does not see `this->tr(...)`: write
+`QCoreApplication::translate("context", "text")` there.
+
 ### Class infos
 
 `[[= qt::classinfo{key, value}]]` on the class is a `Q_CLASSINFO`, one per annotation:

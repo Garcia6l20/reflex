@@ -70,6 +70,17 @@ public:
 
   using gadget<Super>::staticMetaObject;
 
+#ifndef QT_NO_TRANSLATION
+  /** @brief The translation of @p text filed under the class, `Q_OBJECT`'s own `tr`.
+   *
+   * Without it the name would be `QObject::tr`, which looks under `QObject`.
+   */
+  static QString tr(const char* text, const char* comment = nullptr, int n = -1)
+  {
+    return staticMetaObject.tr(text, comment, n);
+  }
+#endif
+
   const QMetaObject* metaObject() const override
   {
     return QObject::d_ptr->metaObject ? QObject::d_ptr->dynamicMetaObject() : &staticMetaObject;

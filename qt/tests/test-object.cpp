@@ -2,9 +2,12 @@
 
 #include <reflex/qt.hpp>
 
+#include <QtCore/QCoreApplication>
 #include <QtCore/QMetaMethod>
 #include <QtCore/QMetaProperty>
 #include <QtCore/QString>
+#include <QtCore/QTimer>
+#include <QtCore/QTranslator>
 #include <QtCore/QVariant>
 
 #include <string_view>
@@ -269,4 +272,71 @@ TEST_CASE("a container of a custom type round-trips as a property")
   CHECK(l.setProperty("tags", QVariant::fromValue(tags)));
   CHECK(l.tags == tags);
   CHECK(l.property("tags").value<QList<custom>>() == tags);
+}
+
+namespace translated
+{
+struct own : reflex::qt::object<own>
+{
+  QString text()
+  {
+    return tr("own", "a comment", 2);
+  }
+};
+
+struct plain_heir : own
+{
+  QString inherited()
+  {
+    return tr("plain_heir");
+  }
+};
+
+struct over_moc : reflex::qt::object<over_moc, QTimer>
+{
+  QString text()
+  {
+    return tr("over_moc");
+  }
+};
+
+template <typename T> struct boxed : reflex::qt::object<boxed<T>>
+{
+  QString text()
+  {
+    return this->tr("boxed");
+  }
+};
+}
+
+TEST_CASE("tr looks a text up under the class, as a moc class does")
+{
+  struct recorder : QTranslator
+  {
+    bool isEmpty() const override
+    {
+      return false;
+    }
+
+    QString translate(const char* context, const char* text, const char* comment, int n)
+        const override
+    {
+      return QStringLiteral("%1|%2|%3|%4").arg(context, text, comment).arg(n);
+    }
+  };
+
+  int              argc   = 1;
+  char             arg0[] = "reflex-test-qt-object";
+  char*            argv[] = {arg0, nullptr};
+  QCoreApplication application(argc, argv);
+  recorder         translator;
+  REQUIRE(QCoreApplication::installTranslator(&translator));
+
+  CHECK(translated::own{}.text() == "translated::own|own|a comment|2");
+  CHECK(translated::plain_heir{}.inherited() == "translated::own|plain_heir||-1");
+  CHECK(translated::over_moc{}.text() == "translated::over_moc|over_moc||-1");
+  CHECK(translated::boxed<unsigned>{}.text() == "translated::boxed<uint>|boxed||-1");
+  CHECK(translated::own::tr("static") == "translated::own|static||-1");
+
+  QCoreApplication::removeTranslator(&translator);
 }
