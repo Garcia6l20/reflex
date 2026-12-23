@@ -1,5 +1,6 @@
 #include <reflex/const_check.hpp>
 #include <reflex/qt.hpp>
+#include <reflex/qt/moc/export.hpp>
 #include <reflex/qt/moc/module.hpp>
 
 #include <doctest/doctest.h>
@@ -47,6 +48,25 @@ struct hidden_property : qt::object<hidden_property>
 private:
   [[= qt::prop{}]] int secret = 0;
 };
+
+namespace templated
+{
+template <typename T, int N> struct [[= qt::publish]] box
+{
+  [[= qt::prop{}]] T value{};
+};
+
+template <typename T> struct holder : qt::object<holder<T>>
+{
+  [[= qt::prop{}]] T held{};
+};
+} // namespace templated
+
+REFLEX_QT_MODULE(template_types, m)
+{
+  m.expose<templated::box<unsigned, 4>>();
+  m.expose<templated::holder<int>>();
+}
 
 struct unpublished_enums : qt::object<unpublished_enums>
 {
@@ -110,6 +130,23 @@ TEST_CASE("a nested namespace is reached by naming it, and the order is the body
   static_assert(exposed.size() == 2);
   static_assert(exposed[0] == ^^shapes::inner::deep);
   static_assert(exposed[1] == ^^shapes::line);
+}
+
+TEST_CASE("a class template instance enters the document under its own name")
+{
+  const auto document = moc::metatypes_of<template_types>();
+
+  REQUIRE(document.size() == 1);
+  REQUIRE(document.front().classes.size() == 2);
+
+  auto const& box = document.front().classes.front();
+  CHECK(box.className == "box<unsigned int, 4>");
+  CHECK(box.qualifiedClassName == "templated::box<unsigned int, 4>");
+  CHECK(box.gadget);
+  REQUIRE(box.properties.size() == 1);
+  CHECK(box.properties.front().type == "uint");
+
+  CHECK(document.front().classes.back().className == "holder<int>");
 }
 
 TEST_CASE("an empty module body exposes nothing")

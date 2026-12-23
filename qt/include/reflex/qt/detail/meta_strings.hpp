@@ -117,6 +117,31 @@ struct enum_entry
   meta::info keys;
 };
 
+/** @brief the enumerations @p Super publishes, in declaration order
+ *
+ * @throws std::meta::exception when an annotation of @p Super or of one of its
+ *         members cannot be honoured, or when a published enumeration cannot be
+ *         spliced through `reflex::qt::access<Super>`.
+ */
+template <typename Super> consteval auto published_enums() -> std::vector<enum_entry>
+{
+  validate_publish(^^Super);
+  std::vector<enum_entry> list;
+  for(auto m : meta::members_of(^^Super, meta::access_context::unchecked()))
+  {
+    if(is_function(m) or is_nonstatic_data_member(m))
+    {
+      check_enum_annotations_of(m);
+    }
+    else if(is_published_enum(m))
+    {
+      qt::access<Super>::require_reachable(m);
+      list.push_back({m, enum_keys_of(m)});
+    }
+  }
+  return list;
+}
+
 /** @brief rejects a data member of @p Super only a `QObject` can carry
  *
  * A gadget publishes slots, invocables, properties and enumerations the way moc
@@ -131,13 +156,13 @@ consteval bool validate_gadget_members(meta::info Super)
     REFLEX_META_CHECK(
         not meta::is_template_instance_of(dealias(remove_const(type_of(m))), ^^signal_decl),
         "the signal " + std::string{identifier_of(m)} + " is declared on the gadget "
-            + std::string{identifier_of(Super)}
+            + class_name_of(Super)
             + ", which is not a QObject and has no QMetaObject::activate to emit it; derive from "
               "reflex::qt::object instead",
         m);
     REFLEX_META_CHECK(not is_timer_member(m),
                       "the timer " + std::string{identifier_of(m)} + " is declared on the gadget "
-                          + std::string{identifier_of(Super)}
+                          + class_name_of(Super)
                           + ", which is not a QObject and has no timerEvent to dispatch it; derive "
                             "from reflex::qt::object instead",
                       m);
@@ -233,20 +258,7 @@ template <typename Tag, typename Super> struct meta_strings
     return declared;
   }();
 
-  static constexpr auto enums = [] consteval
-  {
-    validate_publish(^^Super);
-    std::vector<enum_entry> list;
-    for(auto m : meta::members_of(^^Super, meta::access_context::unchecked()))
-    {
-      if(is_published_enum(m))
-      {
-        qt::access<Super>::require_reachable(m);
-        list.push_back({m, enum_keys_of(m)});
-      }
-    }
-    return define_static_array(list);
-  }();
+  static constexpr auto enums = define_static_array(published_enums<Super>());
 
   static constexpr auto invocable_count = invocables.size();
   static constexpr auto property_count  = properties.size();

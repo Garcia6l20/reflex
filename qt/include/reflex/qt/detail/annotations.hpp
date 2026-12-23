@@ -3,6 +3,7 @@
 #include <reflex/const_check.hpp>
 #include <reflex/constant.hpp>
 #include <reflex/meta.hpp>
+#include <reflex/qt/detail/metatype.hpp>
 #include <reflex/qt/detail/property.hpp>
 #include <reflex/qt/detail/version.hpp>
 
@@ -267,6 +268,21 @@ consteval auto enum_keys_of(meta::info M) -> meta::info
   return meta::is_enum_type(keys) and parent_of(keys) == parent_of(M) ? keys : meta::null;
 }
 
+/** @brief whether @p M is an alias over a specialization of a template other than `QFlags`
+ *
+ * `annotations_of` on such an alias instantiates the specialization, which is
+ * an error of its own when an argument is incomplete.
+ */
+consteval bool is_foreign_template_alias(meta::info M)
+{
+  if(not meta::is_type(M) or not meta::is_type_alias(M))
+  {
+    return false;
+  }
+  const auto target = meta::remove_cv(meta::remove_all_extents(meta::dealias(M)));
+  return has_template_arguments(target) and not meta::is_template_instance_of(target, ^^QFlags);
+}
+
 /** @brief whether the class member @p M gets a `QMetaEnum`
  *
  * A public enumeration does unless it carries `qt::skip`, a private or
@@ -275,10 +291,15 @@ consteval auto enum_keys_of(meta::info M) -> meta::info
  * own access and annotations rather than for those of its enumeration.
  *
  * @throws std::meta::exception when @p M carries both annotations, or carries
- *         `qt::publish` with nothing to publish.
+ *         `qt::publish` with nothing to publish. An alias over some other
+ *         template is not looked at, see @ref is_foreign_template_alias.
  */
 consteval bool is_published_enum(meta::info M)
 {
+  if(is_foreign_template_alias(M))
+  {
+    return false;
+  }
   const auto keys    = enum_keys_of(M);
   const bool publish = meta::is_type(M) and meta::has_annotation(M, ^^qt::publish_t);
   if(keys == meta::null)
@@ -311,18 +332,62 @@ consteval bool is_published_enum(meta::info M)
   return publish or (not skip and is_public(M));
 }
 
-/** @brief rejects `qt::publish` on a class a reflex.qt base publishes already */
+/** @brief rejects publishing the class @p T as a gadget when a base decides otherwise
+ *
+ * A class naming itself in `qt::gadget` or `qt::object` is published already.
+ * One that inherits a published class or a `QObject` would lose its own members
+ * to the base's metaobject, so the message gives the base to write instead.
+ *
+ * @param by what asks for the publication, as the message names it
+ */
+consteval void check_adoptable(meta::info T, std::string const& by)
+{
+  constexpr auto    ctx = meta::access_context::unchecked();
+  const std::string name{display_string_of(T)};
+
+  REFLEX_META_CHECK(not meta::is_subclass_of(T, substitute(^^qt::gadget, {T}), ctx),
+                    name + " derives reflex::qt::gadget or reflex::qt::object and is published "
+                        + "already; drop " + by,
+                    T);
+  for(auto b : bases_of(T, ctx))
+  {
+    const auto        base = meta::dealias(type_of(b));
+    const std::string base_name{display_string_of(base)};
+    REFLEX_META_CHECK(not meta::is_subclass_of(base, ^^QObject, ctx) and base != ^^QObject,
+                      name + " derives the QObject class " + base_name + ", which " + by
+                          + " cannot publish it over; derive reflex::qt::object<" + name + ", "
+                          + base_name + "> instead",
+                      T);
+    REFLEX_META_CHECK(not meta::is_template_instance_of(base, ^^qt::gadget)
+                          and not meta::is_subclass_of(base, ^^qt::gadget, ctx),
+                      name + " derives the gadget " + base_name + ", which " + by
+                          + " cannot publish it over, since a gadget does not extend another; "
+                            "hold the "
+                          + base_name + " in a property instead",
+                      T);
+  }
+}
+
+/** @brief rejects `qt::publish` on the class @p Super when a base rules it out */
 consteval bool validate_publish(meta::info Super)
 {
-  REFLEX_META_CHECK(not meta::has_annotation(Super, ^^qt::publish_t)
-                        or not meta::is_subclass_of(Super,
-                                                    ^^qt::gadget,
-                                                    meta::access_context::unchecked()),
-                    std::string{display_string_of(Super)}
-                        + " carries qt::publish and derives reflex::qt::gadget or "
-                          "reflex::qt::object, which publishes it already; drop the annotation",
-                    Super);
+  if(meta::has_annotation(Super, ^^qt::publish_t))
+  {
+    check_adoptable(Super, "qt::publish");
+  }
   return true;
+}
+
+/** @brief rejects `qt::skip` and `qt::publish` on a data member or a member function */
+consteval void check_enum_annotations_of(meta::info M)
+{
+  REFLEX_META_CHECK(not meta::has_annotation(M, ^^qt::skip_t)
+                        and not meta::has_annotation(M, ^^qt::publish_t),
+                    std::string{display_string_of(M)}
+                        + " carries qt::skip or qt::publish, which decide on nested enumerations "
+                          "and QFlags aliases; a member without a reflex.qt annotation is not "
+                          "published, and prop, slot or invocable publishes it",
+                    M);
 }
 
 consteval auto signal_default_count_of(meta::info R) -> std::size_t
@@ -433,13 +498,13 @@ consteval bool validate_qml(meta::info Super)
   {
     ++count;
     REFLEX_META_CHECK(not(*extract<qt::qml>(constant_of(a)).name).empty(),
-                      std::string{identifier_of(Super)}
+                      class_name_of(Super)
                           + " carries an empty qml{} name; drop .name to publish it as "
                             "auto",
                       Super);
   }
   REFLEX_META_CHECK(count <= 1,
-                    std::string{identifier_of(Super)}
+                    class_name_of(Super)
                         + " carries more than one qml{} annotation; keep one",
                     Super);
   return true;

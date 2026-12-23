@@ -172,6 +172,38 @@ protected:
   };
 };
 
+struct incomplete;
+
+struct aliasing : reflex::qt::object<aliasing>
+{
+  using maybe       = std::optional<incomplete>;
+  using const_maybe = const std::optional<incomplete>;
+  using maybes      = std::optional<incomplete>[2];
+
+  [[= prop{}]] int z = 0;
+};
+
+struct unreachable_enum : reflex::qt::object<unreachable_enum>
+{
+private:
+  enum class [[= publish]] state
+  {
+    idle
+  };
+};
+
+struct skipped_property : reflex::qt::object<skipped_property>
+{
+  [[= skip, = prop{}]] int hidden = 0;
+};
+
+struct published_method : reflex::qt::object<published_method>
+{
+  [[= publish]] void run()
+  {
+  }
+};
+
 struct misannotated
 {
   enum class [[= skip, = publish]] both
@@ -327,6 +359,28 @@ TEST_CASE("every enumerator round-trips through keyToValue and valueToKey")
 TEST_CASE("an unnamed enumeration is left out rather than rejected")
 {
   CHECK(unnamed::staticMetaObject.enumeratorCount() == 0);
+}
+
+TEST_CASE("a member alias to a template that cannot be instantiated is left alone")
+{
+  CHECK(aliasing::staticMetaObject.enumeratorCount() == 0);
+  CHECK(aliasing::staticMetaObject.indexOfProperty("z") >= 0);
+}
+
+TEST_CASE("building the enumeration list checks reach and misplaced annotations")
+{
+  consteval
+  {
+    REFLEX_CONSTEVAL_NOTHROW(qtd::published_enums<selective>());
+    REFLEX_CONSTEVAL_THROWS_WITH(
+        "reflex.qt cannot reach unreachable_enum::state: add 'friend "
+        "reflex::qt::access<unreachable_enum>;' to unreachable_enum",
+        qtd::published_enums<unreachable_enum>());
+    REFLEX_CONSTEVAL_THROWS_WITH("skipped_property::hidden carries qt::skip or qt::publish",
+                                 qtd::published_enums<skipped_property>());
+    REFLEX_CONSTEVAL_THROWS_WITH("carries qt::skip or qt::publish, which decide on nested",
+                                 qtd::published_enums<published_method>());
+  }
 }
 
 TEST_CASE("access and annotations decide which enumerations are published")

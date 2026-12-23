@@ -197,8 +197,10 @@ template <typename T> auto describe() -> class_meta
 {
   using strings = typename qt::detail::gadget_impl<T>::strings;
 
+  constexpr auto class_text = std::define_static_string(qt::detail::class_name_of(^^T));
+
   class_meta described;
-  described.className          = std::string{identifier_of(^^T)};
+  described.className          = std::string{class_text};
   described.qualifiedClassName = std::string{display_string_of(^^T)};
   described.lineNumber         = int(source_location_of(^^T).line());
 
