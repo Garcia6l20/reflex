@@ -416,10 +416,10 @@ const QVariant boxed = QVariant::fromValue(p);
 
 ## Adopted gadgets
 
-A struct that does not derive `qt::gadget<T>` is published by a consteval block:
+A struct that does not derive `qt::gadget<T>` is published by an annotation:
 
 ```cpp
-struct vec2
+struct [[= qt::publish]] vec2
 {
   [[= qt::prop{}]] int x = 0;
   [[= qt::prop{}]] int y = 0;
@@ -429,18 +429,15 @@ struct vec2
     return x * x + y * y;
   }
 };
-
-consteval
-{
-  reflex::qt::make_gadget(^^vec2);
-}
 ```
 
 `vec2` then carries everything `struct vec2 : qt::gadget<vec2>` would, and Qt cannot tell
 the two apart: the same property and method tables, `QMetaType::IsGadget`, `QVariant`, the
 metatypes document, QML value types. What it does not carry is the base, so `vec2{3, 4}`
-braces flat where the CRTP spelling needs `vec2{{}, 3, 4}`, and a type a generator writes
-or a header you do not own can be published without touching it.
+braces flat where the CRTP spelling needs `vec2{{}, 3, 4}`. A class template takes the
+annotation too, and every instantiation is then a gadget of its own. A struct deriving an
+annotated one is not published by it, and a class deriving `qt::gadget` or `qt::object` is
+published already, so the annotation on one is a compile error.
 
 The metaobject lives outside the class, since nothing can add a member to one from outside:
 
@@ -451,7 +448,29 @@ const QMetaObject& mo = qt::meta_object_of<vec2>();
 `meta_object_of<T>()` answers `T::staticMetaObject` for a CRTP class and the adopted one
 otherwise, so it reads either. `qt::adopted<T>` and `qt::is_adopted(^^T)` say which.
 
-Two rules come with the consteval block, and neither is diagnosed:
+The annotation is read from the definition, and the answer is cached from the first query. A
+query of `adopted<T>` while `T` is only forward-declared answers `false` for the rest of the
+translation unit, and no diagnostic says so.
+
+### A type you do not own
+
+`make_gadget` publishes a type a generator writes, or one from a header you do not own,
+without touching it:
+
+```cpp
+struct generated
+{
+  int id = 0;
+};
+
+consteval
+{
+  reflex::qt::make_gadget(^^generated);
+}
+```
+
+Using both on one type is harmless. Two rules come with the consteval block, and neither is
+diagnosed:
 
 - **It sits at global scope.** The mark completes a specialization of a reflex.qt template,
   and a specialization has to be declared in a namespace enclosing the template it
@@ -535,8 +554,8 @@ is not a type, so nothing else in the module document changes.
 
 ## Enums and flags
 
-Every nested enumeration is published, and so is every member alias of a `QFlags`
-specialization over one of them. No annotation, no `Q_ENUM`, no `Q_FLAG`.
+Every public nested enumeration is published, and so is every public member alias of a
+`QFlags` specialization over one. No annotation, no `Q_ENUM`, no `Q_FLAG`.
 
 ```cpp
 struct styled : qt::object<styled>
@@ -583,6 +602,39 @@ single `Option` descriptor and drops the flag entry. Here both get their own, so
 declared in another class is skipped, because its enumerators belong to that class's
 metaobject.
 
+`qt::skip` keeps a public one out, and `qt::publish` lets a private or protected one in:
+
+```cpp
+struct cache : qt::object<cache>
+{
+  friend qt::access<cache>;
+
+  enum class [[= qt::skip]] tier { cold, warm };
+
+private:
+  enum class state { idle, busy };
+  enum class [[= qt::publish]] mode { fast, slow };
+
+  enum bit { none = 0, one = 1 };
+  using bits [[= qt::publish]] = QFlags<bit>;
+
+  [[= qt::prop{}]] state current = state::idle;
+  [[= qt::prop{}]] mode  speed   = mode::fast;
+};
+```
+
+`cache` publishes `mode` and `bits`. The rules:
+
+- An alias answers for its own access and annotations, not for its enumeration's, so `bits`
+  is published and `bit` is not. `Q_DECLARE_FLAGS` has no place for an annotation: write the
+  alias with `using`.
+- An unpublished enumeration still types a property, a parameter or a return value.
+  `current` reads and writes, and `QMetaProperty::enumerator()` is invalid on it, which is
+  what moc gives an enumeration without `Q_ENUM`.
+- An unnamed enumeration is never published, since Qt looks one up by name.
+- `qt::publish` on an unnamed enumeration, or on an alias over an enumeration of another
+  class, and both annotations on one member, are compile errors.
+
 ---
 
 ## Private members
@@ -610,7 +662,8 @@ private:
 ```
 
 The line opens private slots, invocables, properties, accessors, signal members, timer
-handlers and enums at once. A class whose annotated members are all public needs nothing.
+handlers and `qt::publish` enums at once. A class whose annotated members are all public
+needs nothing, and neither does a private enum without an annotation: it is not published.
 A base carrying private members writes its own line, because a member is spliced through
 the `access` of the class that declares it.
 
@@ -847,7 +900,8 @@ does and what `qmltyperegistrar` reads.
 and the exporter on the equivalent reflex classes, normalizes both and diffs them, then
 runs `qmltyperegistrar` on each document and diffs the two `.qmltypes`. The pair covers an
 object, a QML singleton, a value-type gadget, a class deriving another reflex.qt class, one
-declaring its own flags and a protected slot, and one under `naming::qt_style`, and both
+declaring its own flags and a protected slot, one under `naming::qt_style`, a struct published
+by `make_gadget` and one by `qt::publish`, and one with unpublished enumerations, and both
 diffs are empty once the signal parameter names below are dropped from each side.
 `pcons test` runs it as `qt.moc-cross-check` and skips it where Qt's tools are not
 installed.
@@ -867,12 +921,12 @@ document or nowhere.
   whose type it cannot resolve, because it cannot tell an enumeration from a struct.
   Reflection can, so the flag is set only for an actual enumeration. `isEnumType()` reads
   `false` on both sides.
-- **One descriptor per nested enumeration.** moc publishes what `Q_ENUM` and `Q_FLAG` mark.
-  This publishes every nested enumeration and every `QFlags` alias over one, so a class with
-  a flag alias gets one more descriptor than moc emits for the same shape, and
-  `QMetaObject::enumeratorCount()` reads the difference. It is a superset of what the macros
-  mark, not of what moc can emit: `Q_DECLARE_FLAGS(Options, Option)` plus `Q_ENUM(Option)`
-  plus `Q_FLAG(Options)` gets moc to the same pair, measured. Only the alias spelling loses
+- **One descriptor per public nested enumeration.** moc publishes what `Q_ENUM` and `Q_FLAG`
+  mark, whatever the access. This publishes every public nested enumeration and every public
+  `QFlags` alias over one, minus `qt::skip` and plus `qt::publish`, so a class with a flag
+  alias gets one more descriptor than moc emits for the same shape, and
+  `QMetaObject::enumeratorCount()` reads the difference. moc can emit the same pair: `Q_DECLARE_FLAGS(Options, Option)` plus `Q_ENUM(Option)`
+  plus `Q_FLAG(Options)` gets it there, measured. Only the alias spelling loses
   it - `Q_ENUM(E)` and `Q_FLAG(QFlags<E>)` over a `using` alias yields a single descriptor
   and drops the flag entry.
 - **Signal parameter names.** Empty, where moc has them. See
@@ -1084,9 +1138,6 @@ its `className()`, and the properties `derived` declares are invisible to Qt. No
 diagnoses it, because no reflex code runs for a class that does not name the CRTP base. Its
 metatype is still its own, so `QVariant` does not confuse the two. An object inherits
 properly through `qt::object<derived, base>`; a gadget has no equivalent.
-
-**An opt-out for a published enumeration.** Every nested enumeration is published. There is
-no `qt::skip`, so a private implementation enum reaches the metaobject too.
 
 **`QProperty` bindings.** `BindableProperty` is answered the way moc answers it for a
 non-bindable property. Nothing is `QBindable`.

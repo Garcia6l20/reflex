@@ -19,6 +19,11 @@ struct line : qt::object<line>
   [[= qt::prop{}]] int length = 0;
 };
 
+struct [[= qt::publish]] annotated
+{
+  [[= qt::prop{}]] int w = 0;
+};
+
 struct helper
 {
   int unrelated = 0;
@@ -43,6 +48,35 @@ private:
   [[= qt::prop{}]] int secret = 0;
 };
 
+struct unpublished_enums : qt::object<unpublished_enums>
+{
+  enum
+  {
+    buffer_size = 16
+  };
+
+  [[= qt::prop{}]] int shown = 0;
+
+private:
+  enum class state
+  {
+    idle,
+    busy
+  };
+
+  using alignment = QFlags<Qt::AlignmentFlag>;
+};
+
+struct locked_enum : qt::object<locked_enum>
+{
+private:
+  enum class [[= qt::publish]] state
+  {
+    idle,
+    busy
+  };
+};
+
 REFLEX_QT_MODULE(shape_types, m)
 {
   m.expose<^^shapes>();
@@ -63,9 +97,10 @@ TEST_CASE("a module body over a namespace exposes exactly its own reflex.qt clas
 {
   static constexpr auto exposed = moc::exposed_types<shape_types>;
 
-  static_assert(exposed.size() == 2);
+  static_assert(exposed.size() == 3);
   static_assert(exposed[0] == ^^shapes::dot);
   static_assert(exposed[1] == ^^shapes::line);
+  static_assert(exposed[2] == ^^shapes::annotated);
 }
 
 TEST_CASE("a nested namespace is reached by naming it, and the order is the body's")
@@ -89,21 +124,27 @@ TEST_CASE("exposing anything but a reachable reflex.qt class is rejected at comp
     moc::module_ m;
     REFLEX_CONSTEVAL_THROWS_WITH("int is not a reflex.qt class; a metatypes entry needs a type "
                                  "deriving reflex::qt::gadget<T> or reflex::qt::object<T>, or one "
-                                 "adopted with reflex::qt::make_gadget",
+                                 "published with reflex::qt::publish or "
+                                 "reflex::qt::make_gadget",
                                  m.expose<int>());
     REFLEX_CONSTEVAL_THROWS_WITH("QObject is not a reflex.qt class; a metatypes entry needs a "
                                  "type deriving reflex::qt::gadget<T> or reflex::qt::object<T>, "
-                                 "or one adopted with reflex::qt::make_gadget",
+                                 "or one published with reflex::qt::publish or "
+                                 "reflex::qt::make_gadget",
                                  m.expose<QObject>());
     REFLEX_CONSTEVAL_THROWS_WITH("shapes::helper is not a reflex.qt class; a metatypes entry "
                                  "needs a type deriving reflex::qt::gadget<T> or "
-                                 "reflex::qt::object<T>, or one adopted with "
-                                 "reflex::qt::make_gadget",
+                                 "reflex::qt::object<T>, or one published with "
+                                 "reflex::qt::publish or reflex::qt::make_gadget",
                                  m.expose<shapes::helper>());
     REFLEX_CONSTEVAL_THROWS_WITH("reflex.qt cannot reach hidden_property::secret: add 'friend "
                                  "reflex::qt::access<hidden_property>;' to hidden_property",
                                  m.expose<hidden_property>());
+    REFLEX_CONSTEVAL_THROWS_WITH("reflex.qt cannot reach locked_enum::state: add 'friend "
+                                 "reflex::qt::access<locked_enum>;' to locked_enum",
+                                 m.expose<locked_enum>());
     REFLEX_CONSTEVAL_NOTHROW(m.expose<shapes::dot>());
+    REFLEX_CONSTEVAL_NOTHROW(m.expose<unpublished_enums>());
   }
 }
 
@@ -114,6 +155,6 @@ TEST_CASE("a module body drops a class it names twice")
     moc::module_ m;
     m.expose<shapes::dot>();
     m.expose<^^shapes>();
-    REFLEX_META_CHECK(m.types.size() == 2, "expose should have deduplicated", ^^shapes);
+    REFLEX_META_CHECK(m.types.size() == 3, "expose should have deduplicated", ^^shapes);
   }
 }

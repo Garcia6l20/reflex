@@ -235,34 +235,15 @@ template <typename Tag, typename Super> struct meta_strings
 
   static constexpr auto enums = [] consteval
   {
+    validate_publish(^^Super);
     std::vector<enum_entry> list;
     for(auto m : meta::members_of(^^Super, meta::access_context::unchecked()))
     {
-      if(not meta::is_type(m))
+      if(is_published_enum(m))
       {
-        continue;
+        qt::access<Super>::require_reachable(m);
+        list.push_back({m, enum_keys_of(m)});
       }
-      if(meta::is_type_alias(m))
-      {
-        const auto target = meta::dealias(m);
-        if(not meta::is_template_instance_of(target, ^^QFlags))
-        {
-          continue;
-        }
-        const auto keys = template_arguments_of(target)[0];
-        if(meta::is_enum_type(keys) and parent_of(keys) == ^^Super)
-        {
-          list.push_back({m, keys});
-        }
-      }
-      else if(meta::is_enum_type(m))
-      {
-        list.push_back({m, m});
-      }
-    }
-    for(auto const& e : list)
-    {
-      qt::access<Super>::require_reachable(e.type);
     }
     return define_static_array(list);
   }();
@@ -373,9 +354,11 @@ template <typename Tag, typename Super> struct meta_strings
    *
    * A nested enumeration is spelled unqualified there and shares its string
    * with its own descriptor, which is what lets `QMetaProperty::enumerator()`
-   * find it again. A `QFlags` alias `Super` does not declare keeps its own
-   * qualified name, the way moc echoes what the user wrote, rather than
-   * decaying to the specialization it stands for.
+   * find it again. One `Super` does not publish has no descriptor and keeps the
+   * unqualified spelling, as moc does for an enumeration without `Q_ENUM`. A
+   * `QFlags` alias `Super` does not declare keeps its own qualified name, the
+   * way moc echoes what the user wrote, rather than decaying to the
+   * specialization it stands for.
    */
   static consteval std::string type_name_of(meta::info R)
   {
@@ -387,9 +370,14 @@ template <typename Tag, typename Super> struct meta_strings
         return std::string{identifier_of(e.type)};
       }
     }
-    if(const auto flags = flags_alias_name_of(T); not flags.empty())
+    if(meta::is_enum_type(T) and has_identifier(T) and parent_of(T) == ^^Super)
     {
-      return flags;
+      return std::string{identifier_of(T)};
+    }
+    if(const auto alias = flags_alias_of(T); alias != meta::null)
+    {
+      return parent_of(alias) == ^^Super ? std::string{identifier_of(alias)}
+                                         : qualified_name_of(alias);
     }
     return normalized_type_name(T);
   }

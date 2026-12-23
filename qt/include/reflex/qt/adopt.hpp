@@ -2,9 +2,18 @@
 
 /** @file
  *
- * Publishes a struct to Qt as a gadget without deriving `qt::gadget<T>`, for a
- * type whose definition cannot be changed: a third-party one, or one a
- * generator writes.
+ * Publishes a struct to Qt as a gadget without deriving `qt::gadget<T>`. The
+ * annotation is enough on a struct, or on a class template:
+ *
+ * ```cpp
+ * struct [[= reflex::qt::publish]] vec2 { [[= reflex::qt::prop{}]] int x = 0; };
+ * ```
+ *
+ * It is read from the definition, so a query of `adopted<T>` while `T` is only
+ * forward-declared answers `false` and keeps answering it.
+ *
+ * `make_gadget` is for a type whose definition cannot be changed: a third-party
+ * one, or one a generator writes.
  *
  * ```cpp
  * struct point { int x = 0; int y = 0; };
@@ -12,9 +21,9 @@
  * consteval { reflex::qt::make_gadget(^^point); }
  * ```
  *
- * The mark is a specialization of a template declared and never defined,
+ * Its mark is a specialization of a template declared and never defined,
  * completed by `define_aggregate`, and read back through @ref adopted. Two
- * rules come with that, and neither is diagnosed:
+ * rules come with the block, and neither is diagnosed:
  *
  * - the consteval block sits at global scope, because a specialization has to
  *   be declared in a namespace enclosing the template it specializes, and the
@@ -35,6 +44,7 @@
 
 #include <reflex/const_check.hpp>
 #include <reflex/meta.hpp>
+#include <reflex/qt/detail/annotations.hpp>
 #include <reflex/qt/detail/gadget_impl.hpp>
 #include <reflex/qt/detail/version.hpp>
 
@@ -53,13 +63,21 @@ consteval void mark_adopted(meta::info T)
 {
   define_aggregate(substitute(^^adopted_marker, {T}), {});
 }
+
+/** @brief whether @p T is a complete, unqualified class carrying `qt::publish` */
+consteval bool is_annotated_gadget(meta::info T)
+{
+  return meta::is_class_type(T) and meta::remove_cv(T) == T and meta::is_complete_type(T)
+     and meta::has_annotation(T, ^^qt::publish_t) and validate_publish(T);
+}
 }
 
-/** @brief whether `make_gadget` has published @p T to Qt */
+/** @brief whether `qt::publish` or `make_gadget` has published @p T to Qt */
 template <typename T>
-constexpr bool adopted = meta::is_complete_type(substitute(^^detail::adopted_marker, {^^T}));
+constexpr bool adopted = meta::is_complete_type(substitute(^^detail::adopted_marker, {^^T}))
+                      or detail::is_annotated_gadget(^^T);
 
-/** @brief whether `make_gadget` has published the type @p T to Qt */
+/** @brief whether `qt::publish` or `make_gadget` has published the type @p T to Qt */
 consteval bool is_adopted(meta::info T)
 {
   return meta::is_type(T) and not meta::is_type_alias(T) and meta::is_class_type(T)

@@ -295,3 +295,74 @@ public:
   int dx = 0;
   int dy = 0;
 };
+
+/** @brief the QML value type an annotated struct produces, mirroring `twin_published` */
+class mirror_published
+{
+  Q_GADGET
+  QML_VALUE_TYPE(extent)
+
+  Q_PROPERTY(int width MEMBER width)
+
+public:
+  Q_INVOKABLE int area() const
+  {
+    return width * width;
+  }
+
+  int width = 0;
+};
+
+/** @brief enumerations with and without `Q_ENUM`, mirroring `twin_policy`
+ *
+ * `mirror_policy::Bits` is qualified for the reason `mirror_flags` gives.
+ */
+class mirror_policy : public QObject
+{
+  Q_OBJECT
+
+  Q_PROPERTY(State state MEMBER state NOTIFY stateChanged)
+  Q_PROPERTY(mirror_policy::Bits bits MEMBER bits NOTIFY bitsChanged)
+
+public:
+  enum class Cache
+  {
+    Cold,
+    Warm
+  };
+
+private:
+  enum class State
+  {
+    Idle,
+    Busy
+  };
+
+  enum class Speed
+  {
+    Fast,
+    Slow
+  };
+  Q_ENUM(Speed)
+
+  enum Bit
+  {
+    NoBit = 0x0,
+    One   = 0x1
+  };
+  Q_DECLARE_FLAGS(Bits, Bit)
+
+  State state = State::Idle;
+  Bits  bits;
+
+Q_SIGNALS:
+  void stateChanged();
+  void bitsChanged();
+
+private Q_SLOTS:
+  void take(Cache cache, State next, Speed speed, Bits mask)
+  {
+    state = cache == Cache::Cold and speed == Speed::Fast ? next : State::Idle;
+    bits  = mask;
+  }
+};

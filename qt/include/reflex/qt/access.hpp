@@ -31,7 +31,7 @@ namespace reflex::qt
  * ```
  *
  * Without that line a private slot, invocable, accessor, timer handler,
- * property or enumeration is rejected by @ref require_reachable, which names
+ * property or published enumeration is rejected by @ref require_reachable, which names
  * the member and the line to add. A class whose annotated members are all
  * public needs nothing. A base class declares its own line: a member is
  * spliced through the `access` of the class that declares it.

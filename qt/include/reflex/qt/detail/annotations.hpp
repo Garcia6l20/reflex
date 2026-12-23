@@ -6,6 +6,7 @@
 #include <reflex/qt/detail/property.hpp>
 #include <reflex/qt/detail/version.hpp>
 
+#include <QtCore/qflags.h>
 #include <QtCore/qobject.h>
 
 #include <cstddef>
@@ -43,6 +44,39 @@ struct slot_t
  * ```
  */
 inline constexpr slot_t slot{};
+
+struct skip_t
+{
+};
+
+/** @brief keeps a public nested enumeration, or a `QFlags` alias, away from Qt
+ *
+ * ```cpp
+ * enum class [[= reflex::qt::skip]] cache_state { cold, warm };
+ * ```
+ */
+inline constexpr skip_t skip{};
+
+struct publish_t
+{
+};
+
+/** @brief publishes what reflex.qt would otherwise leave out
+ *
+ * On a private or protected nested enumeration, or on a `QFlags` alias over
+ * one, it adds the descriptor a public one gets unasked. On a struct deriving
+ * no reflex.qt base it publishes the struct as a gadget, the way `make_gadget`
+ * does for a type whose definition cannot be changed.
+ *
+ * ```cpp
+ * struct [[= reflex::qt::publish]] vec2 { [[= reflex::qt::prop{}]] int x = 0; };
+ *
+ * private:
+ *   enum class [[= reflex::qt::publish]] mode { fast, slow };
+ *   using modes [[= reflex::qt::publish]] = QFlags<mode>;
+ * ```
+ */
+inline constexpr publish_t publish{};
 
 /** @brief wraps a `signal` argument type that carries a default value
  *
@@ -206,6 +240,89 @@ consteval auto call_function_of(meta::info R) -> meta::info
 consteval auto call_return_type_of(meta::info R) -> meta::info
 {
   return is_function(R) ? return_type_of(R) : ^^void;
+}
+
+/** @brief the enumeration whose enumerators the member type @p M publishes
+ *
+ * @p M itself for an enumeration, the argument for a `QFlags` alias over an
+ * enumeration of the same class, `meta::null` for any other member. The
+ * enumerators of a foreign enumeration belong to another metaobject.
+ */
+consteval auto enum_keys_of(meta::info M) -> meta::info
+{
+  if(not meta::is_type(M))
+  {
+    return meta::null;
+  }
+  if(not meta::is_type_alias(M))
+  {
+    return meta::is_enum_type(M) ? M : meta::null;
+  }
+  const auto target = meta::dealias(M);
+  if(not meta::is_template_instance_of(target, ^^QFlags))
+  {
+    return meta::null;
+  }
+  const auto keys = meta::dealias(template_arguments_of(target)[0]);
+  return meta::is_enum_type(keys) and parent_of(keys) == parent_of(M) ? keys : meta::null;
+}
+
+/** @brief whether the class member @p M gets a `QMetaEnum`
+ *
+ * A public enumeration does unless it carries `qt::skip`, a private or
+ * protected one only when it carries `qt::publish`, and an unnamed one never,
+ * since Qt looks an enumeration up by name. A `QFlags` alias answers for its
+ * own access and annotations rather than for those of its enumeration.
+ *
+ * @throws std::meta::exception when @p M carries both annotations, or carries
+ *         `qt::publish` with nothing to publish.
+ */
+consteval bool is_published_enum(meta::info M)
+{
+  const auto keys    = enum_keys_of(M);
+  const bool publish = meta::is_type(M) and meta::has_annotation(M, ^^qt::publish_t);
+  if(keys == meta::null)
+  {
+    REFLEX_META_CHECK(not publish or not meta::is_type_alias(M),
+                      std::string{display_string_of(parent_of(M))} + "::"
+                          + std::string{identifier_of(M)}
+                          + " carries qt::publish and is not a QFlags alias over an enumeration "
+                            "of the same class; annotate the class that declares the enumeration "
+                            "instead",
+                      M);
+    return false;
+  }
+
+  const bool skip = meta::has_annotation(M, ^^qt::skip_t);
+  if(not has_identifier(M) or not has_identifier(keys))
+  {
+    REFLEX_META_CHECK(not publish,
+                      "an unnamed enumeration of " + std::string{display_string_of(parent_of(M))}
+                          + " carries qt::publish, and Qt looks an enumeration up by name; name "
+                            "it, or drop the annotation",
+                      M);
+    return false;
+  }
+  REFLEX_META_CHECK(not publish or not skip,
+                    std::string{display_string_of(parent_of(M))} + "::"
+                        + std::string{identifier_of(M)}
+                        + " carries both qt::skip and qt::publish; keep one",
+                    M);
+  return publish or (not skip and is_public(M));
+}
+
+/** @brief rejects `qt::publish` on a class a reflex.qt base publishes already */
+consteval bool validate_publish(meta::info Super)
+{
+  REFLEX_META_CHECK(not meta::has_annotation(Super, ^^qt::publish_t)
+                        or not meta::is_subclass_of(Super,
+                                                    ^^qt::gadget,
+                                                    meta::access_context::unchecked()),
+                    std::string{display_string_of(Super)}
+                        + " carries qt::publish and derives reflex::qt::gadget or "
+                          "reflex::qt::object, which publishes it already; drop the annotation",
+                    Super);
+  return true;
 }
 
 consteval auto signal_default_count_of(meta::info R) -> std::size_t

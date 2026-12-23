@@ -61,6 +61,50 @@ template <typename A, typename B> struct duo
   [[= qt::prop{}]] B second{};
 };
 
+struct [[= qt::publish]] annotated
+{
+  [[= qt::prop{}]] int x = 0;
+  [[= qt::prop{}]] int y = 0;
+
+  [[= qt::invocable]] int norm2() const
+  {
+    return x * x + y * y;
+  }
+
+  [[= qt::slot]] void scale(int by)
+  {
+    x *= by;
+    y *= by;
+  }
+};
+
+struct inheriting : annotated
+{
+};
+
+template <typename T> struct [[= qt::publish]] box
+{
+  [[= qt::prop{}]] T value{};
+
+  [[= qt::invocable]] T doubled() const
+  {
+    return value + value;
+  }
+};
+
+struct [[= qt::publish]] both_ways
+{
+  [[= qt::prop{}]] int x = 0;
+};
+
+struct [[= qt::publish]] redundant : qt::gadget<redundant>
+{
+};
+
+struct [[= qt::publish]] redundant_object : qt::object<redundant_object>
+{
+};
+
 struct signalling
 {
   qtd::signal_decl<signalling, int> beeped{nullptr};
@@ -71,6 +115,7 @@ consteval
 {
   qt::make_gadget(^^adopt_test::point);
   qt::make_gadget(^^adopt_test::duo<int, unsigned>);
+  qt::make_gadget(^^adopt_test::both_ways);
 }
 
 using namespace adopt_test;
@@ -96,6 +141,76 @@ TEST_CASE("an adopted struct and a CRTP twin publish the same tables")
 
   CHECK(std::string{adopted.className()} == "adopt_test::point");
   CHECK(std::string{crtp.className()} == "adopt_test::twin");
+}
+
+TEST_CASE("an annotated struct and a CRTP twin publish the same tables")
+{
+  const QMetaObject& marked = qt::meta_object_of<annotated>();
+  const QMetaObject& crtp   = twin::staticMetaObject;
+
+  CHECK(std::string{marked.className()} == "adopt_test::annotated");
+
+  REQUIRE(marked.propertyCount() == crtp.propertyCount());
+  for(int i = 0; i < marked.propertyCount(); ++i)
+  {
+    CHECK(std::string{marked.property(i).name()} == std::string{crtp.property(i).name()});
+    CHECK(std::string{marked.property(i).typeName()} == std::string{crtp.property(i).typeName()});
+  }
+
+  REQUIRE(marked.methodCount() == crtp.methodCount());
+  for(int i = 0; i < marked.methodCount(); ++i)
+  {
+    CHECK(marked.method(i).methodSignature() == crtp.method(i).methodSignature());
+    CHECK(marked.method(i).methodType() == crtp.method(i).methodType());
+  }
+}
+
+TEST_CASE("an annotated struct and an annotated template are gadgets to Qt")
+{
+  const QMetaType type = QMetaType::fromType<annotated>();
+  CHECK(type.flags().testFlag(QMetaType::IsGadget));
+  CHECK(type.metaObject() == &qt::meta_object_of<annotated>());
+  const int type_id = type.id();
+  CHECK(QMetaType::fromName("adopt_test::annotated").id() == type_id);
+
+  const QMetaType boxed = QMetaType::fromType<box<unsigned>>();
+  CHECK(boxed.flags().testFlag(QMetaType::IsGadget));
+  CHECK(std::string{boxed.name()} == "adopt_test::box<uint>");
+  const int boxed_id = boxed.id();
+  CHECK(QMetaType::fromName(boxed.name()).id() == boxed_id);
+
+  const QMetaObject& mo = qt::meta_object_of<box<int>>();
+  box<int>           b{4};
+  int                doubled = 0;
+  REQUIRE(mo.method(mo.indexOfMethod("doubled()")).invokeOnGadget(&b, qReturnArg(doubled)));
+  CHECK(doubled == 8);
+  REQUIRE(mo.property(mo.indexOfProperty("value")).writeOnGadget(&b, 9));
+  CHECK(b.value == 9);
+}
+
+TEST_CASE("the annotation publishes the class it is written on and no other")
+{
+  static_assert(qt::adopted<annotated>);
+  static_assert(qt::adopted<box<int>>);
+  static_assert(qt::adopted<both_ways>);
+  static_assert(not qt::adopted<inheriting>);
+  static_assert(not qt::adopted<const annotated>);
+  static_assert(qt::is_adopted(^^annotated));
+  static_assert(not qt::is_adopted(^^inheriting));
+
+  CHECK(QMetaType::fromType<both_ways>().flags().testFlag(QMetaType::IsGadget));
+  CHECK(not QMetaType::fromType<inheriting>().flags().testFlag(QMetaType::IsGadget));
+}
+
+TEST_CASE("the annotation on a class deriving a reflex.qt base is rejected")
+{
+  consteval
+  {
+    REFLEX_CONSTEVAL_THROWS_WITH("adopt_test::redundant carries qt::publish and derives",
+                                 qtd::is_annotated_gadget(^^redundant));
+    REFLEX_CONSTEVAL_THROWS_WITH("adopt_test::redundant_object carries qt::publish and derives",
+                                 qtd::validate_publish(^^redundant_object));
+  }
 }
 
 TEST_CASE("an adopted struct stays an aggregate the caller braces flat")

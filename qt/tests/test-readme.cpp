@@ -42,7 +42,7 @@ struct counter : qt::object<counter>
   [[= qt::prop{}]] int value = 0;
 };
 
-struct vec2
+struct [[= qt::publish]] vec2
 {
   [[= qt::prop{}]] int x = 0;
   [[= qt::prop{}]] int y = 0;
@@ -53,9 +53,14 @@ struct vec2
   }
 };
 
+struct generated
+{
+  int id = 0;
+};
+
 consteval
 {
-  reflex::qt::make_gadget(^^vec2);
+  reflex::qt::make_gadget(^^generated);
 }
 
 namespace app
@@ -239,6 +244,41 @@ struct styled : qt::object<styled>
   [[= qt::prop{}]] Color   color = Red;
   [[= qt::prop{}]] Mode    mode  = Mode::Fast;
   [[= qt::prop{}]] Options options;
+};
+
+struct cache : qt::object<cache>
+{
+  friend qt::access<cache>;
+
+  enum class [[= qt::skip]] tier
+  {
+    cold,
+    warm
+  };
+
+private:
+  enum class state
+  {
+    idle,
+    busy
+  };
+
+  enum class [[= qt::publish]] mode
+  {
+    fast,
+    slow
+  };
+
+  enum bit
+  {
+    none = 0,
+    one  = 1
+  };
+
+  using bits [[= qt::publish]] = QFlags<bit>;
+
+  [[= qt::prop{}]] state current = state::idle;
+  [[= qt::prop{}]] mode  speed   = mode::fast;
 };
 
 struct controller : qt::object<controller>
@@ -464,6 +504,9 @@ TEST_CASE("README: adopted gadgets")
   CHECK(QMetaType::fromType<vec2>().flags().testFlag(QMetaType::IsGadget));
   CHECK(qt::adopted<vec2>);
   static_assert(qt::is_adopted(^^vec2));
+
+  CHECK(QMetaType::fromType<generated>().flags().testFlag(QMetaType::IsGadget));
+  CHECK(std::string_view{qt::meta_object_of<generated>().className()} == "generated");
 }
 
 TEST_CASE("README: enums and flags")
@@ -478,6 +521,20 @@ TEST_CASE("README: enums and flags")
   const QMetaProperty color = mo.property(mo.propertyOffset() + 0);
   CHECK(color.isEnumType());
   CHECK(std::string_view{color.typeName()} == "styled::Color");
+}
+
+TEST_CASE("README: qt::skip and qt::publish on enums")
+{
+  const QMetaObject& mo = cache::staticMetaObject;
+
+  REQUIRE(mo.enumeratorCount() == 2);
+  CHECK(std::string_view{mo.enumerator(0).name()} == "mode");
+  CHECK(std::string_view{mo.enumerator(1).name()} == "bits");
+
+  cache c;
+  CHECK(c.setProperty("current", c.property("current")));
+  CHECK(not mo.property(mo.indexOfProperty("current")).enumerator().isValid());
+  CHECK(mo.property(mo.indexOfProperty("speed")).enumerator().isValid());
 }
 
 TEST_CASE("README: private members")

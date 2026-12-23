@@ -10,6 +10,8 @@ QtObject {
 
     property int offsetNorm2: probe.offset.norm2()
 
+    property int sizeArea: probe.size.width + probe.size.area()
+
     property Probe probe: Probe {
         id: probe
 
