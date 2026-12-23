@@ -1,9 +1,19 @@
 #pragma once
 
+#include <QtCore/qlist.h>
+#include <QtCore/qmap.h>
 #include <QtCore/qnamespace.h>
 #include <QtCore/qobject.h>
 #include <QtCore/qstring.h>
 #include <QtQmlIntegration/qqmlintegration.h>
+
+#include <array>
+#include <functional>
+#include <map>
+#include <memory>
+#include <tuple>
+#include <utility>
+#include <vector>
 
 /** @file
  *
@@ -382,4 +392,143 @@ class mirror_const : public QObject
 public:
   const int     bare    = 3;
   const QString spelled = QStringLiteral("fixed");
+};
+
+/** @brief type names moc normalizes, mirroring `twin_spelling`
+ *
+ * No alias is spelled here except the ones Qt's static type table names: moc
+ * echoes an alias and reflection sees the type behind it.
+ */
+class mirror_spelling : public QObject
+{
+  Q_OBJECT
+
+  Q_PROPERTY(QList<unsigned int> counts MEMBER counts)
+  Q_PROPERTY(const QObject* target MEMBER target)
+
+public:
+  Q_INVOKABLE QList<unsigned int> list() const
+  {
+    return counts;
+  }
+
+  Q_INVOKABLE const QObject* object() const
+  {
+    return target;
+  }
+
+  QList<unsigned int> counts;
+  const QObject*      target = nullptr;
+
+Q_SIGNALS:
+  void spelled(QList<unsigned int> list, const QObject* object);
+
+public Q_SLOTS:
+  void text(const char*)
+  {
+  }
+
+  void watch(const QObject*)
+  {
+  }
+
+  void numbers(QList<unsigned int>)
+  {
+  }
+
+  void wide(QList<unsigned long long>)
+  {
+  }
+
+  void index(QMap<QString, const QObject*>)
+  {
+  }
+
+  void precise(long double)
+  {
+  }
+
+  void buffers(QList<const uchar*>)
+  {
+  }
+
+  void longs(QList<unsigned long>)
+  {
+  }
+
+  void offsets(QList<long long>)
+  {
+  }
+
+  void table(const char* const*)
+  {
+  }
+
+  void words(char* const*)
+  {
+  }
+
+  void nested(QList<QList<unsigned int>>)
+  {
+  }
+
+  void vector(std::vector<int>)
+  {
+  }
+
+  void map(std::map<int, unsigned int>)
+  {
+  }
+
+  void array(std::array<unsigned int, 3>)
+  {
+  }
+
+  void callback(std::function<void(int)>)
+  {
+  }
+
+  void reader(std::function<const char*(QObject*)>)
+  {
+  }
+
+  void pair(std::pair<const QObject*, unsigned short>)
+  {
+  }
+
+  void total(unsigned long long*)
+  {
+  }
+
+  void raw(const unsigned int*)
+  {
+  }
+
+  void precisions(QList<long double>)
+  {
+  }
+
+  void shared(std::shared_ptr<const QObject>)
+  {
+  }
+
+  void none(std::tuple<>)
+  {
+  }
+
+  void device(volatile int*)
+  {
+  }
+
+  void opaque(const void*)
+  {
+  }
+
+  void aligned(QList<Qt::Alignment>)
+  {
+  }
+
+  void constant(const QList<unsigned int>&)
+  {
+  }
 };

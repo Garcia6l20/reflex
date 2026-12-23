@@ -71,6 +71,16 @@ TEST_CASE("a private signal binds its QML handler")
   CHECK(engine.rootObjects().constFirst()->property("heard").toInt() == 42);
 }
 
+TEST_CASE("the engine calls a method taking a reference")
+{
+  application();
+
+  QQmlApplicationEngine engine;
+  engine.loadFromModule("Reflex.EngineTest", "Main");
+  REQUIRE_FALSE(engine.rootObjects().isEmpty());
+  CHECK(engine.rootObjects().constFirst()->property("following").toInt() == 6);
+}
+
 TEST_CASE("the engine reads adopted gadgets as QML value types")
 {
   application();

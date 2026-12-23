@@ -69,6 +69,12 @@ public:
     pinged(level + 1);
   }
 
+  /** @brief @p value plus one, taken by reference and published by value */
+  [[= qt::invocable]] int next(int& value) const
+  {
+    return ++value;
+  }
+
 private:
   signal<int> pinged{this};
 };

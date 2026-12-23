@@ -1,5 +1,6 @@
 #include <doctest/doctest.h>
 
+#include <reflex/const_check.hpp>
 #include <reflex/qt.hpp>
 
 #include <QtCore/QCoreApplication>
@@ -56,6 +57,51 @@ struct emitter : reflex::qt::object<emitter>
   int     last_b = -1;
   payload last_payload;
   QString last_name;
+};
+
+struct speller : reflex::qt::object<speller>
+{
+  signal<const char*, QList<unsigned int>> spoke{this};
+  signal<int&>                             lent{this};
+
+  [[= slot]] void hear(const char* text, QList<unsigned int> const& numbers)
+  {
+    heard = QString::fromUtf8(text);
+    count = numbers.size();
+  }
+
+  [[= slot]] void bump(int& value)
+  {
+    seen = ++value;
+  }
+
+  [[= invocable]] const QObject* self() const
+  {
+    return this;
+  }
+
+  QString   heard;
+  qsizetype count = 0;
+  int       seen  = 0;
+};
+
+struct rvalue_slot : reflex::qt::object<rvalue_slot>
+{
+  [[= slot]] void take(int&&)
+  {
+  }
+};
+
+struct rvalue_invocable : reflex::qt::object<rvalue_invocable>
+{
+  [[= invocable]] void take(QString, QString&&)
+  {
+  }
+};
+
+struct rvalue_signal : reflex::qt::object<rvalue_signal>
+{
+  signal<int&&> taken{this};
 };
 
 struct spread : reflex::qt::object<spread>
@@ -157,6 +203,80 @@ TEST_CASE("string-based connect across the moc boundary")
   QObject::connect(&real_sender, SIGNAL(objectNameChanged(QString)), &reflex_side, SLOT(onName(QString)));
   real_sender.setObjectName(QStringLiteral("world"));
   CHECK(reflex_side.last_name == QStringLiteral("world"));
+}
+
+TEST_CASE("a method signature reads the way Qt normalizes it")
+{
+  const QMetaObject& mo = speller::staticMetaObject;
+  const int          at = mo.methodOffset();
+
+  CHECK(mo.method(at + 0).methodSignature()
+        == QMetaObject::normalizedSignature("spoke(const char*, QList<unsigned int>)"));
+  CHECK(mo.method(at + 0).methodSignature() == "spoke(const char*,QList<uint>)");
+  CHECK(mo.method(at + 0).parameterTypeName(0) == "const char*");
+  CHECK(mo.method(at + 0).parameterTypeName(1) == "QList<uint>");
+
+  const int self = mo.indexOfMethod("self()");
+  REQUIRE(self >= 0);
+  CHECK(std::string_view{mo.method(self).typeName()} == "const QObject*");
+}
+
+TEST_CASE("string-based connect finds a const pointer and a normalized list")
+{
+  speller s;
+
+  REQUIRE(QObject::connect(&s,
+                           SIGNAL(spoke(const char*, QList<unsigned int>)),
+                           &s,
+                           SLOT(hear(const char*, QList<unsigned int>))));
+  s.spoke("hello", QList<unsigned int>{1, 2});
+  CHECK(s.heard == "hello");
+  CHECK(s.count == 2);
+}
+
+TEST_CASE("a reference parameter is published as a value")
+{
+  application();
+
+  speller            s;
+  const QMetaObject& mo = speller::staticMetaObject;
+  CHECK(mo.indexOfSlot("bump(int)") >= 0);
+  CHECK(mo.indexOfSignal("lent(int)") >= 0);
+
+  int x = 4;
+  REQUIRE(QMetaObject::invokeMethod(&s, "bump", Q_ARG(int, x)));
+  CHECK(s.seen == 5);
+  CHECK(x == 5);
+
+  REQUIRE(QObject::connect(&s, SIGNAL(lent(int)), &s, SLOT(bump(int)), Qt::QueuedConnection));
+  s.lent(x);
+  QCoreApplication::processEvents();
+  CHECK(s.seen == 6);
+  CHECK(x == 5);
+}
+
+TEST_CASE("an rvalue reference parameter is rejected by name")
+{
+  namespace qtd = reflex::qt::detail;
+
+  consteval
+  {
+    const auto of = [](std::meta::info owner, std::string_view name)
+    {
+      return reflex::meta::member_named(owner, name, reflex::meta::access_context::unchecked());
+    };
+
+    REFLEX_CONSTEVAL_NOTHROW(qtd::check_method_parameters(of(^^speller, "bump")));
+    REFLEX_CONSTEVAL_NOTHROW(qtd::check_method_parameters(of(^^speller, "lent")));
+    REFLEX_CONSTEVAL_THROWS_WITH(
+        "rvalue_slot::take takes int&&, and a metacall only has an lvalue to pass; take int "
+        "by value or by const reference instead",
+        qtd::check_method_parameters(of(^^rvalue_slot, "take")));
+    REFLEX_CONSTEVAL_THROWS_WITH("rvalue_invocable::take takes QString&&",
+                                 qtd::check_method_parameters(of(^^rvalue_invocable, "take")));
+    REFLEX_CONSTEVAL_THROWS_WITH("rvalue_signal::taken takes int&&",
+                                 qtd::check_method_parameters(of(^^rvalue_signal, "taken")));
+  }
 }
 
 TEST_CASE("connecting the one-argument form of a defaulted signal delivers once")

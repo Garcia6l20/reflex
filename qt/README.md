@@ -925,18 +925,18 @@ and the exporter on the equivalent reflex classes, normalizes both and diffs the
 `qmltyperegistrar` on each document and diffs the two `.qmltypes`. The pair covers an
 object, a QML singleton, a value-type gadget, a class with const members, a class deriving
 another reflex.qt class, one declaring its own flags and a protected slot, one under
-`naming::qt_style`, a struct published by `make_gadget` and one by `qt::publish`, and one
-with unpublished enumerations, and both diffs are empty once the signal parameter names
-below are dropped from each side. `pcons test` runs it as `qt.moc-cross-check` and skips it
-where Qt's tools are not installed.
+`naming::qt_style`, a struct published by `make_gadget` and one by `qt::publish`, one with
+unpublished enumerations, and one with the type names moc normalizes, and both diffs are
+empty once the signal parameter names below are dropped from each side. `pcons test` runs it
+as `qt.moc-cross-check` and skips it where Qt's tools are not installed.
 
 ---
 
 ## Differences from moc
 
-Five, all understood. Two are observable through the `QMetaObject` API: the enumeration
-descriptors and the signal parameter names. The other three show up in the metatypes
-document or nowhere.
+Seven, all understood. Four are observable through the `QMetaObject` API: the enumeration
+descriptors, the signal parameter names, a type spelled through an alias and a `T&`
+parameter. The other three show up in the metatypes document or nowhere.
 
 - **String table order.** moc orders the string table by first use, this orders it by kind.
   Both tables hold the same strings and every reference into them is an index, so nothing
@@ -962,6 +962,21 @@ document or nowhere.
   `qmltyperegistrar` resolves either, and the blob is unaffected: it spells a nested
   enumeration unqualified on both sides. `qt/tests/moc-cross-check.py` drops the
   qualification explicitly rather than letting the mirror hide the difference.
+- **An alias inside a type name.** Names are normalized as moc's are: `const char*`,
+  `QList<uint>` for `QList<unsigned int>`, `QMap<QString,const QObject*>`. moc also echoes an
+  alias as written, and reflection sees the type behind it. `qreal*` reads `double*`,
+  `std::size_t` reads `ulong`, `QList<qint64>` reads `QList<qlonglong>`, `std::string` reads
+  `std::__cxx11::basic_string<char>`, and an enumeration of the class keeps its scope inside a
+  template, `QList<styled::Mode>`. Qt's own `QFlags` aliases are found again, so
+  `QList<Qt::Alignment>` matches. This matters to a string-based `connect` only: spell the
+  type in `SIGNAL()` and `SLOT()` the way `methodSignature()` answers it, or connect by
+  pointer.
+- **A `T&` parameter is published as `T`.** moc publishes `void bump(int&)` as `bump(int&)`,
+  which QML cannot call, a queued connection cannot deliver and `SIGNAL(s(int))` does not
+  match. Here all three work. What the slot writes through the reference reaches the caller
+  only in a direct call or a direct `invokeMethod`. A `T&&` parameter is a compile error in a
+  slot, an invocable or a signal: a metacall has no rvalue to pass, and moc's output for one
+  does not compile either.
 
 ---
 

@@ -3,8 +3,18 @@
 #include <reflex/qt.hpp>
 #include <reflex/qt/moc/export.hpp>
 
+#include <QtCore/qlist.h>
+#include <QtCore/qmap.h>
 #include <QtCore/qnamespace.h>
 #include <QtCore/qstring.h>
+
+#include <array>
+#include <functional>
+#include <map>
+#include <memory>
+#include <tuple>
+#include <utility>
+#include <vector>
 
 /** @file
  *
@@ -288,4 +298,131 @@ struct twin_const : mocqt::object<twin_const>
 {
   [[= mocqt::prop{}]] const int                     bare    = 3;
   [[= mocqt::prop{.constant = true}]] const QString spelled = QStringLiteral("fixed");
+};
+
+/** @brief type names moc normalizes, matching `mirror_spelling` */
+struct twin_spelling : mocqt::object<twin_spelling>
+{
+  [[= mocqt::prop{.notify = false}]] QList<unsigned int> counts;
+  [[= mocqt::prop{.notify = false}]] const QObject*      target = nullptr;
+
+  signal<QList<unsigned int>, const QObject*> spelled{this};
+
+  [[= mocqt::invocable]] QList<unsigned int> list() const
+  {
+    return counts;
+  }
+
+  [[= mocqt::invocable]] const QObject* object() const
+  {
+    return target;
+  }
+
+  [[= mocqt::slot]] void text(const char*)
+  {
+  }
+
+  [[= mocqt::slot]] void watch(const QObject*)
+  {
+  }
+
+  [[= mocqt::slot]] void numbers(QList<unsigned int>)
+  {
+  }
+
+  [[= mocqt::slot]] void wide(QList<unsigned long long>)
+  {
+  }
+
+  [[= mocqt::slot]] void index(QMap<QString, const QObject*>)
+  {
+  }
+
+  [[= mocqt::slot]] void precise(long double)
+  {
+  }
+
+  [[= mocqt::slot]] void buffers(QList<const uchar*>)
+  {
+  }
+
+  [[= mocqt::slot]] void longs(QList<unsigned long>)
+  {
+  }
+
+  [[= mocqt::slot]] void offsets(QList<long long>)
+  {
+  }
+
+  [[= mocqt::slot]] void table(const char* const*)
+  {
+  }
+
+  [[= mocqt::slot]] void words(char* const*)
+  {
+  }
+
+  [[= mocqt::slot]] void nested(QList<QList<unsigned int>>)
+  {
+  }
+
+  [[= mocqt::slot]] void vector(std::vector<int>)
+  {
+  }
+
+  [[= mocqt::slot]] void map(std::map<int, unsigned int>)
+  {
+  }
+
+  [[= mocqt::slot]] void array(std::array<unsigned int, 3>)
+  {
+  }
+
+  [[= mocqt::slot]] void callback(std::function<void(int)>)
+  {
+  }
+
+  [[= mocqt::slot]] void reader(std::function<const char*(QObject*)>)
+  {
+  }
+
+  [[= mocqt::slot]] void pair(std::pair<const QObject*, unsigned short>)
+  {
+  }
+
+  [[= mocqt::slot]] void total(unsigned long long*)
+  {
+  }
+
+  [[= mocqt::slot]] void raw(const unsigned int*)
+  {
+  }
+
+  [[= mocqt::slot]] void precisions(QList<long double>)
+  {
+  }
+
+  [[= mocqt::slot]] void shared(std::shared_ptr<const QObject>)
+  {
+  }
+
+  [[= mocqt::slot]] void none(std::tuple<>)
+  {
+  }
+
+  [[= mocqt::slot]] void device(volatile int*)
+  {
+  }
+
+  [[= mocqt::slot]] void opaque(const void*)
+  {
+  }
+
+  [[= mocqt::slot]] void aligned(QList<Qt::Alignment>)
+  {
+  }
+
+  [[= mocqt::slot]] void constant(const QList<unsigned int>&)
+  {
+  }
 };
