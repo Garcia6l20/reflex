@@ -7,6 +7,7 @@
 #include <reflex/utils.hpp>
 
 #include <algorithm>
+#include <ranges>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -67,6 +68,7 @@ inline constexpr qt_style_t qt_style{};
  * combination Qt accepts: moc rejects `CONSTANT` next to `WRITE` or `NOTIFY`.
  * Since the other flags default to true, an explicit `true` cannot be told
  * apart from the default, so the implication is silent rather than diagnosed.
+ * A `const` data member is `constant` whether the annotation says so or not.
  * Read the effective values through @ref writable and @ref notifying.
  */
 struct prop
@@ -141,10 +143,18 @@ template <meta::info Property> inline constexpr listener_t<Property> listener{};
 
 namespace detail
 {
-/** @brief @p Property's `prop` annotation */
+/** @brief @p Property's `prop` annotation, `constant` on a `const` member */
 consteval auto property_spec_of(meta::info Property) -> prop
 {
-  return meta::annotation_value_of_with<prop>(Property);
+  auto spec     = meta::annotation_value_of_with<prop>(Property);
+  spec.constant = spec.constant or meta::is_const_type(type_of(Property));
+  return spec;
+}
+
+/** @brief the type a metacall stores @p Property's value in, never `const` */
+consteval auto property_type_of(meta::info Property) -> meta::info
+{
+  return meta::remove_const(type_of(Property));
 }
 
 /** @brief the data member of @p Super named @p name and annotated as a property */
@@ -281,6 +291,11 @@ template <meta::info Accessor> consteval void check_accessors_of(meta::info Supe
                           + "; keep one",
                       fn);
     claimed.push_back(p);
+    REFLEX_META_CHECK(Accessor == ^^getter_t or not meta::is_const_type(type_of(p)),
+                      "the " + named + " names " + std::string{identifier_of(p)}
+                          + ", which is a const member and never changes; drop the " + noun
+                          + " or the const",
+                      fn);
 
     const auto declared  = dealias(meta::remove_cvref(type_of(p)));
     const auto arguments = parameters_of(fn);
@@ -315,6 +330,35 @@ template <meta::info Accessor> consteval void check_accessors_of(meta::info Supe
   }
 }
 
+/** @brief rejects a property whose member a metacall cannot copy
+ *
+ * A read without a getter copies the member out, a write without a setter
+ * copies the value in. A move-only type allows neither, and either accessor
+ * takes over its half.
+ */
+consteval void check_copies_of(meta::info Super, meta::info Property)
+{
+  const auto        spec   = property_spec_of(Property);
+  const auto        type   = property_type_of(Property);
+  const auto        lvalue = meta::add_lvalue_reference(type);
+  const std::string member =
+      std::string{identifier_of(Property)} + " of " + std::string{display_string_of(Super)};
+
+  REFLEX_META_CHECK(not spec.read or accessor_for<^^getter_t>(Super, Property) != meta::null
+                        or meta::is_convertible_type(
+                            meta::add_lvalue_reference(type_of(Property)), type),
+                    std::string{display_string_of(type)} + " cannot be copied out of the member "
+                        + member + "; give it a getter, or hold a std::shared_ptr",
+                    Property);
+  REFLEX_META_CHECK(not spec.writable() or accessor_for<^^setter_t>(Super, Property) != meta::null
+                        or meta::is_assignable_type(lvalue, lvalue),
+                    std::string{display_string_of(type)} + " cannot be copied into the member "
+                        + member
+                        + "; give it a setter, declare it .write = false, or hold a "
+                          "std::shared_ptr",
+                    Property);
+}
+
 /** @brief rejects a property or an accessor annotation that cannot be honoured
  *
  * Evaluated once per class, when its metaobject is built. A test pins each
@@ -322,19 +366,31 @@ template <meta::info Accessor> consteval void check_accessors_of(meta::info Supe
  */
 consteval auto validate_properties(meta::info Super) -> bool
 {
-  for(auto p : meta::nonstatic_data_members_annotated_with(
-          Super, ^^prop, meta::access_context::unchecked()))
+  const auto properties = meta::nonstatic_data_members_annotated_with(
+                              Super, ^^prop, meta::access_context::unchecked())
+                        | std::ranges::to<std::vector>();
+  for(auto p : properties)
   {
     const auto spec = property_spec_of(p);
     REFLEX_META_CHECK(spec.read or spec.write,
                       "the property " + std::string{identifier_of(p)}
                           + " is neither readable nor writable; set .read or .write",
                       p);
+    REFLEX_META_CHECK(spec.read or not meta::is_const_type(type_of(p)),
+                      "the property " + std::string{identifier_of(p)}
+                          + " is a const member declared .read = false, so it is neither "
+                            "readable nor writable; drop one of the two",
+                      p);
   }
 
   check_accessors_of<^^getter_t>(Super);
   check_accessors_of<^^setter_t>(Super);
   check_accessors_of<^^listener_t>(Super);
+
+  for(auto p : properties)
+  {
+    check_copies_of(Super, p);
+  }
   return true;
 }
 
@@ -373,6 +429,10 @@ consteval bool check_writable(meta::info Super, meta::info Property)
                     std::string{display_string_of(Property)} + " is not a property of "
                         + std::string{identifier_of(Super)} + "; annotate it with prop{}",
                     Property);
+  REFLEX_META_CHECK(not meta::is_const_type(type_of(Property)),
+                    "the property " + std::string{identifier_of(Property)}
+                        + " is a const member and cannot be written",
+                    Property);
   REFLEX_META_CHECK(property_spec_of(Property).writable(),
                     "the property " + std::string{identifier_of(Property)}
                         + " is declared .write = false or .constant = true and cannot be written",
@@ -383,6 +443,10 @@ consteval bool check_writable(meta::info Super, meta::info Property)
 /** @brief rejects a property with no notify signal */
 consteval bool check_notifying(meta::info Property)
 {
+  REFLEX_META_CHECK(not meta::is_const_type(type_of(Property)),
+                    "the property " + std::string{identifier_of(Property)}
+                        + " is a const member and publishes no notify signal",
+                    Property);
   REFLEX_META_CHECK(property_spec_of(Property).notifying(),
                     "the property " + std::string{identifier_of(Property)}
                         + " publishes no notify signal; drop its .notify = false or "

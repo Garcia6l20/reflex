@@ -570,7 +570,7 @@ template <typename Tag, typename Super> struct meta_strings
     namespace QMC = QtMocConstants;
 
     constexpr auto p    = properties[I];
-    using property_type = [:type_of(p):];
+    using property_type = [:property_type_of(p):];
     constexpr auto spec = property_spec_of(p);
 
     uint flags = QMC::DefaultPropertyFlags;
@@ -599,7 +599,7 @@ template <typename Tag, typename Super> struct meta_strings
       flags |= QMC::EnumOrFlag;
     }
     if constexpr(constexpr auto writer = accessor_for<^^qt::setter_t>(^^Super, p);
-                 writer != meta::null
+                 spec.writable() and writer != meta::null
                  and identifier_of(writer) == conventional_name_of<^^qt::setter_t>(identifier_of(p)))
     {
       flags |= QMC::StdCppSet;

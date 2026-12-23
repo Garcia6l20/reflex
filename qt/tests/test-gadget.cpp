@@ -29,6 +29,12 @@ struct [[= reflex::qt::classinfo{"author", "reflex"}]] point : reflex::qt::gadge
   [[= invocable]] custom twice(custom c) { return custom{2 * c.value}; }
 };
 
+struct sealed_gadget : reflex::qt::gadget<sealed_gadget>
+{
+  [[= prop{}]] const int                 bare    = 3;
+  [[= prop{.constant = true}]] const int spelled = 4;
+};
+
 struct empty_gadget : reflex::qt::gadget<empty_gadget>
 {
 };
@@ -125,6 +131,21 @@ TEST_CASE("properties round-trip through the gadget metacall")
 
   CHECK(not mo.property(2).writeOnGadget(&p, 1));
   CHECK(p.frozen == 7);
+}
+
+TEST_CASE("a const member of a gadget is a constant property")
+{
+  const QMetaObject& mo = sealed_gadget::staticMetaObject;
+  sealed_gadget      g;
+
+  REQUIRE(mo.propertyCount() == 2);
+  for(int i = 0; i < 2; ++i)
+  {
+    CHECK(mo.property(i).isConstant());
+    CHECK(not mo.property(i).isWritable());
+    CHECK(mo.property(i).readOnGadget(&g).toInt() == 3 + i);
+    CHECK(not mo.property(i).writeOnGadget(&g, 9));
+  }
 }
 
 TEST_CASE("invocables are described and callable")

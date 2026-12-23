@@ -282,3 +282,10 @@ private:
     bits  = mask;
   }
 };
+
+/** @brief const data members, matching `mirror_const` */
+struct twin_const : mocqt::object<twin_const>
+{
+  [[= mocqt::prop{}]] const int                     bare    = 3;
+  [[= mocqt::prop{.constant = true}]] const QString spelled = QStringLiteral("fixed");
+};

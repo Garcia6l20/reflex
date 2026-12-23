@@ -190,7 +190,7 @@ template <typename Super> struct gadget_impl
         {
           if(int(i) == id)
           {
-            using property_type = [:type_of(strings::properties[i]):];
+            using property_type = [:property_type_of(strings::properties[i]):];
             *reinterpret_cast<property_type*>(a[0]) =
                 read_property<Super, strings::properties[i]>(*self);
             return;
@@ -206,7 +206,7 @@ template <typename Super> struct gadget_impl
         {
           if(int(i) == id)
           {
-            using property_type = [:type_of(strings::properties[i]):];
+            using property_type = [:property_type_of(strings::properties[i]):];
             write_property<Super, strings::properties[i]>(*self,
                                                           *reinterpret_cast<property_type*>(a[0]));
             return;
@@ -229,7 +229,7 @@ template <typename Super> struct gadget_impl
       {
         if(int(i) == id)
         {
-          using property_type           = [:type_of(strings::properties[i]):];
+          using property_type           = [:property_type_of(strings::properties[i]):];
           *reinterpret_cast<int*>(a[0]) = qRegisterMetaType<property_type>();
           return;
         }
