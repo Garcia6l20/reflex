@@ -105,10 +105,13 @@ public:
    */
   template <typename T> void reset(this auto& self, T& member)
   {
-    change_at<detail::change::reset>(self,
-                                     member,
-                                     []<typename Owner, meta::info P>(Owner& holder)
-                                     { detail::reset_property<Owner, P>(holder); });
+    reset_at(self, member);
+  }
+
+  /** @brief @ref reset, for a class whose own `reset` hides it. */
+  template <typename T> void resetProperty(this auto& self, T& member)
+  {
+    reset_at(self, member);
   }
 
   template <meta::info Property> void resetProperty(this auto& self)
@@ -144,6 +147,14 @@ public:
   }
 
 private:
+  static void reset_at(auto& self, auto& member)
+  {
+    change_at<detail::change::reset>(self,
+                                     member,
+                                     []<typename Owner, meta::info P>(Owner& holder)
+                                     { detail::reset_property<Owner, P>(holder); });
+  }
+
   /** @brief Hands @p apply the property at the address of @p member, or dies naming @p Super. */
   template <detail::change Change, typename Self, typename T, typename F>
   static void change_at(Self& self, T& member, F apply)
