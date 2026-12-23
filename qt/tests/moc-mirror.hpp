@@ -366,3 +366,20 @@ private Q_SLOTS:
     bits  = mask;
   }
 };
+
+/** @brief const data members, mirroring `twin_const`
+ *
+ * moc strips the `const` off the published type, and needs `CONSTANT` spelled:
+ * without it the generated write assigns to a const member.
+ */
+class mirror_const : public QObject
+{
+  Q_OBJECT
+
+  Q_PROPERTY(const int bare MEMBER bare CONSTANT)
+  Q_PROPERTY(const QString spelled MEMBER spelled CONSTANT)
+
+public:
+  const int     bare    = 3;
+  const QString spelled = QStringLiteral("fixed");
+};

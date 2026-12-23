@@ -126,6 +126,7 @@ struct settings : qt::object<settings>
   [[= qt::prop{.notify = false}]] int                 cursor = 0;
   [[= qt::prop{.constant = true}]] int                limit  = 100;
   [[= qt::prop{.final = true, .required = true}]] int rate   = 44100;
+  [[= qt::prop{}]] const int                          floor  = 1;
 };
 
 struct scaled : qt::object<scaled>
@@ -414,6 +415,10 @@ TEST_CASE("README: the property flag table says what it does")
   const QMetaProperty rate = mo.property(offset + 4);
   CHECK(rate.isFinal());
   CHECK(rate.isRequired());
+
+  const QMetaProperty floor = mo.property(offset + 5);
+  CHECK(floor.isConstant());
+  CHECK(not floor.isWritable());
 }
 
 TEST_CASE("README: accessors")

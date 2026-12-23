@@ -173,6 +173,7 @@ struct settings : qt::object<settings>
   [[= qt::prop{.notify = false}]] int                 cursor = 0;
   [[= qt::prop{.constant = true}]] int                limit  = 100;
   [[= qt::prop{.final = true, .required = true}]] int rate   = 44100;
+  [[= qt::prop{}]] const int                          floor  = 1;
 };
 ```
 
@@ -188,6 +189,10 @@ struct settings : qt::object<settings>
 `.constant` next to `WRITE` or `NOTIFY` is what moc rejects, so it wins over both here
 rather than being diagnosed. The other flags default to `true` and an explicit `true`
 cannot be told apart from the default.
+
+A `const` member is always `.constant`, spelled or not, and its published type drops the
+`const` as moc's does. An annotated setter or listener on one is a compile error, and so is
+`.read = false`.
 
 Reading and writing works two ways. The typed form takes the name as a template argument
 and is checked at compile time, the `QVariant` form is `QObject`'s own.
@@ -205,6 +210,13 @@ const QVariant boxed = s.property("volume");    // QVariant(int, 9)
 A write of the value the property already holds notifies nothing, as moc's own
 `setProperty` does. A property whose type is not equality-comparable is allowed and always
 notifies.
+
+A read copies the member out and a write copies the value in, so a move-only type such as
+`std::unique_ptr` needs a [getter](#accessors) to be readable and a setter to be writable.
+Without them it is a compile error naming the member. A getter returning the type by value
+works, and so does a setter taking it by `const&`. `QObject::property()` still answers an
+invalid `QVariant`, which cannot hold a move-only type. A `std::shared_ptr` needs none of
+this.
 
 ### Accessors
 
@@ -909,14 +921,14 @@ annotation. An absent field is left out rather than written as `null`, which is 
 does and what `qmltyperegistrar` reads.
 
 `qt/tests/moc-cross-check.py` is the proof: it runs real moc on `qt/tests/moc-mirror.hpp`
-and the exporter on the equivalent reflex classes, normalizes both and diffs them, then
-runs `qmltyperegistrar` on each document and diffs the two `.qmltypes`. The pair covers an
-object, a QML singleton, a value-type gadget, a class deriving another reflex.qt class, one
-declaring its own flags and a protected slot, one under `naming::qt_style`, a struct published
-by `make_gadget` and one by `qt::publish`, and one with unpublished enumerations, and both
-diffs are empty once the signal parameter names below are dropped from each side.
-`pcons test` runs it as `qt.moc-cross-check` and skips it where Qt's tools are not
-installed.
+and the exporter on the equivalent reflex classes, normalizes both and diffs them, then runs
+`qmltyperegistrar` on each document and diffs the two `.qmltypes`. The pair covers an
+object, a QML singleton, a value-type gadget, a class with const members, a class deriving
+another reflex.qt class, one declaring its own flags and a protected slot, one under
+`naming::qt_style`, a struct published by `make_gadget` and one by `qt::publish`, and one
+with unpublished enumerations, and both diffs are empty once the signal parameter names
+below are dropped from each side. `pcons test` runs it as `qt.moc-cross-check` and skips it
+where Qt's tools are not installed.
 
 ---
 

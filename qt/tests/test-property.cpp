@@ -8,6 +8,7 @@
 #include <QtCore/QString>
 #include <QtCore/QVariant>
 
+#include <memory>
 #include <string_view>
 
 using namespace reflex::qt;
@@ -103,6 +104,60 @@ struct constant_alone : reflex::qt::object<constant_alone>
   [[= prop{}]] int                 open  = 0;
 };
 
+struct immutable : reflex::qt::object<immutable>
+{
+  [[= prop{}]] const int                 bare    = 3;
+  [[= prop{.constant = true}]] const int spelled = 4;
+  [[= prop{}]] const QString             name    = QStringLiteral("fixed");
+  [[= prop{}]] int                       open    = 0;
+};
+
+struct[[= reflex::qt::naming::qt_style]] styled_const : reflex::qt::object<styled_const>
+{
+  [[= prop{}]] const int p1 = 3;
+
+  int getP1() const
+  {
+    return p1 * 2;
+  }
+
+  void setP1(int)
+  {}
+};
+
+struct owning : reflex::qt::object<owning>
+{
+  [[= prop{}]] std::unique_ptr<int>               both;
+  [[= prop{.write = false}]] std::unique_ptr<int> read_only = std::make_unique<int>(5);
+  [[= prop{.read = false}]] std::unique_ptr<int>  write_only;
+  [[= prop{}]] std::shared_ptr<int>               shared;
+
+  static std::unique_ptr<int> clone(std::unique_ptr<int> const& from)
+  {
+    return from ? std::make_unique<int>(*from) : nullptr;
+  }
+
+  [[= getter<^^both>]] std::unique_ptr<int> getBoth() const
+  {
+    return clone(both);
+  }
+
+  [[= setter<^^both>]] void setBoth(std::unique_ptr<int> const& value)
+  {
+    both = clone(value);
+  }
+
+  [[= getter<^^read_only>]] std::unique_ptr<int> getReadOnly() const
+  {
+    return clone(read_only);
+  }
+
+  [[= setter<^^write_only>]] void setWriteOnly(std::unique_ptr<int> const& value)
+  {
+    write_only = clone(value);
+  }
+};
+
 struct mixed : reflex::qt::object<mixed>
 {
   signal<int> sig{this};
@@ -187,6 +242,52 @@ struct neither_readable_nor_writable : reflex::qt::object<neither_readable_nor_w
 {
   [[= prop{.read = false, .write = false}]] int p1 = 0;
 };
+
+struct setter_on_const : reflex::qt::object<setter_on_const>
+{
+  [[= prop{}]] const int p1 = 0;
+
+  [[= setter<^^p1>]] void setP1(int)
+  {}
+};
+
+struct listener_on_const : reflex::qt::object<listener_on_const>
+{
+  [[= prop{}]] const int p1 = 0;
+
+  [[= listener<^^p1>]] void onP1Changed()
+  {}
+};
+
+struct unreadable_const : reflex::qt::object<unreadable_const>
+{
+  [[= prop{.read = false}]] const int p1 = 0;
+};
+
+struct move_only : reflex::qt::object<move_only>
+{
+  [[= prop{}]] std::unique_ptr<int> p1;
+};
+
+struct const_move_only : reflex::qt::object<const_move_only>
+{
+  [[= prop{}]] const std::unique_ptr<int> p1;
+};
+
+struct move_only_without_setter : reflex::qt::object<move_only_without_setter>
+{
+  [[= prop{}]] std::unique_ptr<int> p1;
+
+  [[= getter<^^p1>]] std::unique_ptr<int> getP1() const
+  {
+    return nullptr;
+  }
+};
+
+struct move_only_write_only : reflex::qt::object<move_only_write_only>
+{
+  [[= prop{.read = false}]] std::unique_ptr<int> p1;
+};
 } // namespace bad
 
 namespace qtd = reflex::qt::detail;
@@ -217,11 +318,43 @@ TEST_CASE("a property or accessor that cannot be honoured is rejected at compile
     REFLEX_CONSTEVAL_THROWS_WITH("the property p1 is neither readable nor writable; set .read or "
                                  ".write",
                                  qtd::validate_properties(^^bad::neither_readable_nor_writable));
+    REFLEX_CONSTEVAL_THROWS_WITH("the setter setP1 names p1, which is a const member and never "
+                                 "changes; drop the setter or the const",
+                                 qtd::validate_properties(^^bad::setter_on_const));
+    REFLEX_CONSTEVAL_THROWS_WITH("the listener onP1Changed names p1, which is a const member and "
+                                 "never changes; drop the listener or the const",
+                                 qtd::validate_properties(^^bad::listener_on_const));
+    REFLEX_CONSTEVAL_THROWS_WITH("the property p1 is a const member declared .read = false, so it "
+                                 "is neither readable nor writable; drop one of the two",
+                                 qtd::validate_properties(^^bad::unreadable_const));
 
     REFLEX_CONSTEVAL_THROWS_WITH(
         "the property p1 already has a getter, getP1; keep one",
         qtd::accessor_for<^^getter_t>(
             ^^bad::duplicate_getter, qtd::property_named(^^bad::duplicate_getter, "p1")));
+  }
+}
+
+TEST_CASE("a move-only property without the accessor it needs is rejected by name")
+{
+  consteval
+  {
+    REFLEX_CONSTEVAL_NOTHROW(qtd::validate_properties(^^owning));
+
+    REFLEX_CONSTEVAL_THROWS_WITH(
+        "cannot be copied out of the member p1 of bad::move_only; give it a getter, or hold a "
+        "std::shared_ptr",
+        qtd::validate_properties(^^bad::move_only));
+    REFLEX_CONSTEVAL_THROWS_WITH(
+        "cannot be copied out of the member p1 of bad::const_move_only; give it a getter",
+        qtd::validate_properties(^^bad::const_move_only));
+    REFLEX_CONSTEVAL_THROWS_WITH(
+        "cannot be copied into the member p1 of bad::move_only_without_setter; give it a setter, "
+        "declare it .write = false, or hold a std::shared_ptr",
+        qtd::validate_properties(^^bad::move_only_without_setter));
+    REFLEX_CONSTEVAL_THROWS_WITH(
+        "cannot be copied into the member p1 of bad::move_only_write_only; give it a setter",
+        qtd::validate_properties(^^bad::move_only_write_only));
   }
 }
 
@@ -251,6 +384,11 @@ TEST_CASE("a property query the class cannot answer is rejected at compile time"
     REFLEX_CONSTEVAL_THROWS_WITH("the property quiet publishes no notify signal; drop its "
                                  ".notify = false or .constant = true",
                                  qtd::check_notifying(^^mixed::quiet));
+    REFLEX_CONSTEVAL_THROWS_WITH("the property bare is a const member and cannot be written",
+                                 qtd::check_writable(^^immutable, ^^immutable::bare));
+    REFLEX_CONSTEVAL_THROWS_WITH("the property bare is a const member and publishes no notify "
+                                 "signal",
+                                 qtd::check_notifying(^^immutable::bare));
     REFLEX_CONSTEVAL_THROWS_WITH("accessed declares no property named nope",
                                  qtd::required_property_named(^^accessed, "nope"));
     REFLEX_CONSTEVAL_THROWS_WITH("accessed and its bases declare no member named nope",
@@ -355,6 +493,78 @@ TEST_CASE("a read-only property is described and enforced as read-only")
   CHECK(l.frozen == 7);
   CHECK(l.property("frozen").toInt() == 7);
   CHECK(l.property<"frozen">() == 7);
+}
+
+TEST_CASE("a const member is a constant property, spelled so or not")
+{
+  const QMetaObject& mo     = immutable::staticMetaObject;
+  const int          offset = mo.propertyOffset();
+
+  for(int i = 0; i < 3; ++i)
+  {
+    const auto p = mo.property(offset + i);
+    CAPTURE(p.name());
+    CHECK(p.isReadable());
+    CHECK(p.isConstant());
+    CHECK(not p.isWritable());
+    CHECK(not p.hasNotifySignal());
+  }
+  CHECK(mo.property(offset + 0).metaType() == QMetaType::fromType<int>());
+  CHECK(mo.property(offset + 2).metaType() == QMetaType::fromType<QString>());
+  CHECK(mo.property(offset + 3).isWritable());
+  CHECK(mo.methodCount() == mo.methodOffset() + 1);
+
+  immutable c;
+  CHECK(c.property("bare").toInt() == 3);
+  CHECK(c.property("spelled").toInt() == 4);
+  CHECK(c.property("name").toString() == "fixed");
+  CHECK(c.property<"bare">() == 3);
+  CHECK(not c.setProperty("bare", 9));
+  CHECK(c.bare == 3);
+}
+
+TEST_CASE("a conventional setter on a const member is not published")
+{
+  const QMetaObject& mo = styled_const::staticMetaObject;
+  const auto         p1 = mo.property(mo.propertyOffset());
+
+  CHECK(p1.isConstant());
+  CHECK(not p1.isWritable());
+  CHECK(not p1.hasStdCppSet());
+
+  styled_const c;
+  CHECK(c.property("p1").toInt() == 6);
+}
+
+TEST_CASE("a move-only property reads and writes through its accessors")
+{
+  owning o;
+
+  o.setProperty<"both">(std::make_unique<int>(7));
+  REQUIRE(o.both);
+  CHECK(*o.both == 7);
+  CHECK(*o.property<"both">() == 7);
+  CHECK(*o.property<"read_only">() == 5);
+  CHECK(not o.property("read_only").isValid());
+
+  std::unique_ptr<int> value = std::make_unique<int>(9);
+  void*                args[]{&value};
+  const int            offset = owning::staticMetaObject.propertyOffset();
+
+  o.qt_metacall(QMetaObject::WriteProperty, offset + 0, args);
+  CHECK(*o.both == 9);
+  o.qt_metacall(QMetaObject::WriteProperty, offset + 2, args);
+  REQUIRE(o.write_only);
+  CHECK(*o.write_only == 9);
+
+  value.reset();
+  o.qt_metacall(QMetaObject::ReadProperty, offset + 1, args);
+  REQUIRE(value);
+  CHECK(*value == 5);
+
+  const auto shared = std::make_shared<int>(3);
+  REQUIRE(o.setProperty("shared", QVariant::fromValue(shared)));
+  CHECK(o.property("shared").value<std::shared_ptr<int>>() == shared);
 }
 
 TEST_CASE("a setter named the way moc names one is marked as such in the blob")
