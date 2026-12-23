@@ -209,11 +209,15 @@ template <typename Super> Super& checked_receiver(QObject* receiver, const char*
   auto* const object = qobject_cast<Super*>(receiver);
   if(object == nullptr)
   {
-    static constexpr auto name = std::define_static_string(spelled_type_name(^^Super));
-    qFatal("reflex.qt: a signal is connected to a %s of %s, and the receiver is a %s",
+    static constexpr auto name     = std::define_static_string(spelled_type_name(^^Super));
+    const char* const     received = receiver->metaObject()->className();
+    qFatal("reflex.qt: a signal is connected to a %s of %s, and the receiver is a %s%s",
            target,
            name,
-           receiver->metaObject()->className());
+           received,
+           qstrcmp(name, received) == 0
+               ? " of another shared library; give the class default visibility"
+               : "");
   }
   return *object;
 }
