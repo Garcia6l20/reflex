@@ -711,9 +711,9 @@ REFLEX_EXPORT namespace reflex::serde::json
     template <typename Ser, typename Agg>
     static void write_commented_object(Ser& ser, Agg const& value)
     {
-      using node_type       = serde::comments_of<Agg>;
-      auto&            emit = ser.comments_;
-      node_type const* node = emit.slot.template take<node_type const>();
+      using node_type        = serde::comments_of<Agg>;
+      auto&            state = ser.comments_;
+      node_type const* node  = state.slot.template take<node_type const>();
       std::string_view deferred;
 
       typename Ser::nest members;
@@ -763,7 +763,7 @@ REFLEX_EXPORT namespace reflex::serde::json
         {
           if(node != nullptr)
           {
-            emit.slot.give(node->[:node_member:]);
+            state.slot.give(node->[:node_member:]);
           }
         }
         reflex::visit(
@@ -771,8 +771,8 @@ REFLEX_EXPORT namespace reflex::serde::json
               write_alternative<std::remove_cvref_t<decltype(member_value)>>(ser, v);
             },
             member_value);
-        const bool written_inside = emit.slot.node == nullptr;
-        emit.slot                 = {};
+        const bool written_inside = state.slot.node == nullptr;
+        state.slot                = {};
         if(node != nullptr and (scalar_node or not written_inside))
         {
           deferred = serde::comment(node->[:node_member:]).trailing;
