@@ -82,6 +82,7 @@ struct [[= serde::omit_if_empty{^^std::optional, ^^std::vector}]] property_meta
   [[= serde::rename{"override"}]] std::optional<bool> override_ = detail::moc_accessor_kind;
   std::optional<std::string>                          read;
   bool                                                required   = false;
+  std::optional<std::string>                          reset;
   bool                                                scriptable = true;
   bool                                                stored     = true;
   std::string                                         type;
@@ -248,6 +249,11 @@ template <typename T> auto describe() -> class_meta
     if constexpr(spec.writable() and writer != meta::null)
     {
       described_property.write = std::string{identifier_of(writer)};
+    }
+    if constexpr(qt::detail::is_resettable(p))
+    {
+      constexpr auto function = qt::detail::accessor_for<^^qt::resetter_t>(^^T, p);
+      described_property.reset = std::string{identifier_of(function)};
     }
     if constexpr((spec.read and reader == meta::null)
                  or (spec.writable() and writer == meta::null))

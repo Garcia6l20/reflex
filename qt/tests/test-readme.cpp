@@ -84,6 +84,16 @@ struct motor : qt::object<motor>
   int requested = 0;
 };
 
+struct heater : qt::object<heater>
+{
+  [[= qt::prop{}]] int target = 20;
+
+  [[= qt::resetter<^^target>]] void resetTarget()
+  {
+    target = 20;
+  }
+};
+
 struct own_set : qt::object<own_set>
 {
   [[= qt::prop{}]] int value = 0;
@@ -563,6 +573,25 @@ TEST_CASE("README: a setter that applies later notifies by itself")
   CHECK(speed == 0);
   m.applied();
   CHECK(speed == 5);
+}
+
+TEST_CASE("README: a property resets")
+{
+  heater h;
+  int    seen = 0;
+  QObject::connect(&h, &heater::target, [&seen](int value) { seen = value; });
+
+  h.set(h.target, 25);
+  h.reset(h.target);
+  CHECK(h.target == 20);
+  CHECK(seen == 20);
+
+  h.set(h.target, 25);
+  h.resetProperty<"target">();
+  CHECK(seen == 20);
+
+  const QMetaObject& mo = heater::staticMetaObject;
+  CHECK(mo.property(mo.indexOfProperty("target")).isResettable());
 }
 
 TEST_CASE("README: a class with its own set reaches the one of the base")

@@ -579,3 +579,45 @@ Q_SIGNALS:
   void sizeChanged();
   void plainChanged(int plain);
 };
+
+/** @brief properties with `RESET`, mirroring `twin_reset` */
+class mirror_reset : public QObject
+{
+  Q_OBJECT
+
+  Q_PROPERTY(int level READ getLevel WRITE setLevel RESET resetLevel NOTIFY levelChanged)
+  Q_PROPERTY(int count READ getCount RESET clearCount NOTIFY countChanged)
+
+public:
+  int getLevel() const
+  {
+    return level;
+  }
+
+  void setLevel(int value)
+  {
+    level = value;
+  }
+
+  void resetLevel()
+  {
+    level = 0;
+  }
+
+  int getCount() const
+  {
+    return count;
+  }
+
+  void clearCount()
+  {
+    count = 0;
+  }
+
+  int level = 0;
+  int count = 0;
+
+Q_SIGNALS:
+  void levelChanged(int level);
+  void countChanged(int count);
+};

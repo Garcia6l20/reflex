@@ -235,6 +235,20 @@ template <typename Super> struct gadget_impl
         }
       }
     }
+    else if(c == QMetaObject::ResetProperty)
+    {
+      template for(constexpr auto i : std::views::iota(0uz, strings::property_count))
+      {
+        if constexpr(is_resettable(strings::properties[i]))
+        {
+          if(int(i) == id)
+          {
+            reset_property<Super, strings::properties[i]>(*self);
+            return;
+          }
+        }
+      }
+    }
 
     // moc emits no arm for either on 6.10.2 and 6.11.1: a property's and a
     // method argument's metatype reach Qt through the QMetaObject's metatype

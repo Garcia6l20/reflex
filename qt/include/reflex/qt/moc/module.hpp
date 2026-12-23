@@ -47,6 +47,7 @@ consteval bool is_published(meta::info M)
     return meta::has_annotation(M, ^^qt::slot_t) or meta::has_annotation(M, ^^qt::invocable_t)
         or not meta::annotations_of_with(M, ^^qt::getter_t).empty()
         or not meta::annotations_of_with(M, ^^qt::setter_t).empty()
+        or not meta::annotations_of_with(M, ^^qt::resetter_t).empty()
         or not meta::annotations_of_with(M, ^^qt::listener_t).empty();
   }
   if(meta::is_nonstatic_data_member(M))

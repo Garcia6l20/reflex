@@ -481,6 +481,84 @@ struct noted : reflex::qt::object<noted>
   [[= notifier<^^maybe>]] signal<defaulted<int>>                                   maybeSent{this, -1};
 };
 
+struct resettable : reflex::qt::object<resettable>
+{
+  [[= prop{}]] int                level  = 7;
+  [[= prop{.write = false}]] int  count  = 0;
+  [[= prop{}]] int                other  = 0;
+  [[= prop{.notify = false}]] int quiet  = 3;
+  [[= prop{.read = false}]] int   hidden = 3;
+
+  [[= resetter<^^level>]] void resetLevel()
+  {
+    level = 7;
+  }
+
+  [[= resetter<^^count>]] void clearCount()
+  {
+    count = 0;
+  }
+
+  [[= resetter<^^quiet>]] void resetQuiet()
+  {
+    quiet = 0;
+  }
+
+  [[= resetter<^^hidden>]] void resetHidden()
+  {
+    hidden = 0;
+  }
+
+  [[= listener<^^level>]] void onLevel()
+  {
+    ++heard;
+  }
+
+  [[= notifier<^^count>]] signal<int> counted{this};
+
+  int heard = 0;
+};
+
+struct resettable_heir : reflex::qt::object<resettable_heir, resettable>
+{
+  [[= prop{}]] int own = 5;
+
+  [[= resetter<^^own>]] void resetOwn()
+  {
+    own = 5;
+  }
+
+  [[= slot]] void clear()
+  {
+    reset(level);
+    reset(own);
+  }
+};
+
+struct[[= reflex::qt::naming::qt_style]] styled_resetter : reflex::qt::object<styled_resetter>
+{
+  friend reflex::qt::access<styled_resetter>;
+
+  [[= prop{.write = false}]] int   level = 7;
+  [[= prop{.constant = true}]] int fixed = 1;
+
+  void onLevelChanged()
+  {
+    ++heard;
+  }
+
+  void resetFixed(int)
+  {}
+
+  int heard = 0;
+
+private:
+  void resetLevel()
+  {
+    level = 0;
+  }
+};
+
 struct sharing : reflex::qt::object<sharing>
 {
   [[= prop{}]] int     width  = 0;
@@ -852,6 +930,50 @@ struct notifier_of_the_unreadable : reflex::qt::object<notifier_of_the_unreadabl
   [[= prop{.read = false}]] int p1 = 0;
 
   [[= notifier<^^p1>]] signal<int> told{this};
+};
+
+struct resetter_with_argument : reflex::qt::object<resetter_with_argument>
+{
+  [[= prop{}]] int p1 = 0;
+
+  [[= resetter<^^p1>]] void resetP1(int)
+  {}
+};
+
+struct resetter_of_a_constant : reflex::qt::object<resetter_of_a_constant>
+{
+  [[= prop{.constant = true}]] int p1 = 0;
+
+  [[= resetter<^^p1>]] void resetP1()
+  {}
+};
+
+struct resetter_of_a_const : reflex::qt::object<resetter_of_a_const>
+{
+  [[= prop{}]] const int p1 = 0;
+
+  [[= resetter<^^p1>]] void resetP1()
+  {}
+};
+
+struct two_resetters : reflex::qt::object<two_resetters>
+{
+  [[= prop{}]] int p1 = 0;
+
+  [[= resetter<^^p1>]] void resetP1()
+  {}
+
+  [[= resetter<^^p1>]] void clearP1()
+  {}
+};
+
+struct[[= reflex::qt::naming::qt_style]] styled_resetter_with_argument
+    : reflex::qt::object<styled_resetter_with_argument>
+{
+  [[= prop{}]] int p1 = 0;
+
+  void resetP1(int)
+  {}
 };
 
 struct notifier_by_reference : reflex::qt::object<notifier_by_reference>
@@ -1281,15 +1403,15 @@ TEST_CASE("connect refuses a member whose notifier does not carry the value")
                                  "the member with prop{}",
                                  qtd::check_connectable(^^observed, ^^short));
     REFLEX_CONSTEVAL_THROWS_WITH("observed has no writable property of type long int for set()",
-                                 qtd::check_settable(^^observed, ^^long));
+                                 qtd::check_changeable(^^observed, ^^long, qtd::change::write));
     REFLEX_CONSTEVAL_THROWS_WITH("constant_only has no property of type int to connect, and "
                                  "fixed is constant: it takes no write and has no notify signal",
                                  qtd::check_connectable(^^constant_only, ^^int));
-    REFLEX_CONSTEVAL_THROWS_WITH("set() was called on a const observed; a property is written "
+    REFLEX_CONSTEVAL_THROWS_WITH("set() was called on a const observed; a property changes "
                                  "through a non-const object",
-                                 qtd::check_mutable(^^observed, true));
+                                 qtd::check_mutable(^^observed, true, qtd::change::write));
     REFLEX_CONSTEVAL_THROWS_WITH("immutable has no writable property of type const int for set()",
-                                 qtd::check_settable(^^immutable, ^^const int));
+                                 qtd::check_changeable(^^immutable, ^^const int, qtd::change::write));
   }
 }
 
@@ -1504,18 +1626,6 @@ TEST_CASE("a notifier that cannot be honoured is rejected by name")
   }
 }
 
-TEST_CASE("a member connection is found by disconnect and by fromSignal")
-{
-  observed o;
-  int      calls = 0;
-  QObject::connect(&o, &observed::first, [&calls] { ++calls; });
-
-  CHECK(QMetaMethod::fromSignal(&observed::first).methodSignature() == "firstChanged(int)");
-  REQUIRE(QObject::disconnect(&o, &observed::first, nullptr, nullptr));
-  o.set(o.first, 1);
-  CHECK(calls == 0);
-}
-
 /** @brief the message @p run dies with, in a child process, empty when it survives */
 template <typename F> static auto fatal_message(F run) -> std::string
 {
@@ -1555,6 +1665,148 @@ template <typename F> static auto fatal_message(F run) -> std::string
   REQUIRE(WIFEXITED(status));
   CHECK(WEXITSTATUS(status) == (text.empty() ? 0 : 3));
   return text;
+}
+
+TEST_CASE("every reset path runs the resetter and notifies a change")
+{
+  resettable r;
+  int        level = -1;
+  int        calls = 0;
+  QObject::connect(&r, &resettable::level, [&](int value) { level = value; ++calls; });
+
+  r.set(r.level, 1);
+  r.reset(r.level);
+  CHECK(r.level == 7);
+  CHECK(level == 7);
+  CHECK(calls == 2);
+  CHECK(r.heard == 2);
+
+  r.reset(r.level);
+  CHECK(calls == 2);
+  CHECK(r.heard == 2);
+
+  r.set(r.level, 2);
+  r.resetProperty<"level">();
+  CHECK(level == 7);
+
+  r.set(r.level, 3);
+  r.resetProperty<^^resettable::level>();
+  CHECK(level == 7);
+
+  r.set(r.level, 4);
+  const QMetaObject& mo = resettable::staticMetaObject;
+  REQUIRE(mo.property(mo.indexOfProperty("level")).reset(&r));
+  CHECK(level == 7);
+  CHECK(calls == 8);
+}
+
+TEST_CASE("only a property with a resetter is resettable")
+{
+  const QMetaObject& mo = resettable::staticMetaObject;
+  resettable         r;
+
+  const auto other = mo.property(mo.indexOfProperty("other"));
+  CHECK_FALSE(other.isResettable());
+  CHECK_FALSE(other.reset(&r));
+
+  const auto count = mo.property(mo.indexOfProperty("count"));
+  CHECK(count.isResettable());
+  CHECK_FALSE(count.isWritable());
+
+  int counted = -1;
+  QObject::connect(&r, &resettable::counted, [&counted](int value) { counted = value; });
+  r.count = 4;
+  REQUIRE(count.reset(&r));
+  CHECK(r.count == 0);
+  CHECK(counted == 0);
+
+  r.reset(r.quiet);
+  CHECK(r.quiet == 0);
+
+  int hidden = 0;
+  QObject::connect(&r, &resettable::propertyChanged<"hidden">, [&hidden] { ++hidden; });
+  r.reset(r.hidden);
+  r.reset(r.hidden);
+  CHECK(hidden == 2);
+}
+
+TEST_CASE("an inherited property resets through the derived object")
+{
+  resettable_heir h;
+  h.set(h.level, 1);
+  h.set(h.own, 1);
+  REQUIRE(QMetaObject::invokeMethod(&h, "clear"));
+  CHECK(h.level == 7);
+  CHECK(h.own == 5);
+
+  h.set(h.level, 1);
+  const QMetaObject& mo = *h.metaObject();
+  REQUIRE(mo.property(mo.indexOfProperty("level")).reset(&h));
+  CHECK(h.level == 7);
+
+  h.set(h.level, 1);
+  h.resetProperty<"level">();
+  CHECK(h.level == 7);
+}
+
+TEST_CASE("the naming convention finds a resetter, and the listener of a read-only property")
+{
+  const QMetaObject& mo = styled_resetter::staticMetaObject;
+  CHECK(mo.property(mo.indexOfProperty("level")).isResettable());
+  CHECK_FALSE(mo.property(mo.indexOfProperty("fixed")).isResettable());
+
+  styled_resetter s;
+  s.reset(s.level);
+  CHECK(s.level == 0);
+  CHECK(s.heard == 1);
+}
+
+TEST_CASE("a reset that cannot be honoured is rejected by name")
+{
+  consteval
+  {
+    REFLEX_CONSTEVAL_THROWS_WITH("the resetter resetP1 must be callable with no argument",
+                                 qtd::validate_properties(^^bad::resetter_with_argument));
+    REFLEX_CONSTEVAL_THROWS_WITH("the resetter resetP1 needs p1 to change; drop its .constant = "
+                                 "true",
+                                 qtd::validate_properties(^^bad::resetter_of_a_constant));
+    REFLEX_CONSTEVAL_THROWS_WITH("the resetter resetP1 names p1, which is a const member",
+                                 qtd::validate_properties(^^bad::resetter_of_a_const));
+    REFLEX_CONSTEVAL_THROWS_WITH("the property p1 already has a resetter; keep one",
+                                 qtd::validate_properties(^^bad::two_resetters));
+    REFLEX_CONSTEVAL_THROWS_WITH(
+        "the property p1 of styled_resetter_with_argument has no usable resetter: naming::qt_style "
+        "looks for one callable with no argument",
+        qtd::validate_properties(^^bad::styled_resetter_with_argument));
+    REFLEX_CONSTEVAL_THROWS_WITH("the property other has no resetter",
+                                 qtd::check_resettable(^^resettable, ^^resettable::other));
+    REFLEX_CONSTEVAL_THROWS_WITH(
+        "observed has no resettable property of type int for reset(); give the property a "
+        "qt::resetter",
+        qtd::check_changeable(^^observed, ^^int, qtd::change::reset));
+    REFLEX_CONSTEVAL_THROWS_WITH("reset() was called on a const resettable",
+                                 qtd::check_mutable(^^resettable, true, qtd::change::reset));
+  }
+  CHECK(fatal_message(
+            []
+            {
+              resettable r;
+              r.reset(r.other);
+            })
+        == "reflex.qt: reset() on resettable was given a member that is not a resettable property "
+           "of this object");
+}
+
+TEST_CASE("a member connection is found by disconnect and by fromSignal")
+{
+  observed o;
+  int      calls = 0;
+  QObject::connect(&o, &observed::first, [&calls] { ++calls; });
+
+  CHECK(QMetaMethod::fromSignal(&observed::first).methodSignature() == "firstChanged(int)");
+  REQUIRE(QObject::disconnect(&o, &observed::first, nullptr, nullptr));
+  o.set(o.first, 1);
+  CHECK(calls == 0);
 }
 
 TEST_CASE("set on a member that is not a property of the object is fatal and says so")

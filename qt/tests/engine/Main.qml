@@ -33,6 +33,8 @@ QtObject {
 
     property var limits: []
 
+    property int boundLimit: probe.limited
+
     property int boundGauge: probe.gauge
 
     property int held: 0
@@ -53,6 +55,7 @@ QtObject {
         probe.gauge = 9
         probe.limited = 40
         probe.limited = 50
+        probe.limited = undefined
         holder.twice()
     }
 }

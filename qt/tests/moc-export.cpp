@@ -17,6 +17,7 @@ REFLEX_QT_MODULE(pair_types, m)
   m.expose<twin_const>();
   m.expose<twin_spelling>();
   m.expose<twin_notifier>();
+  m.expose<twin_reset>();
 }
 
 int main(int argc, char** argv) { return reflex::qt::moc::export_main<pair_types>(argc, argv); }

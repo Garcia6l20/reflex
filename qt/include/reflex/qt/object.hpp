@@ -85,6 +85,8 @@ public:
   using gadget<Super>::setProperty;
 
   using gadget<Super>::set;
+  using gadget<Super>::reset;
+  using gadget<Super>::resetProperty;
 
   /** @brief emits the notify signal of the property named @p name with @p value
    *
