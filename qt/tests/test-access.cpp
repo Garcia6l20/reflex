@@ -237,7 +237,7 @@ TEST_CASE("private slots, invocables and published enums reach the metaobject")
   const QMetaObject& mo     = controller::staticMetaObject;
   const int          offset = mo.methodOffset();
 
-  const QList<QByteArray> expected{"changed(int)", "countChanged()", "onThing(int)", "doubled()"};
+  const QList<QByteArray> expected{"changed(int)", "countChanged(int)", "onThing(int)", "doubled()"};
   QList<QByteArray>       signatures;
   for(int i = offset; i < mo.methodCount(); ++i)
   {

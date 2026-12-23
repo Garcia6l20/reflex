@@ -5,6 +5,7 @@
 #include <QtCore/QCoreApplication>
 #include <QtCore/QObject>
 #include <QtCore/QString>
+#include <QtQml/QJSValue>
 #include <QtQml/QQmlApplicationEngine>
 #include <QtQml/QQmlComponent>
 
@@ -79,6 +80,20 @@ TEST_CASE("the engine calls a method taking a reference")
   engine.loadFromModule("Reflex.EngineTest", "Main");
   REQUIRE_FALSE(engine.rootObjects().isEmpty());
   CHECK(engine.rootObjects().constFirst()->property("following").toInt() == 6);
+}
+
+TEST_CASE("the engine follows a property written from C++ and from QML")
+{
+  application();
+
+  QQmlApplicationEngine engine;
+  engine.loadFromModule("Reflex.EngineTest", "Main");
+  REQUIRE_FALSE(engine.rootObjects().isEmpty());
+
+  auto* const root = engine.rootObjects().constFirst();
+  CHECK(root->property("levels").value<QJSValue>().toVariant().toList()
+        == QVariantList{42, 50});
+  CHECK(root->property("boundLevel").toInt() == 50);
 }
 
 TEST_CASE("the engine reads adopted gadgets as QML value types")

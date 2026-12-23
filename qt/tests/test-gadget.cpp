@@ -211,3 +211,15 @@ TEST_CASE("properties are reachable by name")
   p.setProperty<"x">(11);
   CHECK(p.property<"x">() == 11);
 }
+
+TEST_CASE("set writes a gadget's property through its member")
+{
+  point p;
+  p.set(p.x, 4);
+  p.set(p.label, "typed");
+  p.set(p.tag, {7});
+
+  CHECK(p.x == 4);
+  CHECK(p.label == "typed");
+  CHECK(p.tag.value == 7);
+}

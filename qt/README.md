@@ -33,15 +33,12 @@ namespace qt = reflex::qt;
 
 struct counter : qt::object<counter>
 {
-  signal<int> changed{this};
+  [[= qt::prop{}]] int value = 0;
 
   [[= qt::slot]] void bump()
   {
-    setProperty<"value">(value + 1);
-    changed(value);
+    set(value, value + 1);
   }
-
-  [[= qt::prop{}]] int value = 0;
 };
 ```
 
@@ -49,13 +46,17 @@ struct counter : qt::object<counter>
 counter c;
 int     seen = 0;
 
-QObject::connect(&c, &counter::changed, [&seen](int n) { seen = n; });
+QObject::connect(&c, &counter::value, [&seen](int value) { seen = value; });
 QMetaObject::invokeMethod(&c, "bump");
 // c.value == 1, seen == 1
 ```
 
-`counter` publishes one signal, one notify signal `valueChanged()`, one slot and one
-property, in the method table order moc would use.
+`value` is a plain `int` and a Qt property: `set` writes it and notifies, `connect` on the
+member observes it, and Qt and QML see `value` with its signal `valueChanged(int)`. A plain
+`value = 3` compiles too and **notifies nobody**.
+
+`counter` publishes one notify signal, one slot and one property, in the method table order
+moc would use.
 
 Every annotation lives in namespace `reflex::qt`. The snippets here open with
 `namespace qt = reflex::qt;` and write `qt::prop{}`. A file-scope `using namespace
@@ -158,11 +159,11 @@ QMetaObject::invokeMethod(&s, "twice", Q_RETURN_ARG(int, doubled), Q_ARG(int, 21
 
 ### Properties
 
-`[[= qt::prop{}]]` on a data member publishes it as a `Q_PROPERTY`: readable, writable, and
-notifying through a generated `<name>Changed` signal. The moc declaration it matches is
-`Q_PROPERTY(int volume MEMBER volume NOTIFY volumeChanged)` plus the signal, not
-`MEMBER` alone: moc generates no notify signal for a `MEMBER` property, so a bare
-`Q_PROPERTY(int plainint MEMBER plainint_)` leaves the method table empty and
+`[[= qt::prop{}]]` on a data member publishes it as a `Q_PROPERTY`: readable, writable,
+and notifying through a generated `<name>Changed` signal that carries the value. The moc
+declaration it matches is `Q_PROPERTY(int volume MEMBER volume NOTIFY volumeChanged)` plus
+the signal, not `MEMBER` alone: moc generates no notify signal for a `MEMBER` property, so
+a bare `Q_PROPERTY(int plainint MEMBER plainint_)` leaves the method table empty and
 `hasNotifySignal()` false. `prop{.notify = false}` is what reads back like that one.
 
 ```cpp
@@ -181,7 +182,7 @@ struct settings : qt::object<settings>
 |---|---|---|
 | `.read` | `true` | clearing it drops `Readable` and the `ReadProperty` metacall |
 | `.write` | `true` | clearing it drops `Writable`, a write through `QMetaProperty` fails |
-| `.notify` | `true` | clearing it drops the `<name>Changed()` signal from the method table |
+| `.notify` | `true` | clearing it drops the `<name>Changed` signal from the method table |
 | `.constant` | `false` | setting it adds `Constant` and implies neither writable nor notifying |
 | `.final` | `false` | setting it adds `Final` |
 | `.required` | `false` | setting it adds `Required` |
@@ -194,18 +195,38 @@ A `const` member is always `.constant`, spelled or not, and its published type d
 `const` as moc's does. An annotated setter or listener on one is a compile error, and so is
 `.read = false`.
 
-Reading and writing works two ways. The typed form takes the name as a template argument
-and is checked at compile time, the `QVariant` form is `QObject`'s own.
+`set` writes a property through its member, inside the class and outside it, inherited
+properties included:
 
 ```cpp
 settings s;
 
+s.set(s.volume, 7);                             // setter, listener and signal run
+```
+
+The value is converted to the property's type at the call, as for any function argument,
+so a string literal does for a `QString`. An assignment, `s.volume = 7`, only changes the
+member: no setter, no listener, no signal.
+
+`set` recognizes the property by the member's type at compile time and by its address at run
+time. A member of a type no writable property has does not compile. One that carries no
+`prop{}` next to a property of the same type does, and `set` on it is a `qFatal` naming the
+class.
+
+The same write by name is checked entirely at compile time, and `QObject`'s own `QVariant`
+form still works:
+
+```cpp
 s.setProperty<"volume">(7);
 const int typed = s.property<"volume">();       // 7, an int
 
 s.setProperty("volume", 9);                     // QObject's, through QVariant
 const QVariant boxed = s.property("volume");    // QVariant(int, 9)
 ```
+
+`s.property<"volume">()` runs the getter where `s.volume` reads the member. A class with a
+member function `set` of its own hides this one, and reaches it as `this->object::set`. In a
+class template the base is dependent, so write `this->set(...)`.
 
 A write of the value the property already holds notifies nothing, as moc's own
 `setProperty` does. A property whose type is not equality-comparable is allowed and always
@@ -214,9 +235,10 @@ notifies.
 A read copies the member out and a write copies the value in, so a move-only type such as
 `std::unique_ptr` needs a [getter](#accessors) to be readable and a setter to be writable.
 Without them it is a compile error naming the member. A getter returning the type by value
-works, and so does a setter taking it by `const&`. `QObject::property()` still answers an
-invalid `QVariant`, which cannot hold a move-only type. A `std::shared_ptr` needs none of
-this.
+works, and so does a setter taking it by `const&`. Read such a property with
+`property<"x">()` and never with `QObject::property()`: Qt then writes the value into an
+empty `QVariant`, which leaks it or crashes, on a moc'ed class too. A `std::shared_ptr`
+needs none of this.
 
 ### Accessors
 
@@ -309,20 +331,40 @@ The conventional functions follow the rules above, and an overload set is resolv
 
 ### Notify signals
 
-A property gets a `<name>Changed()` signal unless it says `.notify = false` or
-`.constant = true`. The connect target is `&Super::propertyChanged<"name">`.
+A property gets a `<name>Changed` signal unless it says `.notify = false` or
+`.constant = true`. Connect to the member, with a slot that takes the value or one that does
+not:
 
 ```cpp
 counter c;
+int     seen          = 0;
 int     notifications = 0;
 
-QObject::connect(&c, &counter::propertyChanged<"value">, [&notifications] { ++notifications; });
-c.setProperty<"value">(3);
-// notifications == 1
+QObject::connect(&c, &counter::value, [&seen](int value) { seen = value; });
+QObject::connect(&c, &counter::value, [&notifications] { ++notifications; });
+c.set(c.value, 3);
+// seen == 3, notifications == 1
 ```
 
-Naming a property that publishes no notify signal is a compile error rather than a connect
-target that never fires.
+The signal carries what a read answers after the write: a setter that clamps sends the
+clamped value, and a getter's result is sent rather than the member. `disconnect` and
+`QMetaMethod::fromSignal` take the member too.
+
+The signal has a name for the two cases the member cannot serve, a private property observed
+from outside the class and a property declared `.read = false`, whose signal has no value to
+carry:
+
+```cpp
+QObject::connect(&c, &counter::propertyChanged<"value">, [&seen](int value) { seen = value; });
+```
+
+Naming a property that publishes no notify signal is a compile error. On the member, that
+is caught when no other property has its type. Otherwise `connect` answers an invalid
+connection and Qt warns `signal not found`, for a member with no `prop{}`, for a `.notify
+= false` property and for a write-only one.
+
+A property is observed by `connect` and cannot stand as the slot. Connect to a lambda
+calling `set`.
 
 ### Timers
 
@@ -522,11 +564,13 @@ diagnosed:
   is cached from the first instantiation, so a mark that comes after one is silently lost -
   the class publishes nothing and no diagnostic says so. Put the block right under the type.
 
-An annotation is still an annotation: a property needs `[[= qt::prop{}]]` on the member, so a
-type whose definition is genuinely out of reach is adopted for its metatype and its class
-name rather than for a property table. A signal or a timer is rejected the way it is on any
-gadget. `qt::object` has no counterpart: `metaObject()`, `qt_metacast` and `qt_metacall` are
-virtual overrides over a real `QObject` base, and nothing outside a class body supplies those.
+An annotation is still an annotation: a property needs `[[= qt::prop{}]]` on the member,
+so a type whose definition is genuinely out of reach is adopted for its metatype and its
+class name rather than for a property table. A signal or a timer is rejected the way it is
+on any gadget. With no base there is no `set`, no `property<"x">()` and no
+`setProperty<"x">` either: write the member, nothing listens. `qt::object` has no
+counterpart: `metaObject()`, `qt_metacast` and `qt_metacall` are virtual overrides over a
+real `QObject` base, and nothing outside a class body supplies those.
 
 ---
 
@@ -549,7 +593,7 @@ template <typename T> struct stack : qt::object<stack<T>>
   [[= qt::slot]] void push(T v)
   {
     items.push_back(v);
-    this->template setProperty<"depth">(int(items.size()));
+    this->set(depth, int(items.size()));
     pushed(v);
   }
 
@@ -562,7 +606,7 @@ template <typename T> struct stack : qt::object<stack<T>>
 ```cpp
 stack<int> s;
 QObject::connect(&s, &stack<int>::pushed, [](int v) { /* ... */ });
-QObject::connect(&s, &stack<int>::propertyChanged<"depth">, [] { /* ... */ });
+QObject::connect(&s, &stack<int>::depth, [](int depth) { /* ... */ });
 
 QMetaObject::invokeMethod(&s, "push", Q_ARG(int, 7));
 s.metaObject()->className();  // "stack<int>"
@@ -576,7 +620,8 @@ work too: `fixed<double, 4>` answers `fixed<double,4>` from `className()`, from
 
 Two spellings the language forces, neither of them specific to reflex: the base is
 dependent, so `signal` needs the `using` line above or `typename base::template signal<T>`
-at each declaration, and `setProperty` needs `this->template`.
+at each declaration, and `set` needs `this->`. The named `setProperty` needs
+`this->template`.
 
 QML needs a name it can spell, and an annotation on a template would apply to every
 instantiation, so `qt::qml` goes on a plain class deriving one:
@@ -974,7 +1019,8 @@ and a `T&` parameter. The other three show up in the metatypes document or nowhe
   `Q_DECLARE_FLAGS(Options, Option)` plus `Q_ENUM(Option)` plus `Q_FLAG(Options)` gets it
   there, measured. Only the alias spelling loses it - `Q_ENUM(E)` and `Q_FLAG(QFlags<E>)`
   over a `using` alias yields a single descriptor and drops the flag entry.
-- **Signal parameter names.** Empty, where moc has them. See
+- **Signal parameter names.** Empty on a `signal` member, where moc has them. A generated
+  notify signal names its argument after the property. See
   [Not supported yet](#not-supported-yet).
 - **The spelling of a type in the metatypes document.** moc echoes a property's or a
   parameter's type as the author wrote it, so `Q_PROPERTY(Mode mode ...)` reads
@@ -1053,8 +1099,7 @@ not drag `<print>` into every translation unit.
 
 const std::string text = qt::describe<counter>();
 // class counter
-//   signal      changed(int)
-//   signal      valueChanged()
+//   signal      valueChanged(int)
 //   slot        bump()
 //   property    value : int
 
@@ -1179,7 +1224,7 @@ with no storage, is not expressible: a getter and a setter are optional decorati
 member, not a substitute for one.
 
 **Signal parameter names.** `QMetaMethod::parameterNames()` returns empty strings for a
-signal. A `signal<int, qt::defaulted<int>>` carries types and not names, which is a
+`signal` member. A `signal<int, qt::defaulted<int>>` carries types and not names, which is a
 permanent consequence of declaring a signal as a data member. Slot and invocable parameter
 names are emitted and match moc. This is cosmetic for `connect` and `invokeMethod` and
 shows only in tooling.

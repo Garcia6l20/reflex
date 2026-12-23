@@ -312,7 +312,7 @@ template <typename Tag, typename Super> struct meta_strings
       {
         if(property_spec_of(p).notifying())
         {
-          list.push_back({p, 0, method_kind::notifier, false});
+          list.push_back({p, notifier_carries_value(p) ? 1uz : 0uz, method_kind::notifier, false});
         }
       }
     }
@@ -566,11 +566,23 @@ template <typename Tag, typename Super> struct meta_strings
 
     if constexpr(methods[I].kind == method_kind::notifier)
     {
-      using data_type = QtMocHelpers::FunctionData<void(), QMC::MethodSignal>;
-      return data_type(index_of(notifier_name_of(methods[I].member)),
-                       empty_string_index,
-                       QMC::AccessPublic,
-                       QMetaType::Void);
+      constexpr auto p    = methods[I].member;
+      const uint     name = index_of(notifier_name_of(p));
+      if constexpr(methods[I].arity == 0)
+      {
+        using data_type = QtMocHelpers::FunctionData<void(), QMC::MethodSignal>;
+        return data_type(name, empty_string_index, QMC::AccessPublic, QMetaType::Void);
+      }
+      else
+      {
+        using value_type = [:property_type_of(p):];
+        using data_type  = QtMocHelpers::FunctionData<void(value_type), QMC::MethodSignal>;
+        return data_type(name,
+                         empty_string_index,
+                         QMC::AccessPublic,
+                         QMetaType::Void,
+                         {{{meta_type_id_of(type_of(p)), index_of(identifier_of(p))}}});
+      }
     }
     else
     {

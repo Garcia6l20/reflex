@@ -24,6 +24,7 @@
 #include <source_location>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace qt = reflex::qt;
 
@@ -31,15 +32,41 @@ using namespace std::chrono_literals;
 
 struct counter : qt::object<counter>
 {
-  signal<int> changed{this};
+  [[= qt::prop{}]] int value = 0;
 
   [[= qt::slot]] void bump()
   {
-    setProperty<"value">(value + 1);
-    changed(value);
+    set(value, value + 1);
+  }
+};
+
+struct own_set : qt::object<own_set>
+{
+  [[= qt::prop{}]] int value = 0;
+
+  void set(int next)
+  {
+    this->object::set(value, next);
+  }
+};
+
+template <typename T> struct stack : qt::object<stack<T>>
+{
+  using base                               = qt::object<stack<T>>;
+  template <typename... Args> using signal = typename base::template signal<Args...>;
+
+  signal<T> pushed{this};
+
+  [[= qt::slot]] void push(T v)
+  {
+    items.push_back(v);
+    this->set(depth, int(items.size()));
+    pushed(v);
   }
 
-  [[= qt::prop{}]] int value = 0;
+  [[= qt::prop{}]] int depth = 0;
+
+  std::vector<T> items;
 };
 
 struct [[= qt::publish]] vec2
@@ -333,10 +360,13 @@ TEST_CASE("README: quick start")
   counter c;
   int     seen = 0;
 
-  QObject::connect(&c, &counter::changed, [&seen](int n) { seen = n; });
+  QObject::connect(&c, &counter::value, [&seen](int value) { seen = value; });
   QMetaObject::invokeMethod(&c, "bump");
 
   CHECK(c.value == 1);
+  CHECK(seen == 1);
+
+  c.value = 3;
   CHECK(seen == 1);
 }
 
@@ -383,6 +413,9 @@ TEST_CASE("README: slots and invocables")
 TEST_CASE("README: properties")
 {
   settings s;
+
+  s.set(s.volume, 5);
+  CHECK(s.volume == 5);
 
   s.setProperty<"volume">(7);
   const int typed = s.property<"volume">();
@@ -444,12 +477,44 @@ TEST_CASE("README: naming conventions")
 TEST_CASE("README: notify signals")
 {
   counter c;
+  int     seen          = 0;
   int     notifications = 0;
 
-  QObject::connect(&c, &counter::propertyChanged<"value">, [&notifications] { ++notifications; });
-  c.setProperty<"value">(3);
+  QObject::connect(&c, &counter::value, [&seen](int value) { seen = value; });
+  QObject::connect(&c, &counter::value, [&notifications] { ++notifications; });
+  c.set(c.value, 3);
 
+  CHECK(seen == 3);
   CHECK(notifications == 1);
+
+  int named = 0;
+  QObject::connect(&c, &counter::propertyChanged<"value">, [&named](int value) { named = value; });
+  c.set(c.value, 4);
+  CHECK(named == 4);
+}
+
+TEST_CASE("README: a class with its own set reaches the one of the base")
+{
+  own_set o;
+  int     seen = 0;
+  QObject::connect(&o, &own_set::value, [&seen](int value) { seen = value; });
+
+  o.set(6);
+  CHECK(seen == 6);
+}
+
+TEST_CASE("README: class templates")
+{
+  stack<int> s;
+  int        pushed = 0;
+  int        depth  = 0;
+  QObject::connect(&s, &stack<int>::pushed, [&pushed](int v) { pushed = v; });
+  QObject::connect(&s, &stack<int>::depth, [&depth](int v) { depth = v; });
+
+  CHECK(QMetaObject::invokeMethod(&s, "push", Q_ARG(int, 7)));
+  CHECK(pushed == 7);
+  CHECK(depth == 1);
+  CHECK(std::string_view{s.metaObject()->className()} == "stack<int>");
 }
 
 TEST_CASE("README: timers")
@@ -605,8 +670,7 @@ TEST_CASE("README: describe and dump")
   const std::string text = qt::describe<counter>();
 
   CHECK(text.starts_with("class counter\n"));
-  CHECK(text.contains("  signal      changed(int)\n"));
-  CHECK(text.contains("  signal      valueChanged()\n"));
+  CHECK(text.contains("  signal      valueChanged(int)\n"));
   CHECK(text.contains("  slot        bump()\n"));
   CHECK(text.contains("  property    value : int\n"));
 

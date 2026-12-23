@@ -162,7 +162,7 @@ TEST_CASE("describe lists what the metaobject declares")
   CHECK(text.contains("  classinfo   author = reflex\n"));
   CHECK(text.contains("  classinfo   QML.Element = Described\n"));
   CHECK(text.contains("  signal      valueChanged2(int)\n"));
-  CHECK(text.contains("  signal      valueChanged()\n"));
+  CHECK(text.contains("  signal      valueChanged(int)\n"));
   CHECK(text.contains("  slot        reset()\n"));
   CHECK(text.contains("  method      twice()\n"));
   CHECK(text.contains("  property    value : int\n"));

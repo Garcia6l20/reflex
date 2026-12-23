@@ -17,6 +17,7 @@
 
 namespace reflex::qt
 {
+template <typename Super> class gadget;
 template <typename Super, typename ParentT> class object;
 
 /** @brief accessor naming conventions, annotating the class itself */
@@ -124,7 +125,7 @@ template <meta::info Property> struct setter_t
 /** @brief marks a member function as the writer of @p Property
  *
  * The setter replaces the whole write, change detection included: a property
- * with one notifies on every `setProperty`, since only the setter knows
+ * with one notifies on every write, since only the setter knows
  * whether anything changed.
  *
  * ```cpp
@@ -139,7 +140,7 @@ template <meta::info Property> struct listener_t
 
 /** @brief marks a member function as the change handler of @p Property
  *
- * Called by `setProperty` after the write and before the notify signal, and
+ * Called by `set` and `setProperty` after the write and before the notify signal, and
  * not at all when the write changed nothing.
  *
  * ```cpp
@@ -162,6 +163,16 @@ consteval auto property_spec_of(meta::info Property) -> prop
 consteval auto property_type_of(meta::info Property) -> meta::info
 {
   return meta::remove_cv(type_of(Property));
+}
+
+/** @brief whether @p Property's generated notify signal has the value as its argument
+ *
+ * A write-only property has no value to send, and notifies with no argument.
+ */
+consteval bool notifier_carries_value(meta::info Property)
+{
+  const auto spec = property_spec_of(Property);
+  return spec.notifying() and spec.read;
 }
 
 /** @brief the data member of @p Super named @p name and annotated as a property */
@@ -659,6 +670,57 @@ consteval auto required_member_named(meta::info Super, std::string_view name) ->
   return p;
 }
 
+/** @brief the writable properties of type @p type in @p Super and its reflex.qt bases */
+consteval auto settable_properties_of(meta::info Super, meta::info type) -> std::vector<meta::info>
+{
+  constexpr auto          ctx = meta::access_context::unchecked();
+  std::vector<meta::info> found;
+  if(meta::is_subclass_of(Super, substitute(^^qt::gadget, {Super}), ctx))
+  {
+    for(auto p : meta::nonstatic_data_members_annotated_with(Super, ^^prop, ctx))
+    {
+      if(property_spec_of(p).writable() and dealias(type_of(p)) == dealias(type))
+      {
+        found.push_back(p);
+      }
+    }
+  }
+  for(auto b : bases_of(Super, ctx))
+  {
+    found.append_range(settable_properties_of(dealias(type_of(b)), type));
+  }
+  return found;
+}
+
+/** @brief rejects a `set` on a member no writable property of @p Super has the type of */
+consteval bool check_settable(meta::info Super, meta::info type)
+{
+  REFLEX_META_CHECK(not settable_properties_of(Super, type).empty(),
+                    class_name_of(Super) + " has no writable property of type "
+                        + std::string{display_string_of(dealias(type))}
+                        + " for set(); annotate the member with prop{}, and leave .write on",
+                    Super);
+  return true;
+}
+
+/** @brief rejects a `connect` on a member no notifying property of @p Super has the type of */
+consteval bool check_observable(meta::info Super, meta::info type)
+{
+  for(auto p : meta::nonstatic_data_members_annotated_with(
+          Super, ^^prop, meta::access_context::unchecked()))
+  {
+    if(notifier_carries_value(p) and dealias(type_of(p)) == dealias(type))
+    {
+      return true;
+    }
+  }
+  REFLEX_META_ERROR(class_name_of(Super) + " has no property of type "
+                        + std::string{display_string_of(dealias(type))}
+                        + " whose notify signal carries the value; annotate the member with "
+                          "prop{}, and leave .read and .notify on",
+                    Super);
+}
+
 /** @brief Reads the property @p Property of @p Super out of @p self.
  *
  * The result has the property's type whatever the getter returns, so every read
@@ -716,7 +778,15 @@ template <typename Super, meta::info Property, typename T> void write_property(a
   if constexpr(meta::is_subclass_of(^^Super, ^^qt::object, meta::access_context::unchecked())
                and property_spec_of(Property).notifying())
   {
-    self.template propertyChanged<constant_string{identifier_of(Property)}>();
+    static constexpr constant_string name{identifier_of(Property)};
+    if constexpr(notifier_carries_value(Property))
+    {
+      self.template propertyChanged<name>(read_property<Super, Property>(self));
+    }
+    else
+    {
+      self.template propertyChanged<name>();
+    }
   }
 }
 } // namespace detail

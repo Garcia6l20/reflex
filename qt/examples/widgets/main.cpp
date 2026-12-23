@@ -20,12 +20,12 @@ struct [[= qt::classinfo{"author", "reflex"}]] tally : qt::object<tally>
 
   [[= qt::slot]] void increment()
   {
-    setProperty<^^count>(count + 1);
+    set(count, count + 1);
   }
 
   [[= qt::slot]] void reset()
   {
-    setProperty<^^count>(0);
+    set(count, 0);
   }
 
   [[= qt::invocable]] QString caption() const

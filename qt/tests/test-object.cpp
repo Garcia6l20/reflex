@@ -108,8 +108,8 @@ TEST_CASE("the method table matches what moc would publish")
                                    "intSig(int,int)",
                                    "intSig(int)",
                                    "customSig(custom)",
-                                   "valueChanged()",
-                                   "tagChanged()",
+                                   "valueChanged(int)",
+                                   "tagChanged(custom)",
                                    "emptySlot()",
                                    "intSlot(int,int)",
                                    "intSlot(int)",
@@ -157,12 +157,12 @@ TEST_CASE("class infos and properties survive the object half")
   CHECK(std::string_view{value.name()} == "value");
   CHECK(value.isWritable());
   CHECK(value.hasNotifySignal());
-  CHECK(value.notifySignal().methodSignature() == QByteArrayLiteral("valueChanged()"));
+  CHECK(value.notifySignal().methodSignature() == QByteArrayLiteral("valueChanged(int)"));
 
   const auto tag = mo.property(mo.propertyOffset() + 1);
   CHECK(std::string_view{tag.name()} == "tag");
   CHECK(tag.metaType() == QMetaType::fromType<custom>());
-  CHECK(tag.notifySignal().methodSignature() == QByteArrayLiteral("tagChanged()"));
+  CHECK(tag.notifySignal().methodSignature() == QByteArrayLiteral("tagChanged(custom)"));
 }
 
 TEST_CASE("properties round-trip through qt_metacall")
