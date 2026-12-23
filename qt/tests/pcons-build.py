@@ -93,6 +93,30 @@ for src in sorted(current_dir.glob("test-*.cpp")):
     test = add_test(test_name, sources, libs, group="qt")
     print(f"-- Test added: {test.name}")
 
+
+def shared_library_test(package):
+    """A class shared by a library and a program, both built with hidden visibility.
+
+    The library takes the headers alone: the reflex archives are not -fPIC, and
+    reflex.qt needs none of them.
+    """
+    hidden = "-fvisibility=hidden"
+    library = project.SharedLibrary(
+        "reflex-qt-dso", project.default_environment, sources=["dso/library.cpp"]
+    )
+    library.private.compile_flags.append(hidden)
+    library.private.include_dirs.extend(
+        [".", project_dir / "core/include", project_dir / "qt/include"]
+    )
+    library.private.link_libs.append(package.Core)
+
+    test = add_test("dso", ["dso/program.cpp"], [qt_lib, library], group="qt")
+    test.private.compile_flags.append(hidden)
+    print(f"-- Test added: {test.name}")
+
+
+shared_library_test(use_qt(project, project.default_environment, ["Core"]))
+
 exporter = project.Program(
     "reflex-qt-moc-export",
     project.default_environment,
