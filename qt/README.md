@@ -315,9 +315,10 @@ struct[[= qt::naming::qt_style]] conventional : qt::object<conventional>
 };
 ```
 
-An annotated accessor still wins over a conventionally named one. The listener is
-`onP1Changed` and not `p1Changed`, because `p1Changed` is the name the metaobject already
-publishes for the property's notify signal.
+An annotated accessor still wins over a conventionally named one. A `signal` named
+`p1Changed` is the property's [notify signal](#declaring-the-signal-yourself). The
+listener is `onP1Changed` and not `p1Changed`, which belongs to that signal, declared or
+generated.
 
 The conventional functions follow the rules above, and an overload set is resolved:
 
@@ -403,6 +404,42 @@ QObject::connect(&b, &dial::angle, &a, [&a](int angle) {
   }
 });
 ```
+
+#### Declaring the signal yourself
+
+`qt::notifier<^^p>` makes a declared signal the notify signal of `p`, which then generates
+none. It is for one signal shared by several properties, for a public signal over a private
+property, and for a class ported from moc:
+
+```cpp
+struct canvas : qt::object<canvas>
+{
+  friend qt::access<canvas>;
+
+  [[= qt::prop{}]] int width  = 0;
+  [[= qt::prop{}]] int height = 0;
+
+  [[= qt::notifier<^^width>, = qt::notifier<^^height>]] signal<> resized{this};
+
+private:
+  [[= qt::prop{}]] int zoom = 1;
+
+public:
+  [[= qt::notifier<^^zoom>]] signal<int> zoomed{this};
+};
+```
+
+- The signal goes below the properties it names, since `^^width` has to be declared.
+- It is sent the value when its first argument has the property's type, and nothing
+  otherwise. Any further argument has to be `qt::defaulted<>`.
+- `connect(&c, &canvas::zoom, ...)` follows it when it carries the value. For `resized` it
+  does not, so connect to `&canvas::resized`: on the member, Qt warns `signal not found`.
+- A property with such a signal has no `propertyChanged<"x">`. Naming it is a compile error.
+- The signal and the property are declared in the same class.
+
+A signal, a slot or an invocable named `<p>Changed` next to a property `p` that generates
+its own is a compile error, since Qt would see two of one name. Under `naming::qt_style` a
+signal of that name is the notifier, with no annotation.
 
 ### Timers
 

@@ -170,6 +170,17 @@ template <typename Super> struct gadget_impl
             {
               return;
             }
+            template for(constexpr auto p : strings::properties)
+            {
+              if constexpr(notifier_for(p) == strings::methods[i].member
+                           and notifier_carries_value(p))
+              {
+                if(index_of_notifier(a, qt::access<Super>::template pointer<p>(), int(i)))
+                {
+                  return;
+                }
+              }
+            }
           }
           else if constexpr(strings::methods[i].kind == method_kind::notifier)
           {

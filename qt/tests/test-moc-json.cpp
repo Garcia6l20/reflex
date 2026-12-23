@@ -469,6 +469,11 @@ TEST_CASE("the metaobject reflex builds is the one moc builds for the mirror")
   CHECK(property_rows(twin_const::staticMetaObject)
         == property_rows(mirror_const::staticMetaObject));
 
+  CHECK(property_rows(twin_notifier::staticMetaObject)
+        == property_rows(mirror_notifier::staticMetaObject));
+  CHECK(method_rows(twin_notifier::staticMetaObject)
+        == method_rows(mirror_notifier::staticMetaObject));
+
   CHECK(property_rows(twin_spelling::staticMetaObject)
         == property_rows(mirror_spelling::staticMetaObject));
   CHECK(method_rows(twin_spelling::staticMetaObject)

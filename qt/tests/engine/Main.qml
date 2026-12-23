@@ -21,11 +21,16 @@ QtObject {
 
         onPinged: value => root.heard = value
         onLevelChanged: level => root.levels.push(level)
+        onGaugeChanged: value => root.gauges.push(value)
     }
 
     property var levels: []
 
     property int boundLevel: probe.level
+
+    property var gauges: []
+
+    property int boundGauge: probe.gauge
 
     property int held: 0
 
@@ -42,6 +47,7 @@ QtObject {
         root.levels = []
         probe.raise()
         probe.level = 50
+        probe.gauge = 9
         holder.twice()
     }
 }

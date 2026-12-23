@@ -16,8 +16,6 @@ struct [[= qt::classinfo{"author", "reflex"}]] tally : qt::object<tally>
 {
   friend qt::access<tally>;
 
-  signal<int> changed{this};
-
   [[= qt::slot]] void increment()
   {
     set(count, count + 1);
@@ -36,10 +34,8 @@ struct [[= qt::classinfo{"author", "reflex"}]] tally : qt::object<tally>
 private:
   [[= qt::prop{}]] int count = 0;
 
-  [[= qt::listener<^^count>]] void onCountChanged()
-  {
-    changed(count);
-  }
+public:
+  [[= qt::notifier<^^count>]] signal<int> changed{this};
 };
 
 class window : public qt::object<window, QWidget>

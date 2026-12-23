@@ -142,7 +142,7 @@ consteval bool check_method_parameters(meta::info Member)
 /** @brief whether `connect` finds @p Member of @p Super by its offset */
 consteval bool matched_by_offset(meta::info Member)
 {
-  return meta::is_template_instance_of(dealias(remove_const(type_of(Member))), ^^signal_decl)
+  return is_signal(Member)
       or (meta::has_annotation(Member, ^^qt::prop) and notifier_carries_value(Member));
 }
 
@@ -358,7 +358,7 @@ template <typename Tag, typename Super> struct meta_strings
       check_offsets(^^Super);
       for(auto p : properties)
       {
-        if(property_spec_of(p).notifying())
+        if(property_spec_of(p).notifying() and notifier_for(p) == meta::null)
         {
           list.push_back({p, notifier_carries_value(p) ? 1uz : 0uz, method_kind::notifier, false});
         }
@@ -546,7 +546,25 @@ template <typename Tag, typename Super> struct meta_strings
 
   static constexpr uint empty_string_index = index_of("");
 
-  /** @brief the method index of @p name's notify signal, or `method_count` */
+  /** @brief the method index of @p Property's notify signal, declared or generated */
+  static consteval std::size_t notify_index_of(meta::info Property)
+  {
+    const auto declared = notifier_for(Property);
+    if(declared == meta::null)
+    {
+      return notifier_index_of(identifier_of(Property));
+    }
+    for(std::size_t i = 0; i < methods.size(); ++i)
+    {
+      if(methods[i].member == declared and not methods[i].cloned)
+      {
+        return i;
+      }
+    }
+    return methods.size();
+  }
+
+  /** @brief the method index of @p name's generated notify signal, or `method_count` */
   static consteval std::size_t notifier_index_of(std::string_view name)
   {
     for(std::size_t i = 0; i < methods.size(); ++i)
@@ -694,7 +712,7 @@ template <typename Tag, typename Super> struct meta_strings
       flags |= QMC::StdCppSet;
     }
     constexpr uint notify_id =
-        (is_object and spec.notifying()) ? uint(notifier_index_of(identifier_of(p))) : uint(-1);
+        (is_object and spec.notifying()) ? uint(notify_index_of(p)) : uint(-1);
     return QtMocHelpers::PropertyData<property_type>(index_of(identifier_of(p)),
                                                      meta_type_id_of(type_of(p)),
                                                      flags,

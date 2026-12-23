@@ -557,3 +557,25 @@ public Q_SLOTS:
   {
   }
 };
+
+/** @brief a signal carrying the value and one shared by two properties, mirroring `twin_notifier` */
+class mirror_notifier : public QObject
+{
+  Q_OBJECT
+
+  Q_PROPERTY(int value MEMBER value NOTIFY valueChanged)
+  Q_PROPERTY(int width MEMBER width NOTIFY sizeChanged)
+  Q_PROPERTY(int height MEMBER height NOTIFY sizeChanged)
+  Q_PROPERTY(int plain MEMBER plain NOTIFY plainChanged)
+
+public:
+  int value  = 0;
+  int width  = 0;
+  int height = 0;
+  int plain  = 0;
+
+Q_SIGNALS:
+  void valueChanged(int value);
+  void sizeChanged();
+  void plainChanged(int plain);
+};

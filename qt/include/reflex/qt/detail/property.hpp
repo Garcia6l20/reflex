@@ -19,6 +19,15 @@ namespace reflex::qt
 {
 template <typename Super> class gadget;
 template <typename Super, typename ParentT> class object;
+template <typename T> struct defaulted;
+
+struct slot_t;
+struct invocable_t;
+
+namespace detail
+{
+template <typename ObjectT, typename... Args> class signal_decl;
+}
 
 /** @brief accessor naming conventions, annotating the class itself */
 namespace naming
@@ -37,9 +46,9 @@ struct qt_style_t
  * can be called is an error, and so is a tie. Only the accessors the property
  * calls are looked for, so a read-only one ignores its `setP1`.
  *
- * The listener is *not* `p1Changed`: that name is already taken by the notify
- * signal the metaobject publishes for `p1`, and a member function of the same
- * name would read as that signal without being it.
+ * A `signal` named `p1Changed` becomes the notify signal of `p1`, as if it
+ * carried `notifier<^^p1>`. The listener is *not* `p1Changed`: the name belongs
+ * to the notify signal, declared or generated.
  *
  * ```cpp
  * namespace qt = reflex::qt;
@@ -149,6 +158,26 @@ template <meta::info Property> struct listener_t
  */
 template <meta::info Property> inline constexpr listener_t<Property> listener{};
 
+template <meta::info Property> struct notifier_t
+{
+};
+
+/** @brief makes a `signal` the notify signal of @p Property
+ *
+ * The property then generates none of its own. The signal is emitted after a
+ * write, with the value when its first argument is of the property's type and
+ * with nothing otherwise. One signal may serve several properties.
+ *
+ * ```cpp
+ * [[= prop{}]] int width  = 0;
+ * [[= prop{}]] int height = 0;
+ * [[= notifier<^^width>, = notifier<^^height>]] signal<> sizeChanged{this};
+ * ```
+ *
+ * The signal is declared below the properties it names.
+ */
+template <meta::info Property> inline constexpr notifier_t<Property> notifier{};
+
 namespace detail
 {
 /** @brief @p Property's `prop` annotation, `constant` on a `const` member */
@@ -165,14 +194,91 @@ consteval auto property_type_of(meta::info Property) -> meta::info
   return meta::remove_cv(type_of(Property));
 }
 
-/** @brief whether @p Property's generated notify signal has the value as its argument
+/** @brief whether the data member @p Member is a `signal` */
+consteval bool is_signal(meta::info Member)
+{
+  return meta::is_template_instance_of(dealias(meta::remove_const(type_of(Member))), ^^signal_decl);
+}
+
+/** @brief the properties the `notifier` annotations of @p Member name */
+consteval auto notifier_targets_of(meta::info Member) -> std::vector<meta::info>
+{
+  std::vector<meta::info> targets;
+  for(auto a : meta::annotations_of_with(Member, ^^notifier_t))
+  {
+    targets.push_back(extract<meta::info>(template_arguments_of(type_of(a))[0]));
+  }
+  return targets;
+}
+
+/** @brief the declared signal notifying @p Property, `meta::null` when it is generated
  *
- * A write-only property has no value to send, and notifies with no argument.
+ * An annotation naming the property wins. Failing that, and only when the class
+ * carries `naming::qt_style`, a signal named `<property>Changed` does.
+ */
+consteval auto notifier_for(meta::info Property) -> meta::info
+{
+  const auto members =
+      meta::nonstatic_data_members_of(parent_of(Property), meta::access_context::unchecked());
+  for(auto m : members)
+  {
+    if(is_signal(m) and std::ranges::contains(notifier_targets_of(m), Property))
+    {
+      return m;
+    }
+  }
+  if(property_spec_of(Property).notifying()
+     and meta::has_annotation(parent_of(Property), ^^naming::qt_style_t))
+  {
+    const std::string name = std::string{identifier_of(Property)} + "Changed";
+    for(auto m : members)
+    {
+      if(is_signal(m) and has_identifier(m) and identifier_of(m) == name)
+      {
+        return m;
+      }
+    }
+  }
+  return meta::null;
+}
+
+/** @brief whether the first argument of the declared @p Signal takes @p Property's value */
+consteval bool takes_value_of(meta::info Signal, meta::info Property)
+{
+  const auto arguments = template_arguments_of(dealias(meta::remove_const(type_of(Signal))));
+  if(arguments.size() < 2)
+  {
+    return false;
+  }
+  const auto first = dealias(arguments[1]);
+  const auto taken =
+      meta::is_template_instance_of(first, ^^defaulted) ? template_arguments_of(first)[0] : first;
+  return dealias(meta::remove_cvref(taken)) == dealias(property_type_of(Property));
+}
+
+/** @brief how many arguments the declared @p Signal cannot be emitted without */
+consteval auto required_arguments_of(meta::info Signal) -> std::size_t
+{
+  const auto arguments = template_arguments_of(dealias(meta::remove_const(type_of(Signal))));
+  return std::size_t(std::ranges::count_if(arguments.begin() + 1,
+                                           arguments.end(),
+                                           [](meta::info a)
+                                           { return not meta::is_template_instance_of(a, ^^defaulted); }));
+}
+
+/** @brief whether @p Property's notify signal has the value as its first argument
+ *
+ * A write-only property has no value to send, and notifies without it.
  */
 consteval bool notifier_carries_value(meta::info Property)
 {
   const auto spec = property_spec_of(Property);
-  return spec.notifying() and spec.read;
+  if(not spec.notifying() or not spec.read)
+  {
+    return false;
+  }
+  const auto declared = notifier_for(Property);
+  return declared == meta::null or takes_value_of(declared, Property);
 }
 
 /** @brief the data member of @p Super named @p name and annotated as a property */
@@ -546,6 +652,100 @@ consteval void check_copies_of(meta::info Super, meta::info Property)
                     Property);
 }
 
+/** @brief rejects a `notifier` annotation of @p Super that cannot be honoured */
+consteval void check_notifier_annotations(meta::info Super)
+{
+  constexpr auto          ctx = meta::access_context::unchecked();
+  std::vector<meta::info> claimed;
+  for(auto fn : meta::member_functions_annotated_with(Super, ^^notifier_t, ctx))
+  {
+    REFLEX_META_ERROR("the member function " + meta::spelling_of(fn)
+                          + " carries qt::notifier, which goes on a signal<...> data member",
+                      fn);
+  }
+  for(auto m : meta::nonstatic_data_members_of(Super, ctx))
+  {
+    for(auto p : notifier_targets_of(m))
+    {
+      const std::string named = "the notifier " + std::string{identifier_of(m)};
+      REFLEX_META_CHECK(is_signal(m), named + " is not a signal<...> data member", m);
+      REFLEX_META_CHECK(p != meta::null and meta::is_nonstatic_data_member(p)
+                            and meta::has_annotation(p, ^^prop) and parent_of(p) == Super,
+                        named + " names " + std::string{display_string_of(p)}
+                            + ", which is not a data member of " + class_name_of(Super)
+                            + " annotated with prop{}",
+                        m);
+      REFLEX_META_CHECK(property_spec_of(p).notifying(),
+                        named + " names " + std::string{identifier_of(p)}
+                            + ", which never notifies; drop its .notify = false, its .constant = "
+                              "true or its const",
+                        m);
+      REFLEX_META_CHECK(not std::ranges::contains(claimed, p),
+                        "the property " + std::string{identifier_of(p)}
+                            + " already has a notifier; keep one",
+                        m);
+      claimed.push_back(p);
+    }
+  }
+}
+
+/** @brief rejects a notify signal of @p Property that cannot be emitted or published
+ *
+ * A declared one has to be callable with the value or with nothing. A generated
+ * one needs its name to itself, or Qt would publish two signals of one name and
+ * a write would emit only one.
+ */
+consteval void check_notifier_of(meta::info Super, meta::info Property)
+{
+  const auto spec = property_spec_of(Property);
+  if(not spec.notifying())
+  {
+    return;
+  }
+  const std::string property{identifier_of(Property)};
+
+  if(const auto declared = notifier_for(Property); declared != meta::null)
+  {
+    const std::string signal{identifier_of(declared)};
+    const auto        required = required_arguments_of(declared);
+    REFLEX_META_CHECK(
+        required == 0 or (required == 1 and takes_value_of(declared, Property)),
+        "the signal " + signal + " cannot notify " + property
+            + ": it has to be callable with no argument, or with one "
+            + std::string{display_string_of(dealias(property_type_of(Property)))},
+        declared);
+    REFLEX_META_CHECK(required == 0 or spec.read,
+                      "the signal " + signal + " takes the value of " + property
+                          + ", which is declared .read = false and has none to send",
+                      declared);
+    return;
+  }
+
+  constexpr auto    ctx  = meta::access_context::unchecked();
+  const std::string name = property + "Changed";
+  for(auto m : meta::nonstatic_data_members_of(Super, ctx))
+  {
+    REFLEX_META_CHECK(not is_signal(m) or not has_identifier(m) or identifier_of(m) != name,
+                      "the property " + property + " of " + class_name_of(Super)
+                          + " generates the signal " + name
+                          + ", and the class declares one of that name; delete it, the generated "
+                            "one carries the value, or annotate it with qt::notifier<^^"
+                          + property + "> below the property, or declare the property .notify = "
+                          + "false",
+                      m);
+  }
+  for(auto fn : meta::functions_named(Super, name, ctx))
+  {
+    REFLEX_META_CHECK(not meta::has_annotation(fn, ^^qt::slot_t)
+                          and not meta::has_annotation(fn, ^^qt::invocable_t),
+                      "the property " + property + " of " + class_name_of(Super)
+                          + " generates the signal " + name
+                          + ", and the class publishes a member function of that name; rename it, "
+                            "or declare the property .notify = false",
+                      fn);
+  }
+}
+
 /** @brief rejects a property or an accessor annotation that cannot be honoured
  *
  * Evaluated once per class, when its metaobject is built. A test pins each
@@ -573,6 +773,7 @@ consteval auto validate_properties(meta::info Super) -> bool
   check_accessors_of<^^getter_t>(Super);
   check_accessors_of<^^setter_t>(Super);
   check_accessors_of<^^listener_t>(Super);
+  check_notifier_annotations(Super);
 
   for(auto p : properties)
   {
@@ -580,6 +781,10 @@ consteval auto validate_properties(meta::info Super) -> bool
     check_conventional_accessor<^^setter_t>(Super, p);
     check_conventional_accessor<^^listener_t>(Super, p);
     check_copies_of(Super, p);
+    if(meta::is_subclass_of(Super, ^^qt::object, meta::access_context::unchecked()))
+    {
+      check_notifier_of(Super, p);
+    }
   }
   return true;
 }
@@ -644,6 +849,12 @@ consteval bool check_notifying(meta::info Property)
                     "the property " + std::string{identifier_of(Property)}
                         + " publishes no notify signal; drop its .notify = false or "
                           ".constant = true",
+                    Property);
+  const auto declared = notifier_for(Property);
+  REFLEX_META_CHECK(declared == meta::null,
+                    "the property " + std::string{identifier_of(Property)}
+                        + " is notified by the declared signal "
+                        + std::string{identifier_of(declared)} + "; connect to that signal",
                     Property);
   return true;
 }
@@ -806,7 +1017,20 @@ template <typename Super, meta::info Property, typename T> void write_property(a
                and property_spec_of(Property).notifying())
   {
     static constexpr constant_string name{identifier_of(Property)};
-    if constexpr(notifier_carries_value(Property))
+    static constexpr auto            declared = notifier_for(Property);
+    if constexpr(declared != meta::null)
+    {
+      auto& signal = qt::access<Super>::template member<declared>(self);
+      if constexpr(notifier_carries_value(Property))
+      {
+        signal(read_property<Super, Property>(self));
+      }
+      else
+      {
+        signal();
+      }
+    }
+    else if constexpr(notifier_carries_value(Property))
     {
       self.template propertyChanged<name>(read_property<Super, Property>(self));
     }

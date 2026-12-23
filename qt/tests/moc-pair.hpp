@@ -448,3 +448,15 @@ struct twin_spelling : mocqt::object<twin_spelling>
   {
   }
 };
+
+/** @brief declared signals notifying the properties, matching `mirror_notifier` */
+struct twin_notifier : mocqt::object<twin_notifier>
+{
+  [[= mocqt::prop{}]] int value  = 0;
+  [[= mocqt::prop{}]] int width  = 0;
+  [[= mocqt::prop{}]] int height = 0;
+  [[= mocqt::prop{}]] int plain  = 0;
+
+  [[= mocqt::notifier<^^value>]] signal<int>                          valueChanged{this};
+  [[= mocqt::notifier<^^width>, = mocqt::notifier<^^height>]] signal<> sizeChanged{this};
+};

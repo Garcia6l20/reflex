@@ -40,6 +40,22 @@ struct counter : qt::object<counter>
   }
 };
 
+struct canvas : qt::object<canvas>
+{
+  friend qt::access<canvas>;
+
+  [[= qt::prop{}]] int width  = 0;
+  [[= qt::prop{}]] int height = 0;
+
+  [[= qt::notifier<^^width>, = qt::notifier<^^height>]] signal<> resized{this};
+
+private:
+  [[= qt::prop{}]] int zoom = 1;
+
+public:
+  [[= qt::notifier<^^zoom>]] signal<int> zoomed{this};
+};
+
 struct dial : qt::object<dial>
 {
   [[= qt::prop{}]] int angle = 0;
@@ -501,6 +517,22 @@ TEST_CASE("README: notify signals")
   QObject::connect(&c, &counter::propertyChanged<"value">, [&named](int value) { named = value; });
   c.set(c.value, 4);
   CHECK(named == 4);
+}
+
+TEST_CASE("README: a declared signal is a property's notifier")
+{
+  canvas c;
+  int    resized = 0;
+  int    zoom    = 0;
+  QObject::connect(&c, &canvas::resized, [&resized] { ++resized; });
+  QObject::connect(&c, &canvas::zoomed, [&zoom](int value) { zoom = value; });
+
+  c.set(c.width, 10);
+  c.set(c.height, 20);
+  CHECK(resized == 2);
+
+  CHECK(c.setProperty("zoom", 3));
+  CHECK(zoom == 3);
 }
 
 TEST_CASE("README: a property stands as the slot")
