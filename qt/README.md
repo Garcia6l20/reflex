@@ -86,14 +86,15 @@ to know the class that emits it.
 | `Q_DECLARE_METATYPE(G)` for a gadget | nothing |
 | a private slot or property | the same, plus [one `friend` line](#private-members) |
 | `STORED`, `DESIGNABLE`, `SCRIPTABLE`, `USER`, `REVISION`, `BINDABLE` | [not supported](#not-supported) |
-| `Q_NAMESPACE`, `Q_REVISION`, an invokable constructor | [not supported](#not-supported) |
+| `Q_NAMESPACE`, `Q_REVISION`, `Q_INTERFACES`, `Q_PLUGIN_METADATA`, an invokable constructor | [not supported](#not-supported) |
 
 Under `[[= qt::naming::qt_style]]` on the class, `getX`, `setX`, `resetX` and a signal
 `xChanged` are found by name and need no annotation. See [Naming](#naming-conventions).
 
-Three habits change:
+Four habits change:
 
 - Write a property with `set(x, 3)` and not with `x = 3`.
+- A property is published under the name of its member, so `m_value` becomes `value`.
 - Do not emit the notify signal in a setter or a resetter. It follows by itself, once, when
   the value changed.
 - `SIGNAL(xChanged())` does not match a generated notify signal, which carries the value:
@@ -120,6 +121,28 @@ struct derived_widget : qt::object<derived_widget, base_widget>
 ```
 
 An inherited property is written and notified through the class that declares it.
+
+Constructors are not inherited, so take those of the Qt base to give an object its parent:
+
+```cpp
+struct child : qt::object<child>
+{
+  using object::object;
+
+  [[= qt::prop{}]] int value = 0;
+};
+```
+
+```cpp
+QObject parent;
+child   c{&parent};
+```
+
+A constructor of your own passes the parent on:
+
+```cpp
+explicit own_constructor(QObject* parent) : object(parent) {}
+```
 
 ### Signals
 
@@ -235,18 +258,33 @@ const QVariant boxed = s.property("volume");    // QVariant(int, 9)
 
 `s.property<"volume">()` runs the getter where `s.volume` reads the member.
 
+A `.write = false` property is read-only for `set` too. The class changes the member and
+notifies:
+
+```cpp
+void measure(int level)
+{
+  peak = level;
+  propertyChanged<"peak">(peak);
+}
+```
+
 #### When `set` refuses
 
 `set` finds the property by the member's type at compile time and by its address at run
 time. A type no writable property has is a compile error. Next to a property of the same
-type, three mistakes compile and end in a `qFatal` naming the class:
+type, four mistakes compile and end in a `qFatal` naming the class:
 
 - a member that carries no `prop{}`
 - a copy, `int v = s.volume; s.set(v, 7)`
 - a member of another object, `s.set(other.volume, 7)`
+- a property declared `.write = false`
 
-`setProperty<"volume">` cannot make them. A class with a member function `set` of its own
-hides this one, and reaches it as `this->object::set`.
+`setProperty<"volume">` cannot make them: a wrong name or a read-only property is a
+compile error.
+
+A class with a member function named `set` or `reset` hides the one here. Write
+`this->object::set(member, value)` there, and `resetProperty(member)`.
 
 #### Move-only types
 
@@ -400,10 +438,11 @@ struct scaled : qt::object<scaled>
 - A **resetter** is callable with no argument, see [below](#resetting).
 
 Defaulted trailing arguments are fine, and so is a static member function. There is one
-accessor of each kind per property. A floating-point value may not pass through an integer:
-a `double` getter on an `int` property is a compile error, an `int` getter on a `double` one
-is not. Every mistake is reported at compile time with the names of the function and the
-property.
+accessor of each kind per property. One listener or one resetter may name several
+properties, a getter or a setter only one. A floating-point value may not pass through an
+integer: a `double` getter on an `int` property is a compile error, an `int` getter on a
+`double` one is not. Every mistake is reported at compile time with the names of the
+function and the property.
 
 #### Resetting
 
@@ -437,10 +476,9 @@ h.resetProperty<"target">();    // the same by name
 QObject::connect(&button, &QPushButton::clicked, &h, [&h] { h.reset(h.target); });
 ```
 
-`reset(member)` refuses what `set` refuses, in the same way. In a class with a `reset` of
-its own, write `resetProperty(member)`. A property declared `.write = false` may have a
-resetter, for C++ and `QMetaProperty::reset`: QML refuses any assignment to it,
-`undefined` included. A constant one may not.
+`reset(member)` refuses what `set` refuses, in the same way. A property declared `.write =
+false` may have a resetter, for C++ and `QMetaProperty::reset`: QML refuses any assignment
+to it, `undefined` included. A constant one may not.
 
 #### What counts as a change
 
@@ -625,8 +663,9 @@ struct [[= qt::publish]] vec2
 
 Qt cannot tell it from a `qt::gadget`: the same tables, `QVariant`, QML value types. The
 struct stays an aggregate, `vec2{3, 4}`, and with no base it has no `set`, no `reset` and
-no `property<"x">()`: write the member, nothing listens. On a class template, every
-instantiation is published.
+no `property<"x">()`. A plain write to a member runs no setter and no listener. A write
+through Qt, `writeOnGadget` or QML, does. On a class template, every instantiation is
+published.
 
 The metaobject lives outside the class:
 
@@ -635,7 +674,8 @@ const QMetaObject& mo = qt::meta_object_of<vec2>();
 ```
 
 `meta_object_of<T>()` works for every class here. `qt::adopted<T>` says whether `T` was
-published this way.
+published this way. It is read from the definition: asking about a type that is only
+forward-declared answers `false` for the rest of the file.
 
 A struct deriving a published one is not published by it, and with an annotation of its
 own it publishes its own members only. A class deriving `QObject` or a gadget cannot carry
@@ -665,8 +705,8 @@ Two rules, and the `static_assert` catches a slip in the second:
 - It comes before anything asks whether the type is published. A later block is lost without
   a word, so put it right under the type.
 
-Such a type is published for its metatype and its class name. A property still needs an
-annotation on the member.
+Such a type is published for its metatype, its class name and its public enumerations. A
+property still needs an annotation on the member.
 
 ---
 
@@ -912,7 +952,14 @@ types = qml_module(
 )
 types.depends(exporter)
 types.private.include_dirs.append("include")
+
+app = project.QtProgram("app", env, sources=["main.cpp"], link=[qt_qml.Qml])
+app.link(project.get_target("reflex.qt"))
+app.link(types)
 ```
+
+**Link the module into the program**, as the last line does. Without it the program has
+neither the types nor the QML files.
 
 `module.cpp` is the module body with its `main`. `add_metatypes` builds and runs it, which
 writes the metatypes document moc would write. `qml_module` hands that document to
@@ -1017,6 +1064,9 @@ Call `use_qt` and not `find_qt`. It adds two flags this toolchain needs: Qt's he
 system headers, since they trip a GCC 16 warning, and the Qt modules get `-fPIC`. It answers
 `None` when Qt is absent, and the module then skips itself.
 
+In another build system: `-std=gnu++26 -freflection -fimplicit-constexpr -fPIC`,
+`core/include` and `qt/include` on the include path, and Qt's headers as system headers.
+
 `reflex/qt/moc/` also needs `reflex.serde` on the include path, and `reflex/qt/qml.hpp`
 needs `Qt6Qml`.
 
@@ -1105,6 +1155,8 @@ type as `methodSignature()` answers it.
   first three read as moc's default, true, and `USER` as false.
 - **`BINDABLE` and `QProperty` bindings.** No property is bindable.
 - **`Q_NAMESPACE` and `Q_REVISION`.**
+- **`Q_INTERFACES` and `Q_PLUGIN_METADATA`.** `qobject_cast` to an interface answers null,
+  and a plugin needs moc.
 - **Constructors.** `QMetaObject::newInstance` finds none, so `QML_CONSTRUCTIBLE_VALUE` and
   `QML_STRUCTURED_VALUE` cannot work. QML creates ordinary types without them.
 - **`QML_ATTACHED`, `QML_EXTENDED`, `QML_FOREIGN`, `QML_INTERFACE` and
@@ -1112,14 +1164,13 @@ type as `methodSignature()` answers it.
   which is enough for the `.qmltypes` and not for the engine.
 - **Computed properties.** A property is a data member. A getter and a setter decorate one
   and do not replace it.
-- **A gadget inheriting a gadget.** `struct derived : qt::gadget<derived>, base` is
-  ambiguous and does not compile. `struct derived : base` compiles and keeps `base`'s
-  metaobject, so the properties `derived` declares are invisible, and nothing says so. An
-  object inherits properly through `qt::object<derived, base>`.
-- **An object that does not name itself.** `struct derived : base` over a `qt::object`
-  class has the same problem. Write `qt::object<derived, base>`.
-- **Disconnecting by naming a target signal or property.** Qt compares slots that are member
-  functions only. Keep the connection:
+- **A class that does not name itself.** `struct derived : base` over a published class
+  compiles and keeps `base`'s metaobject, so the properties `derived` declares are
+  invisible, and nothing says so. For an object, write `qt::object<derived, base>`. A
+  gadget cannot extend a gadget: hold the base in a property.
+- **Disconnecting by naming a target signal or property, and `Qt::UniqueConnection` onto
+  one.** Qt compares slots that are member functions only. A unique connection aborts in a
+  debug build and connects nothing in a release one. To disconnect, keep the connection:
 
   ```cpp
   const auto chain = QObject::connect(&sender, &emitter::pair, &receiver, &emitter::pair);

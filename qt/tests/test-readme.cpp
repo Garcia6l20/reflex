@@ -204,6 +204,42 @@ struct derived_widget : qt::object<derived_widget, base_widget>
   [[= qt::prop{}]] int depth = 0;
 };
 
+struct child : qt::object<child>
+{
+  using object::object;
+
+  [[= qt::prop{}]] int value = 0;
+};
+
+struct own_constructor : qt::object<own_constructor>
+{
+  explicit own_constructor(QObject* parent) : object(parent) {}
+};
+
+struct meter : qt::object<meter>
+{
+  [[= qt::prop{}]] int               volume = 0;
+  [[= qt::prop{.write = false}]] int peak   = 0;
+
+  void measure(int level)
+  {
+    peak = level;
+    propertyChanged<"peak">(peak);
+  }
+};
+
+struct [[= qt::publish]] thermostat
+{
+  [[= qt::prop{}]] int target = 0;
+
+  [[= qt::listener<^^target>]] void onTarget()
+  {
+    ++changes;
+  }
+
+  int changes = 0;
+};
+
 struct emitter : qt::object<emitter>
 {
   signal<>                        ping{this};
@@ -463,6 +499,35 @@ TEST_CASE("README: a reflex class derives from another reflex class")
   CHECK(w.setProperty("level", 3));
   CHECK(w.level == 3);
   CHECK(w.depth == 0);
+}
+
+TEST_CASE("README: an object takes a parent")
+{
+  QObject               parent;
+  const child           c{&parent};
+  const own_constructor o{&parent};
+  CHECK(c.parent() == &parent);
+  CHECK(o.parent() == &parent);
+}
+
+TEST_CASE("README: the class changes a read-only property and notifies")
+{
+  meter m;
+  int   peak = 0;
+  QObject::connect(&m, &meter::peak, [&peak](int value) { peak = value; });
+  m.measure(7);
+  CHECK(peak == 7);
+  CHECK_FALSE(m.setProperty("peak", 8));
+}
+
+TEST_CASE("README: a write through Qt runs the listener of a published struct")
+{
+  thermostat         t;
+  const QMetaObject& mo = qt::meta_object_of<thermostat>();
+  t.target              = 1;
+  CHECK(t.changes == 0);
+  CHECK(mo.property(mo.indexOfProperty("target")).writeOnGadget(&t, 2));
+  CHECK(t.changes == 1);
 }
 
 TEST_CASE("README: signals")
