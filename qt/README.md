@@ -449,17 +449,18 @@ metatypes document, QML value types. What it does not carry is the base, so `vec
 braces flat where the CRTP spelling needs `vec2{{}, 3, 4}`. A class template takes the
 annotation too, and every instantiation is then a gadget of its own.
 
-The annotation publishes the class it is written on. A struct deriving an annotated one is not
-published by it, and when it carries its own annotation it publishes its own members and not
-the inherited ones. Three classes cannot carry it, and the error says what to write instead:
+The annotation publishes the class it is written on. A struct deriving an annotated one is
+not published by it, and when it carries its own annotation it publishes its own members
+and not the inherited ones. Three classes cannot carry it, and the error says what to
+write instead:
 
 - one that names itself in `qt::gadget` or `qt::object`, which is published already
 - one that derives a `QObject`, reflex or not: write `qt::object<widget, base>`
 - one that derives a gadget: hold the base in a property
 
-The error comes when something asks about the class, such as `meta_object_of`, `QVariant` or a
-`REFLEX_QT_MODULE`. Calling only `metaObject()` on a class deriving a `qt::object` class asks
-nothing, and answers the base's metaobject.
+The error comes when something asks about the class, such as `meta_object_of`, `QVariant`
+or a `REFLEX_QT_MODULE`. Calling only `metaObject()` on a class deriving a `qt::object`
+class asks nothing, and answers the base's metaobject.
 
 The metaobject lives outside the class, since nothing can add a member to one from outside:
 
@@ -548,10 +549,11 @@ QMetaObject::invokeMethod(&s, "push", Q_ARG(int, 7));
 s.metaObject()->className();  // "stack<int>"
 ```
 
-Each instantiation gets its own `QMetaObject`, named the way the type is spelled, so
+Each instantiation gets its own `QMetaObject`, named the way `QMetaType` names the type, so
 `stack<int>` and `stack<QString>` are unrelated to `qobject_cast` and to
-`QMetaObject::inherits`. Non-type parameters read the same, `fixed<double, 4>`. Gadgets
-work too, and `QMetaType::fromType<fixed<double, 4>>().name()` is `fixed<double,4>`.
+`QMetaObject::inherits`. Non-type parameters read the same, and gadgets
+work too: `fixed<double, 4>` answers `fixed<double,4>` from `className()`, from
+`QMetaType::name()` and in the metatypes document.
 
 Two spellings the language forces, neither of them specific to reflex: the base is
 dependent, so `signal` needs the `using` line above or `typename base::template signal<T>`
@@ -655,9 +657,9 @@ private:
   what moc gives an enumeration without `Q_ENUM`.
 - An unnamed enumeration is never published, since Qt looks one up by name.
 - `qt::publish` on an unnamed enumeration, or on an alias over an enumeration of another
-  class, and both annotations on one member, are compile errors. So is either annotation on a
-  data member or a member function. An alias over a template other than `QFlags` is not looked
-  at, and an annotation on it does nothing.
+  class, and both annotations on one member, are compile errors. So is either annotation
+  on a data member or a member function. An alias over a template other than `QFlags` is
+  not looked at, and an annotation on it does nothing.
 
 ---
 
@@ -934,9 +936,9 @@ as `qt.moc-cross-check` and skips it where Qt's tools are not installed.
 
 ## Differences from moc
 
-Seven, all understood. Four are observable through the `QMetaObject` API: the enumeration
-descriptors, the signal parameter names, a type spelled through an alias and a `T&`
-parameter. The other three show up in the metatypes document or nowhere.
+Eight, all understood. Five are observable through the `QMetaObject` API: the enumeration
+descriptors, the signal parameter names, a type spelled through an alias, a function type
+and a `T&` parameter. The other three show up in the metatypes document or nowhere.
 
 - **String table order.** moc orders the string table by first use, this orders it by kind.
   Both tables hold the same strings and every reference into them is an index, so nothing
@@ -945,14 +947,14 @@ parameter. The other three show up in the metatypes document or nowhere.
   whose type it cannot resolve, because it cannot tell an enumeration from a struct.
   Reflection can, so the flag is set only for an actual enumeration. `isEnumType()` reads
   `false` on both sides.
-- **One descriptor per public nested enumeration.** moc publishes what `Q_ENUM` and `Q_FLAG`
-  mark, whatever the access. This publishes every public nested enumeration and every public
-  `QFlags` alias over one, minus `qt::skip` and plus `qt::publish`, so a class with a flag
-  alias gets one more descriptor than moc emits for the same shape, and
+- **One descriptor per public nested enumeration.** moc publishes what `Q_ENUM` and
+  `Q_FLAG` mark, whatever the access. This publishes every public nested enumeration and
+  every public `QFlags` alias over one, minus `qt::skip` and plus `qt::publish`, so a
+  class with a flag alias gets one more descriptor than moc emits for the same shape, and
   `QMetaObject::enumeratorCount()` reads the difference. moc can emit the same pair:
   `Q_DECLARE_FLAGS(Options, Option)` plus `Q_ENUM(Option)` plus `Q_FLAG(Options)` gets it
-  there, measured. Only the alias spelling loses it - `Q_ENUM(E)` and `Q_FLAG(QFlags<E>)` over a `using` alias yields a single descriptor
-  and drops the flag entry.
+  there, measured. Only the alias spelling loses it - `Q_ENUM(E)` and `Q_FLAG(QFlags<E>)`
+  over a `using` alias yields a single descriptor and drops the flag entry.
 - **Signal parameter names.** Empty, where moc has them. See
   [Not supported yet](#not-supported-yet).
 - **The spelling of a type in the metatypes document.** moc echoes a property's or a
@@ -962,21 +964,27 @@ parameter. The other three show up in the metatypes document or nowhere.
   `qmltyperegistrar` resolves either, and the blob is unaffected: it spells a nested
   enumeration unqualified on both sides. `qt/tests/moc-cross-check.py` drops the
   qualification explicitly rather than letting the mirror hide the difference.
-- **An alias inside a type name.** Names are normalized as moc's are: `const char*`,
-  `QList<uint>` for `QList<unsigned int>`, `QMap<QString,const QObject*>`. moc also echoes an
-  alias as written, and reflection sees the type behind it. `qreal*` reads `double*`,
-  `std::size_t` reads `ulong`, `QList<qint64>` reads `QList<qlonglong>`, `std::string` reads
-  `std::__cxx11::basic_string<char>`, and an enumeration of the class keeps its scope inside a
-  template, `QList<styled::Mode>`. Qt's own `QFlags` aliases are found again, so
-  `QList<Qt::Alignment>` matches. This matters to a string-based `connect` only: spell the
-  type in `SIGNAL()` and `SLOT()` the way `methodSignature()` answers it, or connect by
-  pointer.
-- **A `T&` parameter is published as `T`.** moc publishes `void bump(int&)` as `bump(int&)`,
-  which QML cannot call, a queued connection cannot deliver and `SIGNAL(s(int))` does not
-  match. Here all three work. What the slot writes through the reference reaches the caller
-  only in a direct call or a direct `invokeMethod`. A `T&&` parameter is a compile error in a
-  slot, an invocable or a signal: a metacall has no rvalue to pass, and moc's output for one
-  does not compile either.
+- **An alias inside a type name.** Other names are normalized as moc's are: `const char*`,
+  `QList<uint>` for `QList<unsigned int>`, `QMap<QString,const QObject*>`. moc also echoes
+  an alias as written, and reflection sees the type behind it. `qreal*` reads `double*`,
+  `std::size_t` reads `ulong`, `QList<qint64>` reads `QList<qlonglong>`, `std::string`
+  reads `std::__cxx11::basic_string<char>`, and an enumeration of the class keeps its
+  scope inside a template, `QList<styled::Mode>`. Qt's own `QFlags` aliases are found
+  again, so `QList<Qt::Alignment>` matches. A type in an inline namespace keeps that
+  namespace. This matters to a string-based `connect` only: spell the type in `SIGNAL()`
+  and `SLOT()` the way `methodSignature()` answers it, or connect by pointer.
+- **A function type inside a type name.** Reflex writes `std::function<int(uint)>` and
+  `std::function<void(const QString&)>`, which is what `QMetaType::name()` answers. moc and
+  `QMetaObject::normalizedSignature()` keep `unsigned int` between the parentheses, and move
+  a `const` out of them, `std::function<const void(QString&)>`. `SIGNAL()` and `SLOT()` go
+  through that normalization, so a string-based `connect` on such a signature finds nothing.
+  Connect by pointer.
+- **A `T&` parameter is published as `T`.** moc publishes `void bump(int&)` as
+  `bump(int&)`, which QML cannot call, a queued connection cannot deliver and
+  `SIGNAL(s(int))` does not match. Here all three work. What the slot writes through the
+  reference reaches the caller only in a direct call or a direct `invokeMethod`. A `T&&`
+  parameter is a compile error in a slot, an invocable or a signal: a metacall has no
+  rvalue to pass, and moc's output for one does not compile either.
 
 ---
 

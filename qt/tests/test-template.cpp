@@ -133,7 +133,7 @@ TEST_CASE("two instantiations are unrelated types to Qt")
 TEST_CASE("a gadget template takes non-type parameters")
 {
   const auto& mo = fixed<double, 4>::staticMetaObject;
-  CHECK(std::string_view{mo.className()} == "fixed<double, 4>");
+  CHECK(std::string_view{mo.className()} == "fixed<double,4>");
   CHECK(std::string_view{QMetaType::fromType<fixed<double, 4>>().name()} == "fixed<double,4>");
   CHECK(&mo != &fixed<double, 8>::staticMetaObject);
 

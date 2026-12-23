@@ -1,5 +1,7 @@
 #pragma once
 
+#include "moc-shapes.hpp"
+
 #include <QtCore/qlist.h>
 #include <QtCore/qmap.h>
 #include <QtCore/qnamespace.h>
@@ -525,6 +527,26 @@ public Q_SLOTS:
   }
 
   void aligned(QList<Qt::Alignment>)
+  {
+  }
+
+  void scopedEnum(shape_box<unsigned int>::mode)
+  {
+  }
+
+  void scopedFlags(shape_box<unsigned int>::bits)
+  {
+  }
+
+  void scopedClass(const shape_box<unsigned int>::part*)
+  {
+  }
+
+  void scopedList(QList<shape_box<unsigned int>::mode>)
+  {
+  }
+
+  void ofTemplate(shape_of<QList>)
   {
   }
 

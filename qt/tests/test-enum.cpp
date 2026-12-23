@@ -204,6 +204,11 @@ struct published_method : reflex::qt::object<published_method>
   }
 };
 
+struct skipped_static : reflex::qt::object<skipped_static>
+{
+  [[= skip]] static inline int counter = 0;
+};
+
 struct misannotated
 {
   enum class [[= skip, = publish]] both
@@ -378,6 +383,8 @@ TEST_CASE("building the enumeration list checks reach and misplaced annotations"
         qtd::published_enums<unreachable_enum>());
     REFLEX_CONSTEVAL_THROWS_WITH("skipped_property::hidden carries qt::skip or qt::publish",
                                  qtd::published_enums<skipped_property>());
+    REFLEX_CONSTEVAL_THROWS_WITH("skipped_static::counter carries qt::skip or qt::publish",
+                                 qtd::published_enums<skipped_static>());
     REFLEX_CONSTEVAL_THROWS_WITH("carries qt::skip or qt::publish, which decide on nested",
                                  qtd::published_enums<published_method>());
   }
