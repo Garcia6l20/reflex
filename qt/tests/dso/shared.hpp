@@ -43,6 +43,9 @@ DSO_TEST_API QVariant make_reading(int level);
 /** @brief the level the library reads through the metaobject of @p boxed, -1 for another type */
 DSO_TEST_API int level_seen_by_library(QVariant const& boxed);
 
+/** @brief the metaobject of @ref reading as the library sees it */
+DSO_TEST_API const QMetaObject* reading_metaobject();
+
 /** @brief a new @ref counter, owned by the caller */
 DSO_TEST_API QObject* make_counter();
 

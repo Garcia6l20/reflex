@@ -55,6 +55,8 @@ TEST_CASE("an adopted struct crosses the boundary in a QVariant, both ways")
 
   const QMetaObject* mo = made.metaType().metaObject();
   REQUIRE(mo != nullptr);
+  CHECK(mo == &qt::meta_object_of<dso_test::reading>());
+  CHECK(mo == dso_test::reading_metaobject());
   CHECK(mo->property(mo->indexOfProperty("level")).readOnGadget(made.constData()).toInt() == 4);
 
   const QVariant boxed = QVariant::fromValue(dso_test::reading{7});
