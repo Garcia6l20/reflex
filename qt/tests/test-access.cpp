@@ -48,10 +48,16 @@ struct controller : reflex::qt::object<controller>
   }
 
 private:
-  enum class mode
+  enum class [[= publish]] mode
   {
     idle,
     busy
+  };
+
+  enum class phase
+  {
+    early,
+    late
   };
 
   signal<int> changed{this};
@@ -102,6 +108,28 @@ private:
   {
     return 2 * hidden;
   }
+};
+
+struct unannotated : reflex::qt::gadget<unannotated>
+{
+  [[= prop{}]] int shown = 0;
+
+private:
+  enum class state
+  {
+    idle,
+    busy
+  };
+};
+
+struct locked_enum : reflex::qt::gadget<locked_enum>
+{
+private:
+  enum class [[= publish]] state
+  {
+    idle,
+    busy
+  };
 };
 
 struct unfriended : reflex::qt::gadget<unfriended>
@@ -168,7 +196,20 @@ TEST_CASE("a member the friend declaration does not open is rejected by name")
         "reflex.qt cannot reach unfriended::hidden: add 'friend reflex::qt::access<unfriended>;' "
         "to unfriended",
         reflex::qt::access<unfriended>::require_reachable(member(^^unfriended, "hidden")));
+    REFLEX_CONSTEVAL_THROWS_WITH(
+        "reflex.qt cannot reach locked_enum::state: add 'friend "
+        "reflex::qt::access<locked_enum>;' to locked_enum",
+        reflex::qt::access<locked_enum>::require_reachable(member(^^locked_enum, "state")));
   }
+  static_assert(reflex::qt::detail::is_published_enum(member(^^locked_enum, "state")));
+}
+
+TEST_CASE("a private enumeration without an annotation needs no friend and stays private")
+{
+  const QMetaObject& mo = unannotated::staticMetaObject;
+
+  CHECK(mo.enumeratorCount() == 0);
+  CHECK(mo.propertyCount() == 1);
 }
 
 TEST_CASE("a private gadget member is published and invoked through the metaobject")
@@ -191,7 +232,7 @@ TEST_CASE("a private gadget member is published and invoked through the metaobje
   CHECK(mo.property(0).readOnGadget(&f).toInt() == 10);
 }
 
-TEST_CASE("private slots, invocables and enums reach the method table")
+TEST_CASE("private slots, invocables and published enums reach the metaobject")
 {
   const QMetaObject& mo     = controller::staticMetaObject;
   const int          offset = mo.methodOffset();

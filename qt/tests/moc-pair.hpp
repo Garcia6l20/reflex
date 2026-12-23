@@ -229,3 +229,56 @@ consteval
 {
   mocqt::make_gadget(^^twin_adopted);
 }
+
+/** @brief a struct published by annotation, matching `mirror_published` */
+struct [[= mocqt::publish]] [[= mocqt::qml{.name = "extent"}]] twin_published
+{
+  [[= mocqt::prop{}]] int width = 0;
+
+  [[= mocqt::invocable]] int area() const
+  {
+    return width * width;
+  }
+};
+
+/** @brief enumerations kept out, let in and used unpublished, matching `mirror_policy` */
+struct twin_policy : mocqt::object<twin_policy>
+{
+  friend mocqt::access<twin_policy>;
+
+  enum class [[= mocqt::skip]] Cache
+  {
+    Cold,
+    Warm
+  };
+
+private:
+  enum class State
+  {
+    Idle,
+    Busy
+  };
+
+  enum class [[= mocqt::publish]] Speed
+  {
+    Fast,
+    Slow
+  };
+
+  enum Bit
+  {
+    NoBit = 0x0,
+    One   = 0x1
+  };
+
+  using Bits = QFlags<Bit>;
+
+  [[= mocqt::prop{}]] State state = State::Idle;
+  [[= mocqt::prop{}]] Bits  bits;
+
+  [[= mocqt::slot]] void take(Cache cache, State next, Speed speed, Bits mask)
+  {
+    state = cache == Cache::Cold and speed == Speed::Fast ? next : State::Idle;
+    bits  = mask;
+  }
+};

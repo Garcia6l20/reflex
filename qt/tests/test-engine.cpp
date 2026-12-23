@@ -71,7 +71,7 @@ TEST_CASE("a private signal binds its QML handler")
   CHECK(engine.rootObjects().constFirst()->property("heard").toInt() == 42);
 }
 
-TEST_CASE("the engine reads an adopted gadget as a QML value type")
+TEST_CASE("the engine reads adopted gadgets as QML value types")
 {
   application();
 
@@ -86,6 +86,7 @@ TEST_CASE("the engine reads an adopted gadget as a QML value type")
   auto* const root = engine.rootObjects().constFirst();
   CHECK(root->property("reach").toInt() == 7);
   CHECK(root->property("offsetNorm2").toInt() == 25);
+  CHECK(root->property("sizeArea").toInt() == 42);
 }
 
 TEST_CASE("the engine drives a class template through a named subclass")

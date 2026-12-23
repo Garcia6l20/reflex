@@ -26,6 +26,17 @@ struct [[= qt::qml{.name = "vec2"}]] vec2
     return dx * dx + dy * dy;
   }
 };
+
+/** @brief a QML value type published by annotation */
+struct [[= qt::publish]] [[= qt::qml{.name = "extent"}]] extent
+{
+  [[= qt::prop{}]] int width = 0;
+
+  [[= qt::invocable]] int area() const
+  {
+    return width * width;
+  }
+};
 }
 
 consteval
@@ -48,6 +59,9 @@ public:
 
   /** @brief an adopted gadget reached as a QML value type */
   [[= qt::prop{}]] vec2 offset{3, 4};
+
+  /** @brief an annotated struct reached as a QML value type */
+  [[= qt::prop{}]] extent size{6};
 
   /** @brief Emits @ref pinged with @ref level plus one. */
   [[= qt::invocable]] void ping()

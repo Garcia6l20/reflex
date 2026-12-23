@@ -1,9 +1,11 @@
 #include <doctest/doctest.h>
 
+#include <reflex/const_check.hpp>
 #include <reflex/qt.hpp>
 
 #include <QtCore/QFlags>
 #include <QtCore/QMetaEnum>
+#include <QtCore/QMetaMethod>
 #include <QtCore/QMetaProperty>
 #include <QtCore/QVariant>
 
@@ -90,9 +92,116 @@ struct signal_free : reflex::qt::gadget<signal_free>
   [[= prop{}]] int x = 0;
 };
 
+struct unnamed : reflex::qt::object<unnamed>
+{
+  enum
+  {
+    buffer_size = 16
+  };
+
+  [[= prop{}]] int x = 0;
+
+private:
+  enum
+  {
+    scratch_size = 8
+  };
+};
+
+struct selective : reflex::qt::object<selective>
+{
+  friend reflex::qt::access<selective>;
+
+  enum class [[= skip]] cache_state
+  {
+    cold,
+    warm
+  };
+
+  enum option
+  {
+    none  = 0,
+    first = 1
+  };
+
+  using options [[= skip]] = QFlags<option>;
+
+  enum [[= skip]] raw_bit
+  {
+    zero = 0,
+    one  = 1
+  };
+
+  using raw_bits = QFlags<raw_bit>;
+
+private:
+  enum class state
+  {
+    idle,
+    busy
+  };
+
+  enum class [[= publish]] mode
+  {
+    fast,
+    slow
+  };
+
+  enum hidden_bit
+  {
+    off = 0,
+    on  = 1
+  };
+
+  using hidden_bits [[= publish]] = QFlags<hidden_bit>;
+  using alignment                = QFlags<Qt::AlignmentFlag>;
+
+  [[= prop{}]] state   current = state::idle;
+  [[= prop{}]] mode    speed   = mode::fast;
+  [[= prop{}]] options opts;
+
+  [[= slot]] void take(state, cache_state, mode, options, hidden_bits)
+  {
+  }
+
+protected:
+  enum class guarded
+  {
+    a,
+    b
+  };
+};
+
+struct misannotated
+{
+  enum class [[= skip, = publish]] both
+  {
+    a
+  };
+
+  enum [[= publish]]
+  {
+    nameless
+  };
+
+  using foreign [[= publish]] = QFlags<Qt::AlignmentFlag>;
+};
+
 namespace
 {
 namespace qtd = reflex::qt::detail;
+
+consteval auto type_member(std::meta::info owner, std::string_view name) -> std::meta::info
+{
+  for(auto m : members_of(owner, std::meta::access_context::unchecked()))
+  {
+    if(is_type(m) and (has_identifier(m) ? identifier_of(m) == name : name.empty()))
+    {
+      return m;
+    }
+  }
+  throw std::meta::exception(u8"no such type member", owner);
+}
 
 static_assert(qtd::static_meta_type_id_of(^^palette::Color) == qtd::custom_type);
 static_assert(qtd::static_meta_type_id_of(^^palette::Mode) == qtd::custom_type);
@@ -213,6 +322,60 @@ TEST_CASE("every enumerator round-trips through keyToValue and valueToKey")
   const QMetaEnum options = mo.enumerator(index_of_enum(mo, "Options"));
   CHECK(options.keysToValue("First|Second") == 3);
   CHECK(options.valueToKeys(3) == QByteArray{"First|Second"});
+}
+
+TEST_CASE("an unnamed enumeration is left out rather than rejected")
+{
+  CHECK(unnamed::staticMetaObject.enumeratorCount() == 0);
+}
+
+TEST_CASE("access and annotations decide which enumerations are published")
+{
+  const QMetaObject& mo = selective::staticMetaObject;
+
+  REQUIRE(mo.enumeratorCount() == 4);
+  CHECK(std::string_view{mo.enumerator(0).name()} == "option");
+  CHECK(std::string_view{mo.enumerator(1).name()} == "raw_bits");
+  CHECK(std::string_view{mo.enumerator(1).enumName()} == "raw_bit");
+  CHECK(std::string_view{mo.enumerator(2).name()} == "mode");
+  CHECK(std::string_view{mo.enumerator(3).name()} == "hidden_bits");
+}
+
+TEST_CASE("an unpublished enumeration still types a property and a parameter")
+{
+  const QMetaObject& mo = selective::staticMetaObject;
+
+  const int take = mo.indexOfSlot("take(state,cache_state,mode,options,hidden_bits)");
+  CHECK(take >= 0);
+
+  const auto current = mo.property(mo.indexOfProperty("current"));
+  REQUIRE(current.isValid());
+  CHECK(not current.enumerator().isValid());
+
+  const auto speed = mo.property(mo.indexOfProperty("speed"));
+  CHECK(speed.isEnumType());
+  CHECK(std::string_view{speed.enumerator().name()} == "mode");
+
+  selective s;
+  CHECK(s.property("current").isValid());
+  CHECK(s.setProperty("current", s.property("current")));
+}
+
+TEST_CASE("an enumeration annotation that cannot be honoured is rejected by name")
+{
+  consteval
+  {
+    REFLEX_CONSTEVAL_THROWS_WITH(
+        "misannotated::both carries both qt::skip and qt::publish; keep one",
+        qtd::is_published_enum(type_member(^^misannotated, "both")));
+    REFLEX_CONSTEVAL_THROWS_WITH(
+        "an unnamed enumeration of misannotated carries qt::publish",
+        qtd::is_published_enum(type_member(^^misannotated, "")));
+    REFLEX_CONSTEVAL_THROWS_WITH(
+        "misannotated::foreign carries qt::publish and is not a QFlags alias over an enumeration "
+        "of the same class",
+        qtd::is_published_enum(type_member(^^misannotated, "foreign")));
+  }
 }
 
 TEST_CASE("a nested class or type alias is not mistaken for an enumeration")

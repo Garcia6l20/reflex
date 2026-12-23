@@ -76,28 +76,35 @@ consteval std::string qualified_name_of(meta::info R)
   return std::string{meta::display_string_of(scope)} + "::" + std::string{meta::identifier_of(R)};
 }
 
-/** @brief the qualified alias the `QFlags` specialization @p R is declared as
+/** @brief the alias the `QFlags` specialization @p R is declared as
  *
  * moc echoes the alias the author wrote, and `type_of` on a data member answers
  * the specialization rather than the alias it was spelled with, so the spelling
  * has to be found again. It sits next to the enumeration, which is where
- * `Q_DECLARE_FLAGS` puts it. Empty when that scope declares none.
+ * `Q_DECLARE_FLAGS` puts it. `meta::null` when that scope declares none.
  */
-consteval std::string flags_alias_name_of(meta::info R)
+consteval meta::info flags_alias_of(meta::info R)
 {
   if(not meta::is_template_instance_of(R, ^^QFlags))
   {
-    return {};
+    return meta::null;
   }
   const auto scope = meta::parent_of(meta::dealias(meta::template_arguments_of(R)[0]));
   for(auto member : meta::members_of(scope, meta::access_context::unchecked()))
   {
     if(meta::is_type_alias(member) and meta::dealias(member) == R)
     {
-      return qualified_name_of(member);
+      return member;
     }
   }
-  return {};
+  return meta::null;
+}
+
+/** @brief the qualified name of @ref flags_alias_of, empty when there is none */
+consteval std::string flags_alias_name_of(meta::info R)
+{
+  const auto alias = flags_alias_of(R);
+  return alias == meta::null ? std::string{} : qualified_name_of(alias);
 }
 
 /** @brief whether @p R names an enumeration or a `QFlags` specialization */

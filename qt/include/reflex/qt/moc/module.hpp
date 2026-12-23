@@ -7,8 +7,6 @@
 #include <reflex/qt/detail/timer.hpp>
 #include <reflex/qt/gadget.hpp>
 
-#include <QtCore/qflags.h>
-
 #include <algorithm>
 #include <string>
 #include <string_view>
@@ -21,7 +19,7 @@ namespace detail
 /** @brief whether @p R names a complete class reflex.qt publishes to Qt
  *
  * `object<Super, ParentT>` derives `gadget<Super>`, so one test admits both,
- * and a struct `make_gadget` adopted carries no base at all.
+ * and a struct adopted by `qt::publish` or `make_gadget` carries no base at all.
  */
 consteval bool is_exposable(meta::info R)
 {
@@ -34,19 +32,15 @@ consteval bool is_exposable(meta::info R)
 /** @brief whether @p M is a member reflex.qt publishes to Qt
  *
  * The kinds `meta_strings` collects: annotated member functions, properties,
- * signal and timer data members, nested enumerations and `QFlags` aliases over
- * one of them. Anything here has to be spliceable, which is what
+ * signal and timer data members, and the enumerations and `QFlags` aliases
+ * `is_published_enum` admits. Anything here has to be spliceable, which is what
  * @ref check_exposable turns into a diagnostic.
  */
 consteval bool is_published(meta::info M)
 {
   if(meta::is_type(M))
   {
-    if(meta::is_type_alias(M))
-    {
-      return meta::is_template_instance_of(meta::dealias(M), ^^QFlags);
-    }
-    return meta::is_enum_type(M);
+    return qt::detail::is_published_enum(M);
   }
   if(meta::is_function(M))
   {
@@ -96,8 +90,8 @@ template <typename T> consteval void check_exposable()
   REFLEX_META_CHECK(is_exposable(^^T),
                     std::string{display_string_of(^^T)}
                         + " is not a reflex.qt class; a metatypes entry needs a type deriving "
-                          "reflex::qt::gadget<T> or reflex::qt::object<T>, or one adopted with "
-                          "reflex::qt::make_gadget",
+                          "reflex::qt::gadget<T> or reflex::qt::object<T>, or one published with "
+                          "reflex::qt::publish or reflex::qt::make_gadget",
                     ^^T);
 
   for(auto m : meta::members_of(^^T, meta::access_context::unchecked()))
