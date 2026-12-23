@@ -82,6 +82,14 @@ public:
     return ++value;
   }
 
+  /** @brief a property whose setter stops at ten */
+  [[= qt::prop{}]] int limited = 0;
+
+  [[= qt::setter<^^limited>]] void setLimited(int value)
+  {
+    limited = value > 10 ? 10 : value;
+  }
+
   /** @brief a property notified by the declared @ref gaugeChanged */
   [[= qt::prop{}]] int gauge = 0;
 

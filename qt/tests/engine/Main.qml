@@ -21,6 +21,7 @@ QtObject {
 
         onPinged: value => root.heard = value
         onLevelChanged: level => root.levels.push(level)
+        onLimitedChanged: value => root.limits.push(value)
         onGaugeChanged: value => root.gauges.push(value)
     }
 
@@ -29,6 +30,8 @@ QtObject {
     property int boundLevel: probe.level
 
     property var gauges: []
+
+    property var limits: []
 
     property int boundGauge: probe.gauge
 
@@ -48,6 +51,8 @@ QtObject {
         probe.raise()
         probe.level = 50
         probe.gauge = 9
+        probe.limited = 40
+        probe.limited = 50
         holder.twice()
     }
 }

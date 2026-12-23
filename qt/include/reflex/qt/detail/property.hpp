@@ -7,6 +7,8 @@
 #include <reflex/qt/detail/metatype.hpp>
 #include <reflex/utils.hpp>
 
+#include <QtCore/qttypetraits.h>
+
 #include <algorithm>
 #include <cstddef>
 #include <ranges>
@@ -133,9 +135,11 @@ template <meta::info Property> struct setter_t
 
 /** @brief marks a member function as the writer of @p Property
  *
- * The setter replaces the whole write, change detection included: a property
- * with one notifies on every write, since only the setter knows
- * whether anything changed.
+ * The setter replaces the assignment. The property is read before and after it,
+ * and the listener and the notify signal run when the two differ. They run on
+ * every write when there is nothing to compare: a property declared
+ * `.read = false`, or a type without `operator==`. A setter that applies the
+ * value later notifies by itself, with `propertyChanged<"p1">(value)`.
  *
  * ```cpp
  * [[= setter<^^p1>]] void setP1(int value) { p1 = value / 2; }
@@ -984,9 +988,16 @@ auto read_property(auto& self) -> typename[:property_type_of(Property):]
   }
 }
 
-/** @brief Writes @p value to the property @p Property of @p Super, notifying once. */
+/** @brief Writes @p value to the property @p Property of @p Super, notifying a change.
+ *
+ * Comparability comes from Qt's trait and not from a `requires`: the
+ * `operator==` of `std::vector<T>` is there for a `T` that has none.
+ */
 template <typename Super, meta::info Property, typename T> void write_property(auto& self, T&& value)
 {
+  using property_type = [:property_type_of(Property):];
+  static constexpr bool comparable = QTypeTraits::has_operator_equal_v<property_type>;
+
   [[maybe_unused]] static constexpr bool checked =
       check_writable(^^Super, Property) and valid_properties<Super>;
 
@@ -995,12 +1006,28 @@ template <typename Super, meta::info Property, typename T> void write_property(a
 
   if constexpr(writer != meta::null)
   {
-    qt::access<Super>::template call<writer>(self, std::forward<T>(value));
+    static constexpr bool observed =
+        handler != meta::null
+        or (property_spec_of(Property).notifying()
+            and meta::is_subclass_of(^^Super, ^^qt::object, meta::access_context::unchecked()));
+    if constexpr(observed and comparable and property_spec_of(Property).read)
+    {
+      const property_type before = read_property<Super, Property>(self);
+      qt::access<Super>::template call<writer>(self, std::forward<T>(value));
+      if(before == read_property<Super, Property>(self))
+      {
+        return;
+      }
+    }
+    else
+    {
+      qt::access<Super>::template call<writer>(self, std::forward<T>(value));
+    }
   }
   else
   {
     auto& target = qt::access<Super>::template member<Property>(self);
-    if constexpr(requires { target == value; })
+    if constexpr(comparable and requires { target == value; })
     {
       if(target == value)
       {

@@ -14,9 +14,11 @@
 
 #include <memory>
 #include <string>
+#include <cmath>
 #include <string_view>
 #include <type_traits>
 #include <utility>
+#include <vector>
 
 using namespace reflex::qt;
 
@@ -360,6 +362,97 @@ struct observed : reflex::qt::object<observed>
     set(first, second);
     set(second, kept);
   }
+};
+
+struct incomparable
+{
+  int v = 0;
+};
+
+struct settled : reflex::qt::object<settled>
+{
+  [[= prop{}]] int                         capped = 0;
+  [[= prop{}]] double                      ratio  = 0;
+  [[= prop{}]] incomparable                loose;
+  [[= prop{}]] std::vector<incomparable>   many;
+  [[= prop{}]] std::vector<incomparable>   bare;
+  [[= prop{.read = false}]] int            sink   = 0;
+  [[= prop{}]] int                         manual = 0;
+  [[= prop{}]] int                         nested = 0;
+  [[= prop{}]] int                         later  = 0;
+  [[= prop{.notify = false}]] int          quiet  = 0;
+
+  [[= getter<^^quiet>]] int getQuiet() const
+  {
+    ++quiet_reads;
+    return quiet;
+  }
+
+  [[= setter<^^quiet>]] void setQuiet(int value)
+  {
+    quiet = value;
+  }
+
+  [[= setter<^^capped>]] void setCapped(int value)
+  {
+    capped = value > 10 ? 10 : value;
+  }
+
+  [[= listener<^^capped>]] void onCapped()
+  {
+    ++heard;
+  }
+
+  [[= setter<^^ratio>]] void setRatio(double value)
+  {
+    ratio = value;
+  }
+
+  [[= setter<^^loose>]] void setLoose(incomparable value)
+  {
+    loose = value;
+  }
+
+  [[= setter<^^many>]] void setMany(std::vector<incomparable> const& value)
+  {
+    many = value;
+  }
+
+  [[= setter<^^sink>]] void setSink(int value)
+  {
+    sink = value;
+  }
+
+  [[= setter<^^manual>]] void setManual(int value)
+  {
+    manual = value;
+    propertyChanged<"manual">(value);
+  }
+
+  [[= setter<^^nested>]] void setNested(int value)
+  {
+    if(value > 10)
+    {
+      set(nested, 10);
+      return;
+    }
+    nested = value;
+  }
+
+  [[= setter<^^later>]] void setLater(int value)
+  {
+    pending = value;
+  }
+
+  void land()
+  {
+    later = pending;
+    propertyChanged<"later">(later);
+  }
+
+  int         heard       = 0;
+  int         pending     = 0;
+  mutable int quiet_reads = 0;
 };
 
 struct noted : reflex::qt::object<noted>
@@ -1393,6 +1486,104 @@ TEST_CASE("set on a member that is not a property of the object is fatal and say
               o.set(other.first, 1);
             })
         == expected);
+}
+
+TEST_CASE("a setter that leaves the value alone notifies nobody")
+{
+  settled s;
+  int     calls = 0;
+  QObject::connect(&s, &settled::capped, [&calls] { ++calls; });
+
+  s.set(s.capped, 40);
+  CHECK(calls == 1);
+  CHECK(s.heard == 1);
+
+  s.set(s.capped, 50);
+  s.setProperty<"capped">(10);
+  REQUIRE(s.setProperty("capped", 60));
+  CHECK(calls == 1);
+  CHECK(s.heard == 1);
+
+  s.set(s.capped, 3);
+  CHECK(calls == 2);
+}
+
+TEST_CASE("a setter whose effect cannot be compared notifies on every write")
+{
+  settled s;
+  int     loose = 0;
+  int     many  = 0;
+  int     bare  = 0;
+  int     sink  = 0;
+  int     ratio = 0;
+  QObject::connect(&s, &settled::loose, [&loose] { ++loose; });
+  QObject::connect(&s, &settled::many, [&many] { ++many; });
+  QObject::connect(&s, &settled::bare, [&bare] { ++bare; });
+  QObject::connect(&s, &settled::propertyChanged<"sink">, [&sink] { ++sink; });
+  QObject::connect(&s, &settled::ratio, [&ratio] { ++ratio; });
+
+  for(int i = 0; i < 2; ++i)
+  {
+    s.set(s.loose, {1});
+    s.set(s.many, {{1}});
+    s.set(s.bare, {{1}});
+    s.set(s.sink, 1);
+    s.set(s.ratio, std::nan(""));
+  }
+  CHECK(loose == 2);
+  CHECK(many == 2);
+  CHECK(bare == 2);
+  CHECK(sink == 2);
+  CHECK(ratio == 2);
+}
+
+TEST_CASE("a setter that notifies by itself is counted next to the write")
+{
+  settled s;
+  int     manual = 0;
+  int     nested = 0;
+  int     later  = 0;
+  QObject::connect(&s, &settled::manual, [&manual] { ++manual; });
+  QObject::connect(&s, &settled::nested, [&nested] { ++nested; });
+  QObject::connect(&s, &settled::later, [&later](int value) { later = value; });
+
+  s.set(s.manual, 1);
+  CHECK(manual == 2);
+  s.set(s.manual, 1);
+  CHECK(manual == 3);
+
+  s.set(s.nested, 20);
+  CHECK(nested == 2);
+  s.set(s.nested, 20);
+  CHECK(nested == 2);
+
+  s.set(s.later, 7);
+  CHECK(later == 0);
+  s.land();
+  CHECK(later == 7);
+}
+
+TEST_CASE("a write nobody observes does not read the property")
+{
+  settled s;
+  s.set(s.quiet, 4);
+  CHECK(s.quiet == 4);
+  CHECK(s.quiet_reads == 0);
+}
+
+TEST_CASE("two properties with setters bound both ways settle")
+{
+  settled a;
+  settled b;
+  QObject::connect(&a, &settled::capped, &b, &settled::capped);
+  QObject::connect(&b, &settled::capped, &a, &settled::capped);
+
+  a.set(a.capped, 40);
+  CHECK(b.capped == 10);
+  b.set(b.capped, 4);
+  CHECK(a.capped == 4);
+  CHECK(a.heard == 2);
+  CHECK(b.heard == 2);
 }
 
 TEST_CASE("a property is the target of a connection")
