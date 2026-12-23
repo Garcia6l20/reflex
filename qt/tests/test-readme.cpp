@@ -143,6 +143,38 @@ consteval
 {
   reflex::qt::make_gadget(^^generated);
 }
+static_assert(qt::adopted<generated>);
+
+struct ported : qt::object<ported>
+{
+  friend qt::access<ported>;
+
+  [[= qt::prop{.notify = false}]] int                 quiet = 0;
+  [[= qt::prop{.constant = true, .final = true}]] int fixed = 1;
+
+  signal<int> moved{this};
+
+  [[= qt::slot]] void go()
+  {
+    moved(3);
+  }
+
+  [[= qt::slot]] void hear(int value)
+  {
+    heard = value;
+  }
+
+  int heard = 0;
+
+private:
+  enum class [[= qt::publish]] state
+  {
+    idle,
+    busy
+  };
+
+  [[= qt::prop{}]] int x = 0;
+};
 
 namespace app
 {
@@ -400,6 +432,24 @@ TEST_CASE("README: quick start")
 
   c.value = 3;
   CHECK(seen == 1);
+}
+
+TEST_CASE("README: coming from moc")
+{
+  const QMetaObject& mo = ported::staticMetaObject;
+  CHECK(not mo.property(mo.indexOfProperty("quiet")).hasNotifySignal());
+  CHECK(mo.property(mo.indexOfProperty("fixed")).isConstant());
+  CHECK(mo.property(mo.indexOfProperty("fixed")).isFinal());
+  CHECK(mo.indexOfEnumerator("state") >= 0);
+
+  ported p;
+  REQUIRE(QObject::connect(&p, SIGNAL(xChanged(int)), &p, SLOT(hear(int))));
+  CHECK(p.setProperty("x", 4));
+  CHECK(p.heard == 4);
+
+  REQUIRE(QObject::connect(&p, &ported::moved, &p, &ported::hear));
+  CHECK(QMetaObject::invokeMethod(&p, "go"));
+  CHECK(p.heard == 3);
 }
 
 TEST_CASE("README: a reflex class derives from another reflex class")
