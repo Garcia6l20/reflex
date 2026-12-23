@@ -8,6 +8,7 @@
 #include <QtCore/QCoreApplication>
 #include <QtCore/QMetaMethod>
 #include <QtCore/QString>
+#include <QtCore/QStringList>
 #include <QtCore/QThread>
 #include <QtCore/QTimer>
 
@@ -119,6 +120,13 @@ struct rvalue_signal : reflex::qt::object<rvalue_signal>
   signal<int&&> taken{this};
 };
 
+struct converting_emitter : reflex::qt::object<converting_emitter>
+{
+  signal<const QString&>                 said{this};
+  signal<int, defaulted<const QString&>> noted{this, QStringLiteral("a default on the heap")};
+  signal<double>                         measured{this};
+};
+
 struct no_signal : reflex::qt::object<no_signal>
 {
 };
@@ -182,6 +190,31 @@ TEST_CASE("new-style connect, reflex signal to reflex slot")
   CHECK(receiver.pairs == 2);
   CHECK(receiver.last_a == 9);
   CHECK(receiver.last_b == 42);
+}
+
+TEST_CASE("an emission converts its arguments as a call does")
+{
+  converting_emitter e;
+  QStringList        heard;
+  double             measured = 0;
+  QObject::connect(&e, &converting_emitter::said, [&heard](QString const& s) { heard << s; });
+  QObject::connect(
+      &e, &converting_emitter::noted, [&heard](int, QString const& s) { heard << s; });
+  QObject::connect(&e, &converting_emitter::measured, [&measured](double v) { measured = v; });
+
+  e.said("a literal longer than any small buffer");
+  const QString named = QStringLiteral("named");
+  e.said(named);
+  e.noted(1);
+  e.noted(2, "given");
+  e.measured(3);
+
+  CHECK(heard
+        == QStringList{"a literal longer than any small buffer",
+                       "named",
+                       "a default on the heap",
+                       "given"});
+  CHECK(measured == 3.0);
 }
 
 TEST_CASE("two empty signals next to each other emit separately")
