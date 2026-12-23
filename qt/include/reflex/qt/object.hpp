@@ -248,19 +248,31 @@ void object<Super, ParentT>::trigger(detail::signal_decl<Super, Args...>* sig,
 
 namespace reflex::qt::detail
 {
-/** @brief writes a signal's argument to the property @p member of @p receiver */
-template <typename Super, typename T>
-void deliver_to_property(QObject* receiver, T Super::* member, std::type_identity_t<T> value)
+/** @brief @p receiver as the @p Super whose @p target a signal is connected to
+ *
+ * Qt checks the class of a receiver for a member function only. For a data
+ * member any `QObject` compiles, so a wrong one is fatal here.
+ */
+template <typename Super> Super& checked_receiver(QObject* receiver, const char* target)
 {
   auto* const object = qobject_cast<Super*>(receiver);
   if(object == nullptr)
   {
     static constexpr auto name = std::define_static_string(spelled_type_name(^^Super));
-    qFatal("reflex.qt: a signal is connected to a property of %s, and the receiver is a %s",
+    qFatal("reflex.qt: a signal is connected to a %s of %s, and the receiver is a %s",
+           target,
            name,
            receiver->metaObject()->className());
   }
-  static_cast<gadget<Super>&>(*object).set(object->*member, std::move(value));
+  return *object;
+}
+
+/** @brief writes a signal's argument to the property @p member of @p receiver */
+template <typename Super, typename T>
+void deliver_to_property(QObject* receiver, T Super::* member, std::type_identity_t<T> value)
+{
+  auto& object = checked_receiver<Super>(receiver, "property");
+  static_cast<gadget<Super>&>(object).set(object.*member, std::move(value));
 }
 }
 
@@ -296,12 +308,12 @@ struct FunctionPointer<reflex::qt::detail::signal_decl<ObjectT, Args...> ObjectT
 
   template <typename SignalArgs, typename R> static void call(Function f, QObject* o, void** arg)
   {
-    auto* const self = static_cast<Object*>(o);
+    auto& self = reflex::qt::detail::checked_receiver<Object>(o, "signal");
     [&]<typename... CallArgs>(List<CallArgs...>)
     {
       [&]<std::size_t... I>(std::index_sequence<I...>)
       {
-        (self->*f)(*reinterpret_cast<std::remove_reference_t<CallArgs>*>(arg[I + 1])...);
+        (self.*f)(*reinterpret_cast<std::remove_reference_t<CallArgs>*>(arg[I + 1])...);
       }(std::index_sequence_for<CallArgs...>());
     }(SignalArgs());
   }

@@ -1645,6 +1645,15 @@ TEST_CASE("a property target names what it cannot do")
   CHECK(fatal_message(
             []
             {
+              mixed  a;
+              locked other;
+              QObject::connect(&a, &mixed::sig, &other, &mixed::sig);
+              a.sig(1);
+            })
+        == "reflex.qt: a signal is connected to a signal of mixed, and the receiver is a locked");
+  CHECK(fatal_message(
+            []
+            {
               observed a;
               locked   other;
               QObject::connect(&a, &observed::first, &other, &observed::second);

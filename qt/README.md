@@ -414,7 +414,8 @@ QObject::connect(&slider, &QSlider::valueChanged, &b, &counter::value);  // any 
 
 The delivery is a `set` on the receiver: setter, listener and notify signal run, and a
 member that is not a writable property ends in the same `qFatal`. So does a receiver of
-another class, which Qt does not check for a data member.
+another class, which Qt does not check for a data member. The same goes for a signal
+chained into a `signal` member.
 
 Two properties bound both ways settle, with setters or without, because a write that leaves
 the value unchanged notifies nothing:
