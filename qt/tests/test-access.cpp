@@ -37,14 +37,14 @@ struct controller : reflex::qt::object<controller>
     return connect(this, &controller::changed, std::move(f));
   }
 
-  int start()
+  bool start()
   {
-    return startTimer<^^tick>(1);
+    return tick_timer.start(1);
   }
 
   bool stop()
   {
-    return killTimer<^^tick>();
+    return tick_timer.stop();
   }
 
 private:
@@ -94,7 +94,7 @@ private:
     ++ticks;
   }
 
-  timer<^^tick> tick_timer;
+  timer<^^tick> tick_timer{this};
 };
 
 struct friended : reflex::qt::gadget<friended>
@@ -301,7 +301,7 @@ TEST_CASE("a private timer handler is dispatched")
   application();
 
   controller c;
-  REQUIRE(c.start() != 0);
+  REQUIRE(c.start());
   REQUIRE(spin_until([&c] { return c.ticks > 0; }, 2s));
   CHECK(c.stop());
 }

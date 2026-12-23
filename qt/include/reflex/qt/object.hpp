@@ -48,7 +48,7 @@ namespace reflex::qt
  * member is what `connect` takes. `&Super::propertyChanged<"name">` is the same
  * signal by name, for a private property or a write-only one.
  *
- * A `timer<^^handler>` data member declares a timer driving the member
+ * A `timer<^^handler> name{this}` data member is a timer driving the member
  * function `handler`; `timerEvent` is overridden here to dispatch it, so a
  * class that overrides `timerEvent` itself takes over that dispatch.
  */
@@ -85,48 +85,6 @@ public:
   using gadget<Super>::setProperty;
 
   using gadget<Super>::set;
-
-  using inherited_names::startTimer;
-  using inherited_names::killTimer;
-
-  /** @brief Starts the timer of the member function @p handler.
-   *
-   * The id is kept in the `timer<handler>` data member that @p Super or one of
-   * its bases declares. Naming a handler no timer member mentions is a compile
-   * error.
-   *
-   * @return the new Qt timer id, or `0` when a timer for @p handler is already
-   *         running or Qt refused to start one. Nothing is written to any
-   *         stream in either case.
-   */
-  template <meta::info handler>
-  int startTimer(int period_ms, Qt::TimerType type = Qt::CoarseTimer)
-  {
-    auto& state = timer_state<handler>();
-    if(state.id_ != 0)
-    {
-      return 0;
-    }
-    state.id_ = QObject::startTimer(period_ms, type);
-    return state.id_;
-  }
-
-  /** @brief Stops the timer of the member function @p handler.
-   *
-   * @return `true` if a running timer was stopped, `false` if none was
-   *         running. Nothing is written to any stream in either case.
-   */
-  template <meta::info handler> bool killTimer()
-  {
-    auto& state = timer_state<handler>();
-    if(state.id_ == 0)
-    {
-      return false;
-    }
-    QObject::killTimer(state.id_);
-    state.id_ = 0;
-    return true;
-  }
 
   /** @brief emits the notify signal of the property named @p name with @p value
    *
@@ -176,13 +134,6 @@ private:
 
   template <typename... Args, typename... CallArgs>
   void trigger(detail::signal_decl<Super, Args...>* sig, CallArgs const&... args);
-
-  template <meta::info handler> auto& timer_state()
-  {
-    static constexpr auto m = detail::required_timer_member_of(^^Super, handler);
-    using owner             = [:meta::parent_of(m):];
-    return access<owner>::template member<m>(static_cast<owner&>(*static_cast<Super*>(this)));
-  }
 };
 
 template <typename Super, typename ParentT>

@@ -468,9 +468,8 @@ signal of that name is the notifier, with no annotation.
 
 ### Timers
 
-A `qt::timer<^^handler>` data member declares a timer driving the member function `handler`.
-The storage is one `int` and lives in the class that wants the timer, so a class with no
-timer pays nothing.
+A `qt::timer<^^handler>` data member calls the member function `handler`. It is constructed
+with `this`, as a signal is, and carries its own `start` and `stop`:
 
 ```cpp
 struct poller : qt::object<poller>
@@ -480,75 +479,34 @@ struct poller : qt::object<poller>
     ++ticks;
   }
 
-  qt::timer<^^tick> tick_timer;
+  qt::timer<^^tick> poll{this};
 
   int ticks = 0;
 };
 ```
 
 ```cpp
-poller    p;
-const int id = p.startTimer<^^poller::tick>(50);   // 0 if one is already running
-p.tick_timer.isActive();                           // true
-p.tick_timer.id();                                 // id
-p.killTimer<^^poller::tick>();                     // true, false if none was running
+poller p;
+p.poll.start(50ms);    // true, false when Qt refused
+p.poll.start(1s);      // restarts with the new interval
+p.poll.isActive();     // true
+p.poll.stop();         // true, false when it was not running
 ```
 
-`QObject::startTimer` and `QObject::killTimer` keep their untemplated overloads. A derived
-class drives a timer its base declares, and a class that overrides `timerEvent` itself
-takes over the dispatch.
+`start` takes any `std::chrono` duration or an `int` in milliseconds, and a `Qt::TimerType`
+after it. Qt refuses on a thread with no event dispatcher, and the timer is then inactive.
+Called from another thread than the object's, `start` and `stop` change nothing and answer
+`false`. A handler may stop or restart its own timer.
 
-#### One spelling of a handler per translation unit
+The timer costs two words in the class that wants it, and a class with no timer pays
+nothing. A derived object drives a timer its base declares. A class that overrides
+`timerEvent` itself takes over the dispatch. `QObject::startTimer` and `QObject::killTimer`
+are untouched, for a timer you dispatch yourself.
 
-`^^tick` written inside the class body and `^^poller::tick` written outside it reflect the
-same member and compare equal, and each works on its own. GCC 16.2.1 emits the definition
-twice when one translation unit instantiates the same template with both, and the assembler
-rejects the duplicate symbol:
-
-```
-Error: symbol `_ZN6reflex2qt6objectI6poller7QObjectE10startTimerILDmfnNS2_4tickEvEEEii...'
-       is already defined
-```
-
-The message names a mangled symbol and no line of your own code. reflex.qt cannot diagnose
-it either: the collision happens after the front end and both spellings are correct C++.
-
-So call `startTimer` and `killTimer` for one handler with one spelling per translation
-unit. Inside the class body only `^^tick` is spellable, so a class that drives its own
-timers keeps that spelling and publishes member functions for its callers.
-
-```cpp
-struct driver : qt::object<driver>
-{
-  int start()
-  {
-    return startTimer<^^tick>(50);
-  }
-
-  bool stop()
-  {
-    return killTimer<^^tick>();
-  }
-
-  void tick()
-  {
-    ++ticks;
-  }
-
-  qt::timer<^^tick> tick_timer;
-
-  int ticks = 0;
-};
-```
-
-A class that never names its own handler, `poller` above, leaves the calls to its callers,
-which write `^^poller::tick`. The `qt::timer<^^tick>` member declaration instantiates
-another template and takes no part in the rule.
-
-Four declarations are rejected at compile time: a timer naming something that is not a
-non-static member function, a timer naming a member function of neither its own class nor a
-base, two timers naming one handler, and a `startTimer` naming a handler no timer member
-declares.
+These are compile errors: a handler that is not a non-static member function or that cannot
+be called with no argument, one that belongs to neither the class nor a base, two timers
+with one handler, and an owner whose class declares no such timer. Another object of the
+same class as the owner is not caught, so write `{this}`.
 
 ---
 

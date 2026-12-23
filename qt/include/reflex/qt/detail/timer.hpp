@@ -4,8 +4,15 @@
 #include <reflex/meta.hpp>
 #include <reflex/qt/access.hpp>
 
+#include <QtCore/qnamespace.h>
+#include <QtCore/qobject.h>
+#include <QtCore/qthread.h>
+
+#include <chrono>
 #include <cstddef>
 #include <string>
+#include <type_traits>
+#include <utility>
 #include <vector>
 
 namespace reflex::qt
@@ -14,7 +21,7 @@ template <typename Super, typename ParentT> class object;
 
 namespace detail
 {
-/** @brief rejects a timer declaration that does not name a member function */
+/** @brief rejects a timer declaration naming anything it cannot call with no argument */
 consteval bool check_timer_handler(meta::info Handler)
 {
   REFLEX_META_CHECK(meta::is_function(Handler) and meta::is_class_member(Handler)
@@ -22,28 +29,37 @@ consteval bool check_timer_handler(meta::info Handler)
                     "a timer names a non-static member function, but "
                         + std::string{display_string_of(Handler)} + " is not one",
                     Handler);
+  REFLEX_META_CHECK(meta::min_arity_of(Handler) == 0,
+                    "a timer calls its handler with no argument, and "
+                        + std::string{display_string_of(Handler)} + " requires one",
+                    Handler);
   return true;
 }
 }
 
-/** @brief the id of one running timer, declared as a data member of the object
+namespace detail
+{
+consteval bool check_timer_owner(meta::info Owner, meta::info handler);
+}
+
+/** @brief a timer calling the member function @p Handler, declared as a data member
  *
  * ```cpp
  * namespace qt = reflex::qt;
  *
- * struct ticker : qt::object<ticker>
+ * struct poller : qt::object<poller>
  * {
  *   void tick();
- *   qt::timer<^^tick> tick_timer;
+ *   qt::timer<^^tick> poll{this};
+ *
+ *   void begin() { poll.start(50ms); }
  * };
  * ```
  *
- * The storage cannot live in the CRTP base: `object<Super, ParentT>` is
- * instantiated as a base of @p Super, so @p Super is still incomplete there and
- * a table sized from its members is not spellable - `members_of` on it throws
- * *neither complete class type nor namespace*. Declaring one member per timer
- * moves the four bytes to the class that asked for the timer, and a class with
- * no timer pays nothing.
+ * The owner's `timerEvent` dispatches it, on the owner's thread. The storage is
+ * a member because it cannot live in the CRTP base: `object<Super, ParentT>` is
+ * instantiated while @p Super is still incomplete, so a table sized from its
+ * members is not spellable there. A class with no timer pays nothing.
  */
 template <meta::info Handler> class timer
 {
@@ -53,13 +69,62 @@ template <meta::info Handler> class timer
   }
 
 public:
-  /** @brief the Qt timer id, or `0` when the timer is not running */
-  [[nodiscard]] constexpr int id() const noexcept
+  /** @brief Deleted, since a timer runs on the object that owns it. */
+  timer() = delete("a timer is constructed with its owner: write timer<^^handler> name{this}");
+
+  /** @brief Ties the timer to @p owner, whose class has to declare it. */
+  template <typename Owner> explicit(false) timer(Owner* owner) noexcept
   {
-    return id_;
+    [[maybe_unused]] static constexpr bool checked = detail::check_timer_owner(^^Owner, Handler);
+    if constexpr(std::is_convertible_v<Owner*, QObject*>)
+    {
+      owner_ = owner;
+    }
   }
 
-  [[nodiscard]] constexpr bool isActive() const noexcept
+  timer(timer const&)            = delete;
+  timer& operator=(timer const&) = delete;
+
+  /** @brief Starts the timer, or restarts a running one with @p interval.
+   *
+   * @return `false` when it is not running afterwards: Qt refused, which it does
+   *         on a thread with no event dispatcher. Also `false`, with nothing
+   *         changed, when called from another thread than the owner's.
+   */
+  bool start(std::chrono::nanoseconds interval, Qt::TimerType type = Qt::CoarseTimer)
+  {
+    if(not on_owner_thread())
+    {
+      return false;
+    }
+    stop();
+    id_ = owner_->startTimer(interval, type);
+    return isActive();
+  }
+
+  /** @brief Starts the timer, or restarts a running one, every @p milliseconds. */
+  bool start(int milliseconds, Qt::TimerType type = Qt::CoarseTimer)
+  {
+    return start(std::chrono::milliseconds{milliseconds}, type);
+  }
+
+  /** @brief Stops the timer.
+   *
+   * @return whether it was running. `false`, with nothing changed, when called
+   *         from another thread than the owner's.
+   */
+  bool stop()
+  {
+    if(not isActive() or not on_owner_thread())
+    {
+      return false;
+    }
+    owner_->killTimer(std::exchange(id_, 0));
+    return true;
+  }
+
+  /** @brief Whether the timer is running. */
+  [[nodiscard]] bool isActive() const noexcept
   {
     return id_ != 0;
   }
@@ -67,7 +132,13 @@ public:
 private:
   template <typename, typename> friend class object;
 
-  int id_ = 0;
+  bool on_owner_thread() const
+  {
+    return owner_ != nullptr and owner_->thread() == QThread::currentThread();
+  }
+
+  QObject* owner_ = nullptr;
+  int      id_    = 0;
 };
 
 namespace detail
@@ -95,8 +166,7 @@ consteval auto timer_handler_of(meta::info M) -> meta::info
 
 /** @brief the timer member driving @p handler, or `meta::null`
  *
- * @p Super's own members come first, then its bases depth-first, so a derived
- * class can start and stop a timer a base declares.
+ * @p Super's own members come first, then its bases depth-first.
  */
 consteval auto timer_member_of(meta::info Super, meta::info handler) -> meta::info
 {
@@ -135,16 +205,15 @@ consteval auto timer_members_of(meta::info Super) -> std::vector<meta::info>
   return list;
 }
 
-/** @brief the timer member driving @p handler, rejecting a handler none declares */
-consteval auto required_timer_member_of(meta::info Super, meta::info handler) -> meta::info
+/** @brief rejects an owner whose `timerEvent` would never dispatch @p handler */
+consteval bool check_timer_owner(meta::info Owner, meta::info handler)
 {
-  const auto m = timer_member_of(Super, handler);
-  REFLEX_META_CHECK(m != meta::null,
-                    "no timer member of " + class_name_of(Super) + " declares "
-                        + std::string{display_string_of(handler)}
-                        + "; add a timer<^^handler> data member",
+  REFLEX_META_CHECK(timer_member_of(Owner, handler) != meta::null,
+                    "a timer for " + std::string{display_string_of(handler)} + " is owned by a "
+                        + class_name_of(Owner)
+                        + ", which declares no such timer and would never fire it; write {this}",
                     handler);
-  return m;
+  return true;
 }
 
 /** @brief rejects a timer @p Super's `timerEvent` cannot dispatch */

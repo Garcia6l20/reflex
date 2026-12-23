@@ -59,7 +59,7 @@ struct timed_gadget : qt::gadget<timed_gadget>
   {
   }
 
-  qt::timer<^^tick> ticker;
+  qt::timer<^^tick> ticker{this};
 };
 
 TEST_CASE("a defaulted<> signal argument that is not trailing is rejected")

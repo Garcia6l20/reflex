@@ -251,29 +251,7 @@ struct poller : qt::object<poller>
     ++ticks;
   }
 
-  qt::timer<^^tick> tick_timer;
-
-  int ticks = 0;
-};
-
-struct driver : qt::object<driver>
-{
-  int start()
-  {
-    return startTimer<^^tick>(50);
-  }
-
-  bool stop()
-  {
-    return killTimer<^^tick>();
-  }
-
-  void tick()
-  {
-    ++ticks;
-  }
-
-  qt::timer<^^tick> tick_timer;
+  qt::timer<^^tick> poll{this};
 
   int ticks = 0;
 };
@@ -615,29 +593,15 @@ TEST_CASE("README: timers")
 {
   application();
 
-  poller    p;
-  const int id = p.startTimer<^^poller::tick>(50);
-  CHECK(id != 0);
-  CHECK(p.tick_timer.isActive());
-  CHECK(p.tick_timer.id() == id);
+  poller p;
+  CHECK(p.poll.start(1s));
+  CHECK(p.poll.start(1ms));
+  CHECK(p.poll.isActive());
 
   REQUIRE(spin_until([&p] { return p.ticks > 0; }, 2s));
 
-  CHECK(p.killTimer<^^poller::tick>());
-}
-
-TEST_CASE("README: a class drives its own timer with the short spelling")
-{
-  application();
-
-  driver d;
-  CHECK(d.start() != 0);
-  CHECK(d.tick_timer.isActive());
-
-  REQUIRE(spin_until([&d] { return d.ticks > 0; }, 2s));
-
-  CHECK(d.stop());
-  CHECK_FALSE(d.tick_timer.isActive());
+  CHECK(p.poll.stop());
+  CHECK_FALSE(p.poll.stop());
 }
 
 TEST_CASE("README: gadgets")
