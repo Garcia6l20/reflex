@@ -306,6 +306,7 @@ template <typename Tag, typename Super> struct meta_strings
     {
       for(auto a : {accessor_for<^^qt::getter_t>(^^Super, p),
                     accessor_for<^^qt::setter_t>(^^Super, p),
+                    accessor_for<^^qt::resetter_t>(^^Super, p),
                     accessor_for<^^qt::listener_t>(^^Super, p)})
       {
         if(a != meta::null)
@@ -678,6 +679,10 @@ template <typename Tag, typename Super> struct meta_strings
     if constexpr(spec.writable())
     {
       flags |= QMC::Writable;
+    }
+    if constexpr(is_resettable(p))
+    {
+      flags |= QMC::Resettable;
     }
     if constexpr(spec.constant)
     {

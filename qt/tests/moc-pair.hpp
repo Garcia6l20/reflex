@@ -460,3 +460,35 @@ struct twin_notifier : mocqt::object<twin_notifier>
   [[= mocqt::notifier<^^value>]] signal<int>                          valueChanged{this};
   [[= mocqt::notifier<^^width>, = mocqt::notifier<^^height>]] signal<> sizeChanged{this};
 };
+
+/** @brief properties with a resetter, matching `mirror_reset` */
+struct twin_reset : mocqt::object<twin_reset>
+{
+  [[= mocqt::prop{}]] int               level = 0;
+  [[= mocqt::prop{.write = false}]] int count = 0;
+
+  [[= mocqt::getter<^^level>]] int getLevel() const
+  {
+    return level;
+  }
+
+  [[= mocqt::setter<^^level>]] void setLevel(int value)
+  {
+    level = value;
+  }
+
+  [[= mocqt::resetter<^^level>]] void resetLevel()
+  {
+    level = 0;
+  }
+
+  [[= mocqt::getter<^^count>]] int getCount() const
+  {
+    return count;
+  }
+
+  [[= mocqt::resetter<^^count>]] void clearCount()
+  {
+    count = 0;
+  }
+};

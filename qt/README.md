@@ -283,14 +283,48 @@ struct scaled : qt::object<scaled>
 - A floating-point value may not pass through an integer: a `double` getter on an `int`
   property and an `int` setter on a `double` one are compile errors. The other way round is
   fine.
-- Defaulted trailing arguments are fine on all three, and so is a static member function.
+- A resetter is callable with no argument.
+- Defaulted trailing arguments are fine on all of them, and so is a static member function.
 - One accessor of each kind per property. A second one is a compile error.
+
+#### Resetting
+
+`qt::resetter<^^p>` names the member function that puts a property back, moc's `RESET`:
+
+```cpp
+struct heater : qt::object<heater>
+{
+  [[= qt::prop{}]] int target = 20;
+
+  [[= qt::resetter<^^target>]] void resetTarget()
+  {
+    target = 20;
+  }
+};
+```
+
+```cpp
+heater h;
+h.set(h.target, 25);
+h.reset(h.target);              // h.target == 20, targetChanged(20) emitted
+h.resetProperty<"target">();    // the same by name
+```
+
+`QMetaProperty::reset` and `target = undefined` in QML run it too. The function only changes
+the value: the listener and the notify signal follow by themselves when it did, where a moc
+class has to emit its own signal.
+
+`reset(member)` finds the property the way `set` does, with the same compile errors and the
+same `qFatal`. A member function named `reset` in the class hides it, and
+`this->object::reset(member)` reaches it. A property declared `.write = false` may have a
+resetter. A constant one may not, which is stricter than moc.
 
 #### What counts as a change
 
-A write that changes nothing notifies nobody. Without a setter the new value is compared
-with the member. With one, the property is read before and after the setter, through its
-getter if it has one, so a clamping setter at its limit is silent.
+A write or a reset that changes nothing notifies nobody. Without a setter the new value is
+compared with the member. With one, and on a reset, the property is read before and after
+the function, through its getter if it has one, so a clamping setter at its limit is
+silent.
 
 Where nothing can be compared, every write notifies: a type without `operator==`, and a
 property with a setter declared `.read = false`. The two reads are left out when the
@@ -315,7 +349,7 @@ instead.
 ### Naming conventions
 
 `[[= qt::naming::qt_style]]` on the class finds the accessors by the names Qt code
-usually gives them, with no annotation on any of them.
+usually gives them, `resetP1` for a resetter included, with no annotation on any of them.
 
 ```cpp
 struct[[= qt::naming::qt_style]] conventional : qt::object<conventional>
@@ -355,7 +389,8 @@ The conventional functions follow the rules above, and an overload set is resolv
 - A name whose overloads can none of them be called is a compile error listing them. Rename
   the function or annotate another one.
 - Only the accessors the property calls are looked for. A read-only property ignores its
-  `setP1` and its `onP1Changed`, a write-only one its `getP1`.
+  `setP1`, and its `onP1Changed` too unless it has a resetter. A write-only one ignores its
+  `getP1`.
 - `onP1Changed()` runs on a `.notify = false` property too, where an annotated listener is
   rejected.
 
@@ -631,7 +666,7 @@ diagnosed:
 An annotation is still an annotation: a property needs `[[= qt::prop{}]]` on the member,
 so a type whose definition is genuinely out of reach is adopted for its metatype and its
 class name rather than for a property table. A signal or a timer is rejected the way it is
-on any gadget. With no base there is no `set`, no `property<"x">()` and no
+on any gadget. With no base there is no `set`, no `reset`, no `property<"x">()` and no
 `setProperty<"x">` either: write the member, nothing listens. `qt::object` has no
 counterpart: `metaObject()`, `qt_metacast` and `qt_metacall` are virtual overrides over a
 real `QObject` base, and nothing outside a class body supplies those.

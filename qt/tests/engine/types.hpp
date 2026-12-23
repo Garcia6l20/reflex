@@ -90,6 +90,12 @@ public:
     limited = value > 10 ? 10 : value;
   }
 
+  /** @brief what QML's `undefined` runs */
+  [[= qt::resetter<^^limited>]] void resetLimited()
+  {
+    limited = 3;
+  }
+
   /** @brief a property notified by the declared @ref gaugeChanged */
   [[= qt::prop{}]] int gauge = 0;
 

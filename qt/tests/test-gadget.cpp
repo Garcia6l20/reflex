@@ -29,6 +29,17 @@ struct [[= reflex::qt::classinfo{"author", "reflex"}]] point : reflex::qt::gadge
   [[= invocable]] custom twice(custom c) { return custom{2 * c.value}; }
 };
 
+struct dial_gadget : reflex::qt::gadget<dial_gadget>
+{
+  [[= prop{}]] int angle = 0;
+  [[= prop{}]] int plain = 0;
+
+  [[= resetter<^^angle>]] void resetAngle()
+  {
+    angle = 90;
+  }
+};
+
 struct sealed_gadget : reflex::qt::gadget<sealed_gadget>
 {
   [[= prop{}]] const int                 bare    = 3;
@@ -222,4 +233,21 @@ TEST_CASE("set writes a gadget's property through its member")
   CHECK(p.x == 4);
   CHECK(p.label == "typed");
   CHECK(p.tag.value == 7);
+}
+
+TEST_CASE("a gadget's property resets")
+{
+  const QMetaObject& mo = dial_gadget::staticMetaObject;
+  dial_gadget        g;
+
+  REQUIRE(mo.property(0).isResettable());
+  REQUIRE(mo.property(0).resetOnGadget(&g));
+  CHECK(g.angle == 90);
+
+  CHECK_FALSE(mo.property(1).isResettable());
+  CHECK_FALSE(mo.property(1).resetOnGadget(&g));
+
+  g.set(g.angle, 1);
+  g.reset(g.angle);
+  CHECK(g.angle == 90);
 }

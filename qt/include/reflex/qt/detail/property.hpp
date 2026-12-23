@@ -39,9 +39,9 @@ struct qt_style_t
 
 /** @brief finds a property's accessors by the names Qt code usually gives them
  *
- * A property `p1` takes `getP1` as its getter, `setP1` as its setter and
- * `onP1Changed` as its listener, with no annotation on any of them. An
- * annotated accessor still wins over a conventionally named one.
+ * A property `p1` takes `getP1` as its getter, `setP1` as its setter, `resetP1`
+ * as its resetter and `onP1Changed` as its listener, with no annotation on any
+ * of them. An annotated accessor still wins over a conventionally named one.
  *
  * An overload set is resolved to the member function fitting the property's
  * type exactly, then to a `const` one. A name taken by functions none of which
@@ -146,6 +146,22 @@ template <meta::info Property> struct setter_t
  * ```
  */
 template <meta::info Property> inline constexpr setter_t<Property> setter{};
+
+template <meta::info Property> struct resetter_t
+{
+};
+
+/** @brief marks a member function as what resets @p Property
+ *
+ * It runs on `reset(p1)`, on `QMetaProperty::reset` and when QML assigns
+ * `undefined`. The listener and the notify signal follow when the value
+ * changed, where moc leaves both to the function.
+ *
+ * ```cpp
+ * [[= resetter<^^p1>]] void resetP1() { p1 = 7; }
+ * ```
+ */
+template <meta::info Property> inline constexpr resetter_t<Property> resetter{};
 
 template <meta::info Property> struct listener_t
 {
@@ -344,6 +360,10 @@ template <meta::info Accessor> consteval auto accessor_noun() -> std::string_vie
   {
     return "setter";
   }
+  else if constexpr(Accessor == ^^resetter_t)
+  {
+    return "resetter";
+  }
   else if constexpr(Accessor == ^^listener_t)
   {
     return "listener";
@@ -384,6 +404,10 @@ consteval auto conventional_name_of(std::string_view name) -> std::string
   else if constexpr(Accessor == ^^setter_t)
   {
     return "set" + capitalized;
+  }
+  else if constexpr(Accessor == ^^resetter_t)
+  {
+    return "reset" + capitalized;
   }
   else if constexpr(Accessor == ^^listener_t)
   {
@@ -476,18 +500,33 @@ consteval auto annotated_accessor_for(meta::info Super, meta::info Property) -> 
   return found;
 }
 
+consteval bool is_resettable(meta::info Property);
+
 /** @brief every member function named as @p Property's @p Accessor
  *
  * Empty unless @p Super carries `naming::qt_style`, and empty for an accessor
- * @p Property never calls: a getter when it is not readable, a setter or a
- * listener when it is not writable.
+ * @p Property never calls: a getter when it is not readable, a setter when it is
+ * not writable, a resetter when it is constant, and a listener when nothing can
+ * change it.
  */
 template <meta::info Accessor>
 consteval auto conventional_candidates_for(meta::info Super, meta::info Property)
     -> std::vector<meta::info>
 {
   const auto spec   = property_spec_of(Property);
-  const bool called = Accessor == ^^getter_t ? spec.read : spec.writable();
+  bool       called = spec.writable();
+  if constexpr(Accessor == ^^getter_t)
+  {
+    called = spec.read;
+  }
+  else if constexpr(Accessor == ^^resetter_t)
+  {
+    called = not spec.constant;
+  }
+  else if constexpr(Accessor == ^^listener_t)
+  {
+    called = called or is_resettable(Property);
+  }
   if(not called or not meta::has_annotation(Super, ^^naming::qt_style_t))
   {
     return {};
@@ -540,6 +579,13 @@ consteval auto accessor_for(meta::info Super, meta::info Property) -> meta::info
   const auto best = best_accessors_among<Accessor>(
       conventional_candidates_for<Accessor>(Super, Property), property_type_of(Property));
   return best.size() == 1 ? best.front() : meta::null;
+}
+
+/** @brief whether @p Property has a resetter */
+consteval bool is_resettable(meta::info Property)
+{
+  return not property_spec_of(Property).constant
+     and accessor_for<^^resetter_t>(parent_of(Property), Property) != meta::null;
 }
 
 /** @brief rejects conventionally named accessors of @p Property that leave no single choice */
@@ -647,6 +693,15 @@ template <meta::info Accessor> consteval void check_accessors_of(meta::info Supe
                             + ", or a type an lvalue of it converts to without dropping a "
                               "fraction, and takes "
                             + std::string{display_string_of(meta::parameter_types_of(fn).front())},
+                        fn);
+    }
+    else if constexpr(Accessor == ^^resetter_t)
+    {
+      REFLEX_META_CHECK(
+          callable_with(fn, 0), "the " + named + " must be callable with no argument", fn);
+      REFLEX_META_CHECK(not property_spec_of(p).constant,
+                        "the " + named + " needs " + std::string{identifier_of(p)}
+                            + " to change; drop its .constant = true",
                         fn);
     }
     else
@@ -867,6 +922,7 @@ consteval auto validate_properties(meta::info Super) -> bool
 
   check_accessors_of<^^getter_t>(Super);
   check_accessors_of<^^setter_t>(Super);
+  check_accessors_of<^^resetter_t>(Super);
   check_accessors_of<^^listener_t>(Super);
   check_notifier_annotations(Super);
 
@@ -874,6 +930,7 @@ consteval auto validate_properties(meta::info Super) -> bool
   {
     check_conventional_accessor<^^getter_t>(Super, p);
     check_conventional_accessor<^^setter_t>(Super, p);
+    check_conventional_accessor<^^resetter_t>(Super, p);
     check_conventional_accessor<^^listener_t>(Super, p);
     check_copies_of(Super, p);
     if(meta::is_subclass_of(Super, ^^qt::object, meta::access_context::unchecked()))
@@ -977,8 +1034,16 @@ consteval auto required_member_named(meta::info Super, std::string_view name) ->
   return p;
 }
 
-/** @brief the writable properties of type @p type in @p Super and its reflex.qt bases */
-consteval auto settable_properties_of(meta::info Super, meta::info type) -> std::vector<meta::info>
+/** @brief what a member handed to `set` or `reset` has to be */
+enum class change : unsigned
+{
+  write,
+  reset
+};
+
+/** @brief the properties of type @p type in @p Super and its reflex.qt bases that allow @p Change */
+consteval auto changeable_properties_of(meta::info Super, meta::info type, change Change)
+    -> std::vector<meta::info>
 {
   constexpr auto          ctx = meta::access_context::unchecked();
   std::vector<meta::info> found;
@@ -986,7 +1051,9 @@ consteval auto settable_properties_of(meta::info Super, meta::info type) -> std:
   {
     for(auto p : meta::nonstatic_data_members_annotated_with(Super, ^^prop, ctx))
     {
-      if(property_spec_of(p).writable() and dealias(type_of(p)) == dealias(type))
+      const bool allowed =
+          Change == change::write ? property_spec_of(p).writable() : is_resettable(p);
+      if(allowed and dealias(type_of(p)) == dealias(type))
       {
         found.push_back(p);
       }
@@ -994,28 +1061,31 @@ consteval auto settable_properties_of(meta::info Super, meta::info type) -> std:
   }
   for(auto b : bases_of(Super, ctx))
   {
-    found.append_range(settable_properties_of(dealias(type_of(b)), type));
+    found.append_range(changeable_properties_of(dealias(type_of(b)), type, Change));
   }
   return found;
 }
 
-/** @brief rejects a `set` on a member no writable property of @p Super has the type of */
-consteval bool check_settable(meta::info Super, meta::info type)
+/** @brief rejects a `set` or a `reset` on a member of a type no fitting property of @p Super has */
+consteval bool check_changeable(meta::info Super, meta::info type, change Change)
 {
-  REFLEX_META_CHECK(not settable_properties_of(Super, type).empty(),
-                    class_name_of(Super) + " has no writable property of type "
-                        + std::string{display_string_of(dealias(type))}
-                        + " for set(); annotate the member with prop{}, and leave .write on",
+  const bool writes = Change == change::write;
+  REFLEX_META_CHECK(not changeable_properties_of(Super, type, Change).empty(),
+                    class_name_of(Super) + " has no " + (writes ? "writable" : "resettable")
+                        + " property of type " + std::string{display_string_of(dealias(type))}
+                        + (writes ? " for set(); annotate the member with prop{}, and leave .write on"
+                                  : " for reset(); give the property a qt::resetter"),
                     Super);
   return true;
 }
 
-/** @brief rejects a `set` through a `const` object */
-consteval bool check_mutable(meta::info Super, bool is_const)
+/** @brief rejects a `set` or a `reset` through a `const` object */
+consteval bool check_mutable(meta::info Super, bool is_const, change Change)
 {
   REFLEX_META_CHECK(not is_const,
-                    "set() was called on a const " + class_name_of(Super)
-                        + "; a property is written through a non-const object",
+                    std::string{Change == change::write ? "set" : "reset"}
+                        + "() was called on a const " + class_name_of(Super)
+                        + "; a property changes through a non-const object",
                     Super);
   return true;
 }
@@ -1080,54 +1150,10 @@ auto read_property(auto& self) -> typename[:property_type_of(Property):]
   }
 }
 
-/** @brief Writes @p value to the property @p Property of @p Super, notifying a change.
- *
- * Comparability comes from Qt's trait and not from a `requires`: the
- * `operator==` of `std::vector<T>` is there for a `T` that has none.
- */
-template <typename Super, meta::info Property, typename T> void write_property(auto& self, T&& value)
+/** @brief Runs the listener of @p Property, then emits its notify signal. */
+template <typename Super, meta::info Property> void notify_change(auto& self)
 {
-  using property_type = [:property_type_of(Property):];
-  static constexpr bool comparable = QTypeTraits::has_operator_equal_v<property_type>;
-
-  [[maybe_unused]] static constexpr bool checked =
-      check_writable(^^Super, Property) and valid_properties<Super>;
-
-  static constexpr auto writer  = accessor_for<^^setter_t>(^^Super, Property);
   static constexpr auto handler = accessor_for<^^listener_t>(^^Super, Property);
-
-  if constexpr(writer != meta::null)
-  {
-    static constexpr bool observed =
-        handler != meta::null
-        or (property_spec_of(Property).notifying()
-            and meta::is_subclass_of(^^Super, ^^qt::object, meta::access_context::unchecked()));
-    if constexpr(observed and comparable and property_spec_of(Property).read)
-    {
-      const property_type before = read_property<Super, Property>(self);
-      qt::access<Super>::template call<writer>(self, std::forward<T>(value));
-      if(before == read_property<Super, Property>(self))
-      {
-        return;
-      }
-    }
-    else
-    {
-      qt::access<Super>::template call<writer>(self, std::forward<T>(value));
-    }
-  }
-  else
-  {
-    auto& target = qt::access<Super>::template member<Property>(self);
-    if constexpr(comparable and requires { target == value; })
-    {
-      if(target == value)
-      {
-        return;
-      }
-    }
-    target = std::forward<T>(value);
-  }
   if constexpr(handler != meta::null)
   {
     qt::access<Super>::template call<handler>(self);
@@ -1158,6 +1184,100 @@ template <typename Super, meta::info Property, typename T> void write_property(a
       self.template propertyChanged<name>();
     }
   }
+}
+
+/** @brief whether two values of @p T compare
+ *
+ * Qt's trait and not a `requires`: the `operator==` of `std::vector<T>` is
+ * there for a `T` that has none.
+ */
+template <typename T> constexpr bool comparable = QTypeTraits::has_operator_equal_v<T>;
+
+/** @brief Runs @p change, a member function of @p Super's, and notifies what it did to @p Property.
+ *
+ * The property is read before and after. Without a listener or a notify signal
+ * there is nobody to tell and nothing is read.
+ */
+template <typename Super, meta::info Property> void notify_after(auto& self, auto&& change)
+{
+  using property_type = [:property_type_of(Property):];
+
+  static constexpr bool observed =
+      accessor_for<^^listener_t>(^^Super, Property) != meta::null
+      or (property_spec_of(Property).notifying()
+          and meta::is_subclass_of(^^Super, ^^qt::object, meta::access_context::unchecked()));
+  if constexpr(not observed)
+  {
+    change();
+  }
+  else if constexpr(comparable<property_type> and property_spec_of(Property).read)
+  {
+    const property_type before = read_property<Super, Property>(self);
+    change();
+    if(not(before == read_property<Super, Property>(self)))
+    {
+      notify_change<Super, Property>(self);
+    }
+  }
+  else
+  {
+    change();
+    notify_change<Super, Property>(self);
+  }
+}
+
+/** @brief Writes @p value to the property @p Property of @p Super, notifying a change. */
+template <typename Super, meta::info Property, typename T> void write_property(auto& self, T&& value)
+{
+  [[maybe_unused]] static constexpr bool checked =
+      check_writable(^^Super, Property) and valid_properties<Super>;
+
+  static constexpr auto writer = accessor_for<^^setter_t>(^^Super, Property);
+  if constexpr(writer != meta::null)
+  {
+    notify_after<Super, Property>(
+        self,
+        [&] { qt::access<Super>::template call<writer>(self, std::forward<T>(value)); });
+  }
+  else
+  {
+    auto& target = qt::access<Super>::template member<Property>(self);
+    if constexpr(comparable<typename[:property_type_of(Property):]>
+                 and requires { target == value; })
+    {
+      if(target == value)
+      {
+        return;
+      }
+    }
+    target = std::forward<T>(value);
+    notify_change<Super, Property>(self);
+  }
+}
+
+/** @brief rejects a reset of something @p Super does not publish as resettable */
+consteval bool check_resettable(meta::info Super, meta::info Property)
+{
+  REFLEX_META_CHECK(declares_property(Super, Property),
+                    std::string{display_string_of(Property)} + " is not a property of "
+                        + class_name_of(Super) + "; annotate it with prop{}",
+                    Property);
+  REFLEX_META_CHECK(is_resettable(Property),
+                    "the property " + std::string{identifier_of(Property)}
+                        + " has no resetter; annotate a member function with qt::resetter",
+                    Property);
+  return true;
+}
+
+/** @brief Runs the resetter of the property @p Property of @p Super, notifying a change. */
+template <typename Super, meta::info Property> void reset_property(auto& self)
+{
+  [[maybe_unused]] static constexpr bool checked =
+      check_resettable(^^Super, Property) and valid_properties<Super>;
+
+  static constexpr auto function = accessor_for<^^resetter_t>(^^Super, Property);
+  notify_after<Super, Property>(self,
+                                [&] { qt::access<Super>::template call<function>(self); });
 }
 } // namespace detail
 } // namespace reflex::qt

@@ -81,40 +81,47 @@ public:
    */
   template <typename T> void set(this auto& self, T& member, std::type_identity_t<T> value)
   {
-    static constexpr bool is_const = std::is_const_v<std::remove_reference_t<decltype(self)>>;
-    if constexpr(is_const)
-    {
-      [[maybe_unused]] static constexpr bool checked = detail::check_mutable(^^Super, is_const);
-    }
-    else
-    {
-      [[maybe_unused]] static constexpr bool checked = detail::check_settable(^^Super, ^^T);
-
-      auto& object = static_cast<Super&>(self);
-      template for(constexpr auto p :
-                   define_static_array(detail::settable_properties_of(^^Super, ^^T)))
-      {
-        using owner  = [:meta::parent_of(p):];
-        auto& holder = static_cast<owner&>(object);
-        if(std::addressof(access<owner>::template member<p>(holder)) == std::addressof(member))
+    change_at<detail::change::write>(
+        self,
+        member,
+        [&value]<typename Owner, meta::info P>(Owner& holder)
         {
-          if constexpr(detail::accessor_for<^^setter_t>(^^owner, p) != meta::null)
+          if constexpr(detail::accessor_for<^^setter_t>(^^Owner, P) != meta::null)
           {
-            detail::write_property<owner, p>(holder, value);
+            detail::write_property<Owner, P>(holder, value);
           }
           else
           {
-            detail::write_property<owner, p>(holder, std::move(value));
+            detail::write_property<Owner, P>(holder, std::move(value));
           }
-          return;
-        }
-      }
+        });
+  }
 
-      static constexpr auto name = std::define_static_string(detail::spelled_type_name(^^Super));
-      qFatal("reflex.qt: set() on %s was given a member that is not a writable property of this "
-             "object",
-             name);
-    }
+  /** @brief Resets the property stored in the data member @p member.
+   *
+   * Runs its `qt::resetter`, then the listener and the notify signal when the
+   * value changed. The property is found the way @ref set finds it, with the
+   * same mistakes fatal at run time.
+   */
+  template <typename T> void reset(this auto& self, T& member)
+  {
+    change_at<detail::change::reset>(self,
+                                     member,
+                                     []<typename Owner, meta::info P>(Owner& holder)
+                                     { detail::reset_property<Owner, P>(holder); });
+  }
+
+  template <meta::info Property> void resetProperty(this auto& self)
+  {
+    detail::reset_property<Super, Property>(self);
+  }
+
+  /** @brief Resets the property named @p name, one a base declares included. */
+  template <constant_string name> void resetProperty(this auto& self)
+  {
+    static constexpr auto p = detail::required_member_named(^^Super, *name);
+    using owner             = [:meta::parent_of(p):];
+    static_cast<owner&>(self).template resetProperty<p>();
   }
 
   template <meta::info Property, typename T> void setProperty(this auto& self, T&& value)
@@ -134,6 +141,44 @@ public:
     static constexpr auto p = detail::required_member_named(^^Super, *name);
     using owner             = [:meta::parent_of(p):];
     static_cast<owner&>(self).template setProperty<p>(std::forward<T>(value));
+  }
+
+private:
+  /** @brief Hands @p apply the property at the address of @p member, or dies naming @p Super. */
+  template <detail::change Change, typename Self, typename T, typename F>
+  static void change_at(Self& self, T& member, F apply)
+  {
+    static constexpr bool is_const = std::is_const_v<Self>;
+    if constexpr(is_const)
+    {
+      [[maybe_unused]] static constexpr bool checked =
+          detail::check_mutable(^^Super, is_const, Change);
+    }
+    else
+    {
+      [[maybe_unused]] static constexpr bool checked =
+          detail::check_changeable(^^Super, ^^T, Change);
+
+      auto& object = static_cast<Super&>(self);
+      template for(constexpr auto p :
+                   define_static_array(detail::changeable_properties_of(^^Super, ^^T, Change)))
+      {
+        using owner  = [:meta::parent_of(p):];
+        auto& holder = static_cast<owner&>(object);
+        if(std::addressof(access<owner>::template member<p>(holder)) == std::addressof(member))
+        {
+          apply.template operator()<owner, p>(holder);
+          return;
+        }
+      }
+
+      static constexpr auto name = std::define_static_string(detail::spelled_type_name(^^Super));
+      static constexpr bool writes = Change == detail::change::write;
+      qFatal("reflex.qt: %s() on %s was given a member that is not a %s property of this object",
+             writes ? "set" : "reset",
+             name,
+             writes ? "writable" : "resettable");
+    }
   }
 };
 }
