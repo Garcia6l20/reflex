@@ -175,7 +175,7 @@ template <typename T> consteval auto type_name_of(meta::info R) -> std::string
   {
     if(meta::dealias(e.type) == normalized)
     {
-      return std::string{display_string_of(^^T)} + "::" + std::string{identifier_of(e.type)};
+      return qt::detail::qualified_name_of(e.type);
     }
   }
   if(const auto flags = qt::detail::flags_alias_name_of(normalized); not flags.empty())
@@ -197,18 +197,21 @@ template <typename T> auto describe() -> class_meta
 {
   using strings = typename qt::detail::gadget_impl<T>::strings;
 
-  constexpr auto class_text = std::define_static_string(qt::detail::class_name_of(^^T));
+  constexpr auto class_text     = std::define_static_string(qt::detail::class_name_of(^^T));
+  constexpr auto qualified_text = std::define_static_string(qt::detail::spelled_type_name(^^T));
 
   class_meta described;
   described.className          = std::string{class_text};
-  described.qualifiedClassName = std::string{display_string_of(^^T)};
+  described.qualifiedClassName = std::string{qualified_text};
   described.lineNumber         = int(source_location_of(^^T).line());
 
   if constexpr(strings::is_object)
   {
+    constexpr auto parent_text = std::define_static_string(
+        qt::detail::spelled_type_name(^^typename T::parent_type));
+
     described.object = true;
-    described.superClasses.push_back(
-        {"public", std::string{display_string_of(meta::dealias(^^typename T::parent_type))}});
+    described.superClasses.push_back({"public", std::string{parent_text}});
   }
   else
   {

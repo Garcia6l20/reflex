@@ -1,5 +1,7 @@
 #pragma once
 
+#include "moc-shapes.hpp"
+
 #include <reflex/qt.hpp>
 #include <reflex/qt/moc/export.hpp>
 
@@ -419,6 +421,26 @@ struct twin_spelling : mocqt::object<twin_spelling>
   }
 
   [[= mocqt::slot]] void aligned(QList<Qt::Alignment>)
+  {
+  }
+
+  [[= mocqt::slot]] void scopedEnum(shape_box<unsigned int>::mode)
+  {
+  }
+
+  [[= mocqt::slot]] void scopedFlags(shape_box<unsigned int>::bits)
+  {
+  }
+
+  [[= mocqt::slot]] void scopedClass(const shape_box<unsigned int>::part*)
+  {
+  }
+
+  [[= mocqt::slot]] void scopedList(QList<shape_box<unsigned int>::mode>)
+  {
+  }
+
+  [[= mocqt::slot]] void ofTemplate(shape_of<QList>)
   {
   }
 

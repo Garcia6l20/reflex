@@ -45,6 +45,20 @@ consteval std::string builtin_type_name_of(meta::info R)
   return {};
 }
 
+consteval std::string spelled_type_name(meta::info R);
+
+/** @brief what precedes @p R's own name, `app::box<uint>::` for a member of that class */
+consteval std::string scope_prefix_of(meta::info R)
+{
+  const auto scope = meta::parent_of(R);
+  if(meta::is_type(scope))
+  {
+    return spelled_type_name(scope) + "::";
+  }
+  return meta::has_identifier(scope) ? std::string{meta::display_string_of(scope)} + "::"
+                                     : std::string{};
+}
+
 /** @brief @p R's qualified name, an alias left unexpanded
  *
  * `display_string_of` on an alias answers `Qt::Alignment {aka QFlags<...>}`, so
@@ -52,28 +66,7 @@ consteval std::string builtin_type_name_of(meta::info R)
  */
 consteval std::string qualified_name_of(meta::info R)
 {
-  const auto scope = meta::parent_of(R);
-  if(meta::is_namespace(scope) and not meta::has_identifier(scope))
-  {
-    return std::string{meta::identifier_of(R)};
-  }
-  return std::string{meta::display_string_of(scope)} + "::" + std::string{meta::identifier_of(R)};
-}
-
-/** @brief the unqualified name of the class @p R, template arguments included
- *
- * `identifier_of` throws on a template specialization, which has no identifier
- * of its own.
- */
-consteval std::string class_name_of(meta::info R)
-{
-  if(meta::has_identifier(R))
-  {
-    return std::string{meta::identifier_of(R)};
-  }
-  const std::string name{meta::display_string_of(R)};
-  const std::string scope = std::string{meta::display_string_of(meta::parent_of(R))} + "::";
-  return name.starts_with(scope) ? name.substr(scope.size()) : name;
+  return scope_prefix_of(R) + std::string{meta::identifier_of(R)};
 }
 
 /** @brief the alias the `QFlags` specialization @p R is declared as
@@ -107,7 +100,10 @@ consteval std::string flags_alias_name_of(meta::info R)
   return alias == meta::null ? std::string{} : qualified_name_of(alias);
 }
 
-/** @brief @p name with every space gone that does not separate two words */
+/** @brief @p name with every space gone that does not separate two words
+ *
+ * A character literal is copied as it is, ` ` included.
+ */
 consteval std::string without_padding(std::string_view name)
 {
   const auto word = [](char c)
@@ -117,9 +113,17 @@ consteval std::string without_padding(std::string_view name)
   };
 
   std::string kept;
+  bool        quoted = false;
   for(std::size_t i = 0; i < name.size(); ++i)
   {
-    if(name[i] != ' '
+    if(quoted and name[i] == '\\' and i + 1 < name.size())
+    {
+      kept += name[i++];
+      kept += name[i];
+      continue;
+    }
+    quoted = quoted != (name[i] == '\'');
+    if(quoted or name[i] != ' '
        or (not kept.empty() and word(kept.back()) and i + 1 < name.size() and word(name[i + 1])))
     {
       kept += name[i];
@@ -146,32 +150,25 @@ consteval auto written_arguments_of(meta::info R) -> std::vector<meta::info>
   return arguments;
 }
 
-consteval std::string spelled_type_name(meta::info R);
-
-/** @brief @p types spelled by @ref spelled_type_name, comma-separated */
+/** @brief the template @p arguments spelled the way moc does, comma-separated */
 consteval std::string spelled_list(std::vector<meta::info> const& arguments)
 {
   std::string list;
   for(auto a : arguments)
   {
     list += list.empty() ? "" : ",";
-    list += meta::is_type(a) ? spelled_type_name(a)
-                             : without_padding(std::string{meta::display_string_of(a)});
+    list += meta::is_type(a)       ? spelled_type_name(a)
+            : meta::is_template(a) ? qualified_name_of(a)
+                                   : without_padding(std::string{meta::display_string_of(a)});
   }
   return list;
 }
 
-/** @brief the class template @p R is a specialization of, with its scope */
-consteval std::string template_name_of(meta::info R)
+/** @brief the specialization @p R as `box<uint,4>`, its scope left out */
+consteval std::string specialization_name_of(meta::info R)
 {
-  const auto        scope = meta::parent_of(R);
-  const std::string name{meta::identifier_of(meta::template_of(R))};
-  if(meta::is_type(scope))
-  {
-    return spelled_type_name(scope) + "::" + name;
-  }
-  return meta::has_identifier(scope) ? std::string{meta::display_string_of(scope)} + "::" + name
-                                     : name;
+  return std::string{meta::identifier_of(meta::template_of(R))} + "<"
+       + spelled_list(written_arguments_of(R)) + ">";
 }
 
 /** @brief the type @p R spelled with moc's normalization, qualifiers kept
@@ -226,11 +223,12 @@ consteval std::string spelled_type_name(meta::info R)
   }
   if(meta::has_template_arguments(T))
   {
-    return template_name_of(T) + "<" + spelled_list(written_arguments_of(T)) + ">";
+    return scope_prefix_of(T) + specialization_name_of(T);
   }
-  if(meta::is_class_type(T) and meta::has_identifier(T) and meta::is_type(meta::parent_of(T)))
+  if((meta::is_class_type(T) or meta::is_union_type(T) or meta::is_enum_type(T))
+     and meta::has_identifier(T) and meta::is_type(meta::parent_of(T)))
   {
-    return spelled_type_name(meta::parent_of(T)) + "::" + std::string{meta::identifier_of(T)};
+    return qualified_name_of(T);
   }
   return without_padding(displayed);
 }
@@ -243,6 +241,17 @@ consteval std::string spelled_type_name(meta::info R)
 consteval std::string normalized_type_name(meta::info R)
 {
   return spelled_type_name(normalized_type_of(R));
+}
+
+/** @brief the unqualified name of the class @p R, spelled as @ref spelled_type_name does
+ *
+ * `identifier_of` throws on a template specialization, which has no identifier
+ * of its own.
+ */
+consteval std::string class_name_of(meta::info R)
+{
+  return meta::has_identifier(R) ? std::string{meta::identifier_of(R)}
+                                 : specialization_name_of(meta::dealias(R));
 }
 
 /** @brief whether @p R names an enumeration or a `QFlags` specialization */

@@ -151,7 +151,7 @@ template <typename Super> consteval auto published_enums() -> std::vector<enum_e
   std::vector<enum_entry> list;
   for(auto m : meta::members_of(^^Super, meta::access_context::unchecked()))
   {
-    if(is_function(m) or is_nonstatic_data_member(m))
+    if(is_function(m) or is_nonstatic_data_member(m) or is_variable(m))
     {
       check_enum_annotations_of(m);
     }
@@ -434,7 +434,7 @@ template <typename Tag, typename Super> struct meta_strings
       list.push_back(s);
     };
 
-    push(display_string_of(^^Super));
+    push(spelled_type_name(^^Super));
     for(auto const& s : classinfo_strings)
     {
       push(*s);

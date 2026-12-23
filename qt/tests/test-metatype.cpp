@@ -1,3 +1,5 @@
+#include "moc-shapes.hpp"
+
 #include <doctest/doctest.h>
 
 #include <reflex/const_check.hpp>
@@ -72,6 +74,14 @@ template <typename T, int N> struct sized
   };
 };
 
+template <typename T> struct boxes
+{
+};
+
+template <char C> struct lettered
+{
+};
+
 enum class shade
 {
   dark,
@@ -102,6 +112,18 @@ static_assert(qtd::normalized_type_name(^^metatype_test::defaulted_args<int, cha
               == "metatype_test::defaulted_args<int,char>");
 static_assert(qtd::normalized_type_name(^^metatype_test::sized<unsigned, 5>::part<const char*>)
               == "metatype_test::sized<uint,5>::part<const char*>");
+static_assert(qtd::normalized_type_name(^^shape_box<unsigned>::part) == "shape_box<uint>::part");
+static_assert(qtd::normalized_type_name(^^shape_box<unsigned>::mode) == "shape_box<uint>::mode");
+static_assert(qtd::normalized_type_name(^^shape_box<unsigned>::bits) == "shape_box<uint>::bits");
+static_assert(qtd::normalized_type_name(^^QList<shape_box<unsigned>::mode>)
+              == "QList<shape_box<uint>::mode>");
+static_assert(qtd::normalized_type_name(^^shape_of<QList>) == "shape_of<QList>");
+static_assert(qtd::normalized_type_name(^^shape_of<metatype_test::boxes>)
+              == "shape_of<metatype_test::boxes>");
+static_assert(qtd::normalized_type_name(^^metatype_test::lettered<' '>)
+              == "metatype_test::lettered<' '>");
+static_assert(qtd::normalized_type_name(^^std::function<int(unsigned)>)
+              == "std::function<int(uint)>");
 static_assert(qtd::normalized_type_name(^^QList<metatype_test::shade>)
               == "QList<metatype_test::shade>");
 

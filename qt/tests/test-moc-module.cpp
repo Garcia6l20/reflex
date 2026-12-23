@@ -58,14 +58,29 @@ template <typename T, int N> struct [[= qt::publish]] box
 
 template <typename T> struct holder : qt::object<holder<T>>
 {
-  [[= qt::prop{}]] T held{};
+  enum class state
+  {
+    empty,
+    full
+  };
+
+  [[= qt::prop{}]] T     held{};
+  [[= qt::prop{}]] state now = state::empty;
+};
+
+struct heir : qt::object<heir, holder<unsigned>>
+{
+  [[= qt::prop{}]] box<unsigned, 4>        square;
+  [[= qt::prop{}]] holder<unsigned>*       other = nullptr;
+  [[= qt::prop{}]] holder<unsigned>::state then  = holder<unsigned>::state::full;
 };
 } // namespace templated
 
 REFLEX_QT_MODULE(template_types, m)
 {
   m.expose<templated::box<unsigned, 4>>();
-  m.expose<templated::holder<int>>();
+  m.expose<templated::holder<unsigned>>();
+  m.expose<templated::heir>();
 }
 
 struct unpublished_enums : qt::object<unpublished_enums>
@@ -137,16 +152,26 @@ TEST_CASE("a class template instance enters the document under its own name")
   const auto document = moc::metatypes_of<template_types>();
 
   REQUIRE(document.size() == 1);
-  REQUIRE(document.front().classes.size() == 2);
+  REQUIRE(document.front().classes.size() == 3);
 
   auto const& box = document.front().classes.front();
-  CHECK(box.className == "box<unsigned int, 4>");
-  CHECK(box.qualifiedClassName == "templated::box<unsigned int, 4>");
+  CHECK(box.className == "box<uint,4>");
+  CHECK(box.qualifiedClassName == "templated::box<uint,4>");
   CHECK(box.gadget);
   REQUIRE(box.properties.size() == 1);
   CHECK(box.properties.front().type == "uint");
 
-  CHECK(document.front().classes.back().className == "holder<int>");
+  auto const& holder = document.front().classes[1];
+  CHECK(holder.className == "holder<uint>");
+  CHECK(holder.qualifiedClassName == "templated::holder<uint>");
+  CHECK(holder.properties.back().type == "templated::holder<uint>::state");
+
+  auto const& heir = document.front().classes.back();
+  REQUIRE(heir.superClasses.size() == 1);
+  CHECK(heir.superClasses.front().name == holder.qualifiedClassName);
+  CHECK(heir.properties[0].type == box.qualifiedClassName);
+  CHECK(heir.properties[1].type == holder.qualifiedClassName + "*");
+  CHECK(heir.properties[2].type == holder.properties.back().type);
 }
 
 TEST_CASE("an empty module body exposes nothing")

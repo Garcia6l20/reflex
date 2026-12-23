@@ -1,3 +1,5 @@
+#include "moc-shapes.hpp"
+
 #include <doctest/doctest.h>
 
 #include <reflex/const_check.hpp>
@@ -63,11 +65,18 @@ struct speller : reflex::qt::object<speller>
 {
   signal<const char*, QList<unsigned int>> spoke{this};
   signal<int&>                             lent{this};
+  signal<shape_box<unsigned int>::bits>    flagged{this};
+  signal<shape_box<unsigned int>::mode>    moded{this};
 
   [[= slot]] void hear(const char* text, QList<unsigned int> const& numbers)
   {
     heard = QString::fromUtf8(text);
     count = numbers.size();
+  }
+
+  [[= slot]] void onModed(shape_box<unsigned int>::mode mode)
+  {
+    fast = mode == shape_box<unsigned int>::mode::fast;
   }
 
   [[= slot]] void bump(int& value)
@@ -83,6 +92,7 @@ struct speller : reflex::qt::object<speller>
   QString   heard;
   qsizetype count = 0;
   int       seen  = 0;
+  bool      fast  = false;
 };
 
 struct rvalue_slot : reflex::qt::object<rvalue_slot>
@@ -232,6 +242,21 @@ TEST_CASE("string-based connect finds a const pointer and a normalized list")
   s.spoke("hello", QList<unsigned int>{1, 2});
   CHECK(s.heard == "hello");
   CHECK(s.count == 2);
+}
+
+TEST_CASE("string-based lookup finds an enum and a flags alias of a template instance")
+{
+  const QMetaObject& mo = speller::staticMetaObject;
+  CHECK(mo.indexOfSignal(QMetaObject::normalizedSignature("flagged(shape_box<unsigned int>::bits)"))
+        >= 0);
+
+  speller s;
+  REQUIRE(QObject::connect(&s,
+                           SIGNAL(moded( shape_box<unsigned int>::mode )),
+                           &s,
+                           SLOT(onModed(shape_box<unsigned int>::mode))));
+  s.moded(shape_box<unsigned int>::mode::fast);
+  CHECK(s.fast);
 }
 
 TEST_CASE("a reference parameter is published as a value")
