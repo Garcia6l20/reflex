@@ -11,6 +11,8 @@
 #include <QtCore/QThread>
 #include <QtCore/QTimer>
 
+#include <type_traits>
+
 using namespace reflex::qt;
 
 struct payload
@@ -114,6 +116,26 @@ struct rvalue_signal : reflex::qt::object<rvalue_signal>
   signal<int&&> taken{this};
 };
 
+struct no_signal : reflex::qt::object<no_signal>
+{
+};
+
+struct one_signal : reflex::qt::object<one_signal>
+{
+  signal<> only{this};
+};
+
+struct two_signals : reflex::qt::object<two_signals>
+{
+  signal<> left{this};
+  signal<> right{this};
+};
+
+static_assert(sizeof(one_signal) == sizeof(no_signal) + sizeof(void*),
+              "a signal costs one pointer");
+static_assert(sizeof(two_signals) == sizeof(no_signal) + 2 * sizeof(void*));
+static_assert(not std::is_default_constructible_v<decltype(one_signal::only)>);
+
 struct spread : reflex::qt::object<spread>
 {
   signal<int, defaulted<int>, defaulted<int>> three{this, 20, 30};
@@ -157,6 +179,23 @@ TEST_CASE("new-style connect, reflex signal to reflex slot")
   CHECK(receiver.pairs == 2);
   CHECK(receiver.last_a == 9);
   CHECK(receiver.last_b == 42);
+}
+
+TEST_CASE("two empty signals next to each other emit separately")
+{
+  two_signals s;
+  int         left  = 0;
+  int         right = 0;
+  QObject::connect(&s, &two_signals::left, [&left] { ++left; });
+  QObject::connect(&s, &two_signals::right, [&right] { ++right; });
+
+  s.left();
+  CHECK(left == 1);
+  CHECK(right == 0);
+
+  s.right();
+  CHECK(left == 1);
+  CHECK(right == 1);
 }
 
 TEST_CASE("a signal with two defaults fills them from the right end")
