@@ -7,9 +7,15 @@
 #include <reflex/qt/detail/metatype.hpp>
 #include <reflex/utils.hpp>
 
+#include <QtCore/qanystringview.h>
+#include <QtCore/qbytearrayview.h>
+#include <QtCore/qlatin1stringview.h>
+#include <QtCore/qstringview.h>
 #include <QtCore/qttypetraits.h>
+#include <QtCore/qutf8stringview.h>
 
 #include <algorithm>
+#include <concepts>
 #include <cstddef>
 #include <ranges>
 #include <string>
@@ -138,7 +144,7 @@ template <meta::info Property> struct setter_t
  * The setter replaces the assignment. The property is read before and after it,
  * and the listener and the notify signal run when the two differ. They run on
  * every write when there is nothing to compare: a property declared
- * `.read = false`, or a type without `operator==`. A setter that applies the
+ * `.read = false`, a type without `operator==`, or a view. A setter that applies the
  * value later notifies by itself, with `propertyChanged<"p1">(value)`.
  *
  * ```cpp
@@ -1193,6 +1199,16 @@ template <typename Super, meta::info Property> void notify_change(auto& self)
  */
 template <typename T> constexpr bool comparable = QTypeTraits::has_operator_equal_v<T>;
 
+/** @brief whether a @p T refers to storage it does not own
+ *
+ * The setter may free what a copy taken before it points at. Qt's string views
+ * answer `false` to `std::ranges::view`.
+ */
+template <typename T>
+constexpr bool is_view = std::ranges::view<T> or std::same_as<T, QStringView>
+                      or std::same_as<T, QByteArrayView> or std::same_as<T, QAnyStringView>
+                      or std::same_as<T, QLatin1StringView> or std::same_as<T, QUtf8StringView>;
+
 /** @brief Runs @p change, a member function of @p Super's, and notifies what it did to @p Property.
  *
  * The property is read before and after. Without a listener or a notify signal
@@ -1210,7 +1226,8 @@ template <typename Super, meta::info Property> void notify_after(auto& self, aut
   {
     change();
   }
-  else if constexpr(comparable<property_type> and property_spec_of(Property).read)
+  else if constexpr(comparable<property_type> and not is_view<property_type>
+                    and property_spec_of(Property).read)
   {
     const property_type before = read_property<Super, Property>(self);
     change();
