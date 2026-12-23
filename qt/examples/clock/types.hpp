@@ -94,13 +94,13 @@ public:
   /** @brief Starts ticking every @p period_ms milliseconds. */
   [[= qt::invocable]] void start(int period_ms)
   {
-    startTimer<^^tick>(period_ms);
+    ticker.start(period_ms);
   }
 
   /** @brief Stops the clock. */
   [[= qt::invocable]] void stop()
   {
-    killTimer<^^tick>();
+    ticker.stop();
   }
 
   /** @brief Rewinds to the start of @ref run. */
@@ -163,7 +163,7 @@ private:
     }
   }
 
-  qt::timer<^^tick> ticker{};
+  qt::timer<^^tick> ticker{this};
   QString           note_{};
   int               observed_ = 0;
 };

@@ -6,8 +6,11 @@
 #include <QtCore/QCoreApplication>
 #include <QtCore/QDeadlineTimer>
 #include <QtCore/QObject>
+#include <QtCore/QThread>
 
 #include <chrono>
+#include <thread>
+#include <type_traits>
 
 using namespace reflex::qt;
 
@@ -39,14 +42,17 @@ struct ticker : reflex::qt::object<ticker>
     ++tocks;
   }
 
-  timer<^^tick> tick_timer;
-  timer<^^tock> tock_timer;
+  timer<^^tick> tick_timer{this};
+  timer<^^tock> tock_timer{this};
 
   int ticks = 0;
   int tocks = 0;
 };
 
-static_assert(sizeof(decltype(ticker::tick_timer)) == sizeof(int), "a timer costs one int");
+static_assert(sizeof(decltype(ticker::tick_timer)) == 2 * sizeof(void*));
+static_assert(not std::is_default_constructible_v<decltype(ticker::tick_timer)>);
+static_assert(not std::is_copy_constructible_v<decltype(ticker::tick_timer)>);
+static_assert(not std::is_move_constructible_v<decltype(ticker::tick_timer)>);
 
 struct base_ticker : reflex::qt::object<base_ticker>
 {
@@ -55,13 +61,51 @@ struct base_ticker : reflex::qt::object<base_ticker>
     ++beats;
   }
 
-  timer<^^beat> beat_timer;
+  timer<^^beat> beat_timer{this};
 
   int beats = 0;
 };
 
 struct derived_ticker : reflex::qt::object<derived_ticker, base_ticker>
 {};
+
+struct self_driven : reflex::qt::object<self_driven>
+{
+  void once()
+  {
+    ++fired;
+    once_timer.stop();
+  }
+
+  void slower()
+  {
+    ++rounds;
+    if(rounds == 1)
+    {
+      slower_timer.start(2ms);
+      return;
+    }
+    slower_timer.stop();
+  }
+
+  void stepped(int by = 3)
+  {
+    steps += by;
+  }
+
+  timer<^^once>    once_timer{this};
+  timer<^^slower>  slower_timer{this};
+  timer<^^stepped> stepped_timer{this};
+
+  int fired  = 0;
+  int rounds = 0;
+  int steps  = 0;
+};
+
+struct wants_an_argument
+{
+  void tick(int) {}
+};
 
 struct elsewhere
 {
@@ -70,15 +114,15 @@ struct elsewhere
 
 struct foreign_handler
 {
-  reflex::qt::timer<^^elsewhere::ping> t;
+  reflex::qt::timer<^^elsewhere::ping> t{this};
 };
 
 struct duplicate_handlers
 {
   void beep() {}
 
-  reflex::qt::timer<^^beep> a;
-  reflex::qt::timer<^^beep> b;
+  reflex::qt::timer<^^beep> a{this};
+  reflex::qt::timer<^^beep> b{this};
 };
 
 namespace timer_meta = reflex::qt::detail;
@@ -96,8 +140,9 @@ TEST_CASE("a timer a class cannot dispatch is rejected at compile time")
     REFLEX_CONSTEVAL_NOTHROW(timer_meta::check_timer_handler(^^ticker::tick));
     REFLEX_CONSTEVAL_NOTHROW(timer_meta::validate_timers(^^ticker));
     REFLEX_CONSTEVAL_NOTHROW(timer_meta::validate_timers(^^derived_ticker));
+    REFLEX_CONSTEVAL_NOTHROW(timer_meta::check_timer_handler(^^self_driven::stepped));
     REFLEX_CONSTEVAL_NOTHROW(
-        timer_meta::required_timer_member_of(^^derived_ticker, ^^base_ticker::beat));
+        timer_meta::check_timer_owner(^^derived_ticker, ^^base_ticker::beat));
 
     REFLEX_CONSTEVAL_THROWS_WITH("a timer names a non-static member function, but int is not one",
                                  timer_meta::check_timer_handler(^^int));
@@ -110,9 +155,12 @@ TEST_CASE("a timer a class cannot dispatch is rejected at compile time")
     REFLEX_CONSTEVAL_THROWS_WITH("the timers a and b both name void duplicate_handlers::beep(); "
                                  "declare one timer per handler",
                                  timer_meta::validate_timers(^^duplicate_handlers));
-    REFLEX_CONSTEVAL_THROWS_WITH("no timer member of ticker declares void elsewhere::ping(); add "
-                                 "a timer<^^handler> data member",
-                                 timer_meta::required_timer_member_of(^^ticker, ^^elsewhere::ping));
+    REFLEX_CONSTEVAL_THROWS_WITH("a timer calls its handler with no argument, and void "
+                                 "wants_an_argument::tick(int) requires one",
+                                 timer_meta::check_timer_handler(^^wants_an_argument::tick));
+    REFLEX_CONSTEVAL_THROWS_WITH("a timer for void ticker::tick() is owned by a base_ticker, which "
+                                 "declares no such timer and would never fire it; write {this}",
+                                 timer_meta::check_timer_owner(^^base_ticker, ^^ticker::tick));
   }
 }
 
@@ -147,42 +195,39 @@ template <typename Predicate> bool spin_until(Predicate done, std::chrono::milli
 }
 }
 
-TEST_CASE("a timer event fires and stops firing once killed")
+TEST_CASE("a timer fires and stops firing once stopped")
 {
   application();
 
   ticker t;
   CHECK_FALSE(t.tick_timer.isActive());
+  CHECK_FALSE(t.tick_timer.stop());
 
-  const int id = t.startTimer<^^ticker::tick>(1);
-  CHECK(id != 0);
-  CHECK(t.tick_timer.id() == id);
+  REQUIRE(t.tick_timer.start(1ms));
   CHECK(t.tick_timer.isActive());
 
   REQUIRE(spin_until([&t] { return t.ticks > 0; }, 2s));
   CHECK(t.tocks == 0);
 
-  CHECK(t.killTimer<^^ticker::tick>());
+  CHECK(t.tick_timer.stop());
   CHECK_FALSE(t.tick_timer.isActive());
-  CHECK(t.tick_timer.id() == 0);
+  CHECK_FALSE(t.tick_timer.stop());
 
   const int seen = t.ticks;
   CHECK_FALSE(spin_until([&t, seen] { return t.ticks > seen; }, 100ms));
   CHECK(t.ticks == seen);
 }
 
-TEST_CASE("two timer events on one class fire independently")
+TEST_CASE("two timers on one class fire independently")
 {
   application();
 
   ticker t;
-  CHECK(t.startTimer<^^ticker::tick>(1) != 0);
-  CHECK(t.startTimer<^^ticker::tock>(1) != 0);
-  CHECK(t.tick_timer.id() != t.tock_timer.id());
-
+  REQUIRE(t.tick_timer.start(1));
+  REQUIRE(t.tock_timer.start(1));
   REQUIRE(spin_until([&t] { return t.ticks > 0 and t.tocks > 0; }, 2s));
 
-  CHECK(t.killTimer<^^ticker::tick>());
+  CHECK(t.tick_timer.stop());
   const int ticks = t.ticks;
   const int tocks = t.tocks;
 
@@ -190,18 +235,36 @@ TEST_CASE("two timer events on one class fire independently")
   CHECK(t.ticks == ticks);
 }
 
-TEST_CASE("starting a running timer reports through the return value")
+TEST_CASE("starting a running timer replaces its interval")
 {
   application();
 
-  ticker    t;
-  const int id = t.startTimer<^^ticker::tick>(1000);
-  CHECK(id != 0);
-  CHECK(t.startTimer<^^ticker::tick>(1000) == 0);
-  CHECK(t.tick_timer.id() == id);
+  ticker t;
+  REQUIRE(t.tick_timer.start(1h));
+  REQUIRE(t.tick_timer.start(1ms));
+  CHECK(spin_until([&t] { return t.ticks > 0; }, 2s));
 
-  CHECK(t.killTimer<^^ticker::tick>());
-  CHECK_FALSE(t.killTimer<^^ticker::tick>());
+  REQUIRE(t.tick_timer.start(1h));
+  const int seen = t.ticks;
+  CHECK_FALSE(spin_until([&t, seen] { return t.ticks > seen; }, 50ms));
+  CHECK(t.tick_timer.isActive());
+}
+
+TEST_CASE("a handler stops and restarts its own timer")
+{
+  application();
+
+  self_driven d;
+  REQUIRE(d.once_timer.start(1ms));
+  REQUIRE(d.slower_timer.start(1ms));
+  REQUIRE(d.stepped_timer.start(1ms));
+
+  REQUIRE(spin_until([&d] { return d.fired > 0 and d.rounds > 1 and d.steps > 0; }, 2s));
+  CHECK_FALSE(d.once_timer.isActive());
+  CHECK_FALSE(d.slower_timer.isActive());
+  CHECK(d.steps % 3 == 0);
+
+  CHECK_FALSE(spin_until([&d] { return d.fired > 1 or d.rounds > 2; }, 50ms));
 }
 
 TEST_CASE("a derived object drives a timer its base declares")
@@ -209,24 +272,59 @@ TEST_CASE("a derived object drives a timer its base declares")
   application();
 
   derived_ticker t;
-  CHECK(t.startTimer<^^base_ticker::beat>(1) != 0);
-  CHECK(t.beat_timer.isActive());
-
+  REQUIRE(t.beat_timer.start(1ms));
   REQUIRE(spin_until([&t] { return t.beats > 0; }, 2s));
-
-  CHECK(t.killTimer<^^base_ticker::beat>());
+  CHECK(t.beat_timer.stop());
 }
 
-TEST_CASE("the inherited startTimer and killTimer overloads still resolve")
+TEST_CASE("a timer Qt refuses to start is inactive")
+{
+  bool        started = true;
+  bool        active  = true;
+  std::thread bare(
+      [&]
+      {
+        ticker t;
+        started = t.tick_timer.start(1ms);
+        active  = t.tick_timer.isActive();
+      });
+  bare.join();
+  CHECK_FALSE(started);
+  CHECK_FALSE(active);
+}
+
+TEST_CASE("a call from another thread leaves the timer alone")
+{
+  application();
+
+  ticker t;
+  REQUIRE(t.tick_timer.start(1ms));
+
+  bool        stopped   = true;
+  bool        restarted = true;
+  std::thread other(
+      [&]
+      {
+        stopped   = t.tick_timer.stop();
+        restarted = t.tick_timer.start(1h);
+      });
+  other.join();
+  CHECK_FALSE(stopped);
+  CHECK_FALSE(restarted);
+  CHECK(t.tick_timer.isActive());
+
+  CHECK(spin_until([&t] { return t.ticks > 0; }, 2s));
+  CHECK(t.tick_timer.stop());
+}
+
+TEST_CASE("QObject's own startTimer and killTimer stay reachable")
 {
   application();
 
   ticker    t;
   const int id = t.startTimer(1000);
   CHECK(id != 0);
-  CHECK(t.startTimer<^^ticker::tick>(1000) != 0);
-  CHECK(t.tick_timer.id() != id);
-
+  REQUIRE(t.tick_timer.start(1h));
   t.killTimer(id);
-  CHECK(t.killTimer<^^ticker::tick>());
+  CHECK(t.tick_timer.isActive());
 }
