@@ -111,6 +111,11 @@ struct constant_alone : reflex::qt::object<constant_alone>
   [[= prop{}]] int                 open  = 0;
 };
 
+struct constant_only : reflex::qt::object<constant_only>
+{
+  [[= prop{.constant = true}]] int fixed = 3;
+};
+
 struct immutable : reflex::qt::object<immutable>
 {
   [[= prop{}]] const int                 bare    = 3;
@@ -357,6 +362,19 @@ struct observed : reflex::qt::object<observed>
   }
 };
 
+struct empty_value
+{
+  bool operator==(empty_value const&) const = default;
+};
+
+struct harmless_overlap : reflex::qt::object<harmless_overlap>
+{
+  [[no_unique_address]] empty_value                       first;
+  [[no_unique_address]] empty_value                       second;
+  [[no_unique_address]] [[= prop{.notify = false}]] empty_value third;
+  [[= prop{}]] int                                        x = 5;
+};
+
 struct mixed : reflex::qt::object<mixed>
 {
   signal<int> sig{this};
@@ -577,6 +595,30 @@ struct rvalue_qualified : reflex::qt::object<rvalue_qualified>
 struct neither_readable_nor_writable : reflex::qt::object<neither_readable_nor_writable>
 {
   [[= prop{.read = false, .write = false}]] int p1 = 0;
+};
+
+struct overlapping : reflex::qt::object<overlapping>
+{
+  [[no_unique_address]] [[= prop{}]] empty_value e1;
+  [[no_unique_address]] [[= prop{}]] empty_value e2;
+  [[= prop{}]] int                               x = 5;
+};
+
+struct overlapping_signal : reflex::qt::object<overlapping_signal>
+{
+  friend reflex::qt::access<overlapping_signal>;
+
+private:
+  [[no_unique_address]] [[= prop{}]] empty_value e1;
+  [[no_unique_address]] [[= prop{}]] empty_value e2;
+  signal<QString>                                named{this};
+};
+
+struct overlapping_plain : reflex::qt::object<overlapping_plain>
+{
+  [[no_unique_address]] [[= prop{}]] empty_value e1;
+  [[no_unique_address]] empty_value              plain;
+  [[= prop{}]] int                               x = 5;
 };
 
 struct setter_on_const : reflex::qt::object<setter_on_const>
@@ -966,8 +1008,34 @@ TEST_CASE("connect refuses a member whose notifier does not carry the value")
                                  qtd::check_observable(^^observed, ^^unsigned));
     REFLEX_CONSTEVAL_THROWS_WITH("observed has no writable property of type long int for set()",
                                  qtd::check_settable(^^observed, ^^long));
+    REFLEX_CONSTEVAL_THROWS_WITH("constant_only has no notifying property of type int, and fixed "
+                                 "is constant: it never changes and has no notify signal",
+                                 qtd::check_observable(^^constant_only, ^^int));
+    REFLEX_CONSTEVAL_THROWS_WITH("set() was called on a const observed; a property is written "
+                                 "through a non-const object",
+                                 qtd::check_mutable(^^observed, true));
     REFLEX_CONSTEVAL_THROWS_WITH("immutable has no writable property of type const int for set()",
                                  qtd::check_settable(^^immutable, ^^const int));
+  }
+}
+
+TEST_CASE("two members connect cannot tell apart are rejected by name")
+{
+  CHECK(harmless_overlap::staticMetaObject.indexOfProperty("x") >= 0);
+
+  consteval
+  {
+    REFLEX_CONSTEVAL_NOTHROW(qtd::check_offsets(^^observed));
+    REFLEX_CONSTEVAL_NOTHROW(qtd::check_offsets(^^harmless_overlap));
+    REFLEX_CONSTEVAL_THROWS_WITH("bad::overlapping::e2 and bad::overlapping::x share an address, "
+                                 "which connect cannot tell apart; drop [[no_unique_address]]",
+                                 qtd::check_offsets(^^bad::overlapping));
+    REFLEX_CONSTEVAL_THROWS_WITH(
+        "bad::overlapping_signal::e2 and bad::overlapping_signal::named share an address",
+        qtd::check_offsets(^^bad::overlapping_signal));
+    REFLEX_CONSTEVAL_THROWS_WITH(
+        "bad::overlapping_plain::x and bad::overlapping_plain::plain share an address",
+        qtd::check_offsets(^^bad::overlapping_plain));
   }
 }
 
@@ -1019,7 +1087,8 @@ TEST_CASE("set on a member that is not a property is fatal and says so")
   REQUIRE(WIFEXITED(status));
   CHECK(WEXITSTATUS(status) == 3);
   CHECK(text
-        == "reflex.qt: set() on observed was given a member that is not a writable property");
+        == "reflex.qt: set() on observed was given a member that is not a writable property of this "
+           "object");
 }
 
 TEST_CASE("a write that changes nothing notifies nothing")
