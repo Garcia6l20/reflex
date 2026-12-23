@@ -177,6 +177,10 @@ public:
   static constexpr std::size_t default_count  = std::tuple_size_v<defaults_type>;
   static constexpr std::size_t required_count = argument_count - default_count;
 
+  /** @brief Deleted, since a signal emits through the object that owns it. */
+  signal_decl() = delete("a signal is constructed with its owner: write signal<...> name{this}, "
+                         "followed by one value per defaulted<> argument");
+
   template <typename... Defaults>
     requires(sizeof...(Defaults) == default_count)
   constexpr signal_decl(ObjectT* owner, Defaults... defaults) noexcept
@@ -218,8 +222,8 @@ private:
     std::apply([this](auto const&... a) { owner_->trigger(this, a...); }, full);
   }
 
-  ObjectT*      owner_ = nullptr;
-  defaults_type defaults_;
+  ObjectT*                            owner_ = nullptr;
+  [[no_unique_address]] defaults_type defaults_;
 };
 
 /** @brief the function whose parameters spell @p R's published signature
