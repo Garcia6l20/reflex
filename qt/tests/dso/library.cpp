@@ -19,6 +19,11 @@ int level_seen_by_library(QVariant const& boxed)
   return mo->property(mo->indexOfProperty("level")).readOnGadget(boxed.constData()).toInt();
 }
 
+const QMetaObject* reading_metaobject()
+{
+  return &qt::meta_object_of<reading>();
+}
+
 QObject* make_counter()
 {
   return new counter;

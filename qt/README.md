@@ -871,7 +871,10 @@ protected visibility it means `visibility("protected")`, which binds the library
 copy. The cast then answers null, even in a build with default visibility that works with no
 attribute at all.
 
-This holds for GCC on Linux. Windows is not supported.
+A struct published with `qt::publish` takes the same attribute, next to the annotation:
+`struct [[= qt::publish]] __attribute__((visibility("default"))) vec2`.
+
+Only GCC on Linux was tried. Windows is not supported.
 
 ---
 
