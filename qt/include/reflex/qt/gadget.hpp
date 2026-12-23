@@ -35,8 +35,12 @@ namespace reflex::qt
  * No `Q_GADGET` macro is written and moc never runs: `staticMetaObject` is
  * built from reflection over @p Super, and the `QtPrivate::IsGadgetHelper`
  * specializations below tell Qt to accept @p Super as a gadget.
+ *
+ * The visibility attribute exports nothing by itself. An instantiation is never
+ * more visible than its argument, so `staticMetaObject` leaves a shared library
+ * built with `-fvisibility=hidden` only when @p Super does.
  */
-template <typename Super> class gadget
+template <typename Super> class __attribute__((visibility("default"))) gadget
 {
 public:
   static inline const QMetaObject staticMetaObject = detail::gadget_impl<Super>::metaObject();

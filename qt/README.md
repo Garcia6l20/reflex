@@ -773,6 +773,33 @@ error: ... 'what()': 'reflex.qt cannot reach controller::onThing:
 
 ---
 
+## Shared libraries
+
+`qobject_cast` compares the address of `staticMetaObject`, which reflex.qt defines in
+every binary that uses the class. The dynamic linker makes them one, unless the class is
+hidden. A class that crosses a library boundary in a build with `-fvisibility=hidden`
+therefore carries the attribute, in the one header both sides include:
+
+```cpp
+struct __attribute__((visibility("default"))) counter : qt::object<counter>
+{
+  [[= qt::prop{}]] int value = 0;
+};
+```
+
+Without it the build links, signals still connect and fire, and `qobject_cast` answers null.
+moc defines `staticMetaObject` once, in the library, so the same mistake there is usually a
+link error.
+
+**Do not use `Q_DECL_EXPORT`**, nor a macro that expands to it. Where Qt is built with
+protected visibility it means `visibility("protected")`, which binds the library to its own
+copy. The cast then answers null, even in a build with default visibility that works with no
+attribute at all.
+
+This holds for GCC on Linux. Windows is not supported.
+
+---
+
 ## Class infos
 
 `[[= qt::classinfo{key, value}]]` on the class becomes a `Q_CLASSINFO` entry, one
