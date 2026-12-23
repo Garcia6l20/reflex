@@ -457,6 +457,76 @@ struct settled : reflex::qt::object<settled>
   mutable int quiet_reads = 0;
 };
 
+struct listening : reflex::qt::object<listening>
+{
+  [[= prop{}]] int              level  = 0;
+  [[= prop{}]] int              capped = 0;
+  [[= prop{}]] QString          text;
+  [[= prop{.read = false}]] int sink = 0;
+  [[= prop{}]] int              stepped = 0;
+
+  [[= listener<^^level>]] void onLevel(int value)
+  {
+    levels.push_back(value);
+  }
+
+  [[= setter<^^capped>]] void setCapped(int value)
+  {
+    capped = value > 10 ? 10 : value;
+  }
+
+  [[= listener<^^capped>]] void onCapped(double value)
+  {
+    last = value;
+  }
+
+  [[= listener<^^text>]] void onText(QStringView value)
+  {
+    heard = value.toString();
+  }
+
+  [[= listener<^^sink>]] void onSink(int value = -1)
+  {
+    sunk = value;
+  }
+
+  [[= listener<^^stepped>]] void onStepped(int value = 1)
+  {
+    steps += value;
+  }
+
+  QList<int> levels;
+  double     last = 0;
+  QString    heard;
+  int        sunk  = 0;
+  int        steps = 0;
+};
+
+struct[[= reflex::qt::naming::qt_style]] ported_listener : reflex::qt::object<ported_listener>
+{
+  [[= prop{}]] int value = 0;
+  [[= prop{}]] int both  = 0;
+
+  [[= slot]] void onValueChanged(int next)
+  {
+    seen = next;
+  }
+
+  void onBothChanged()
+  {
+    bare = true;
+  }
+
+  void onBothChanged(int next)
+  {
+    given = next;
+  }
+
+  int  seen  = 0;
+  int  given = 0;
+  bool bare  = false;
+};
+
 struct viewing : reflex::qt::object<viewing>
 {
   std::string store = "initial text of the length that takes the heap";
@@ -850,7 +920,23 @@ struct[[= reflex::qt::naming::qt_style]] listener_with_argument
 {
   [[= prop{}]] int p1 = 0;
 
-  void onP1Changed(int)
+  void onP1Changed(QObject*)
+  {}
+};
+
+struct listener_of_another_type : reflex::qt::object<listener_of_another_type>
+{
+  [[= prop{}]] int p1 = 0;
+
+  [[= listener<^^p1>]] void onP1(QObject*)
+  {}
+};
+
+struct listener_without_a_value : reflex::qt::object<listener_without_a_value>
+{
+  [[= prop{.read = false}]] int p1 = 0;
+
+  [[= listener<^^p1>]] void onP1(int)
   {}
 };
 
@@ -1187,6 +1273,11 @@ TEST_CASE("a conventional accessor that cannot be called is rejected by name")
                                  qtd::validate_properties(^^bad::annotated_read_only));
     REFLEX_CONSTEVAL_THROWS_WITH("the property p1 of listener_with_argument has no usable listener",
                                  qtd::validate_properties(^^bad::listener_with_argument));
+    REFLEX_CONSTEVAL_THROWS_WITH("the listener onP1 must be callable with no argument or with one "
+                                 "int, the value of p1",
+                                 qtd::validate_properties(^^bad::listener_of_another_type));
+    REFLEX_CONSTEVAL_THROWS_WITH("the listener onP1 must be callable with no argument",
+                                 qtd::validate_properties(^^bad::listener_without_a_value));
     REFLEX_CONSTEVAL_THROWS_WITH("the property p1 of tied_setters has several setters that fit "
                                  "equally: void bad::tied_setters::setP1(long int), void "
                                  "bad::tied_setters::setP1(short int); annotate the one to use",
@@ -2117,6 +2208,37 @@ TEST_CASE("a property target names what it cannot do")
             })
         == "reflex.qt: set() on observed was given a member that is not a writable property of "
            "this object");
+}
+
+TEST_CASE("a listener takes the value a read answers after the change")
+{
+  listening l;
+  l.set(l.level, 4);
+  l.set(l.level, 4);
+  CHECK(l.levels == QList<int>{4});
+
+  l.set(l.capped, 40);
+  CHECK(l.last == 10.0);
+  l.set(l.text, "typed");
+  CHECK(l.heard == "typed");
+  l.set(l.stepped, 5);
+  CHECK(l.steps == 5);
+
+  l.set(l.sink, 7);
+  CHECK(l.sunk == -1);
+}
+
+TEST_CASE("the convention finds a listener taking the value, and prefers it")
+{
+  ported_listener p;
+  p.set(p.value, 3);
+  CHECK(p.seen == 3);
+  REQUIRE(QMetaObject::invokeMethod(&p, "onValueChanged", Q_ARG(int, 9)));
+  CHECK(p.seen == 9);
+
+  p.set(p.both, 6);
+  CHECK(p.given == 6);
+  CHECK_FALSE(p.bare);
 }
 
 TEST_CASE("a write that changes nothing notifies nothing")

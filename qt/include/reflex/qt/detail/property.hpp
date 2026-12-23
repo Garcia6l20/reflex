@@ -176,11 +176,11 @@ template <meta::info Property> struct listener_t
 
 /** @brief marks a member function as the change handler of @p Property
  *
- * Called by `set` and `setProperty` after the write and before the notify signal, and
- * not at all when the write changed nothing.
+ * Called after a write or a reset that changed the value, before the notify
+ * signal. It may take the value, which is read after the change.
  *
  * ```cpp
- * [[= listener<^^p1>]] void onP1Changed() { std::println("p1 = {}", p1); }
+ * [[= listener<^^p1>]] void onP1Changed(int value) { std::println("p1 = {}", value); }
  * ```
  */
 template <meta::info Property> inline constexpr listener_t<Property> listener{};
@@ -582,6 +582,24 @@ consteval bool converts_between(meta::info from, meta::info to)
              and meta::is_integral_type(meta::remove_cvref(to)));
 }
 
+/** @brief whether the listener @p fn is passed the value of a property of type @p type
+ *
+ * @p type is `meta::null` for a write-only property, which has none to pass.
+ */
+consteval bool listens_to_value(meta::info fn, meta::info type)
+{
+  return type != meta::null and callable_with(fn, 1)
+     and converts_between(meta::add_lvalue_reference(type), meta::parameter_types_of(fn).front());
+}
+
+/** @brief the type of @p Property as its @p Accessor meets it, see @ref listens_to_value */
+template <meta::info Accessor> consteval auto met_type_of(meta::info Property) -> meta::info
+{
+  return Accessor == ^^listener_t and not property_spec_of(Property).read
+             ? meta::null
+             : property_type_of(Property);
+}
+
 /** @brief whether @p fn can act as the @p Accessor of a property of type @p type
  *
  * The question is whether the metacall's own call compiles: a getter's result
@@ -601,13 +619,20 @@ template <meta::info Accessor> consteval bool usable_as(meta::info fn, meta::inf
        and converts_between(meta::add_lvalue_reference(type),
                             meta::parameter_types_of(fn).front());
   }
+  else if constexpr(Accessor == ^^listener_t)
+  {
+    return callable_with(fn, 0) or listens_to_value(fn, type);
+  }
   else
   {
     return callable_with(fn, 0);
   }
 }
 
-/** @brief how well a usable @p fn fits, the exact type counting before `const` */
+/** @brief how well a usable @p fn fits, the exact type counting before `const`
+ *
+ * A listener taking the value counts before one that does not.
+ */
 template <meta::info Accessor> consteval int fitness_of(meta::info fn, meta::info type)
 {
   bool exact = true;
@@ -618,6 +643,14 @@ template <meta::info Accessor> consteval int fitness_of(meta::info fn, meta::inf
   else if constexpr(Accessor == ^^setter_t)
   {
     exact = dealias(meta::remove_cvref(meta::parameter_types_of(fn).front())) == dealias(type);
+  }
+  else if constexpr(Accessor == ^^listener_t)
+  {
+    if(listens_to_value(fn, type))
+    {
+      const auto taken = dealias(meta::remove_cvref(meta::parameter_types_of(fn).front()));
+      return 4 + (taken == dealias(type) ? 2 : 0) + (meta::is_const(fn) ? 1 : 0);
+    }
   }
   return (exact ? 2 : 0) + (meta::is_const(fn) ? 1 : 0);
 }
@@ -755,7 +788,7 @@ consteval auto find_accessor(meta::info Super, meta::info Property) -> meta::inf
     return found;
   }
   const auto best = best_accessors_among<Accessor>(
-      conventional_candidates_for<Accessor>(Super, Property), property_type_of(Property));
+      conventional_candidates_for<Accessor>(Super, Property), met_type_of<Accessor>(Property));
   return best.size() == 1 ? best.front() : meta::null;
 }
 
@@ -790,7 +823,7 @@ consteval void check_conventional_accessor(meta::info Super, meta::info Property
   }
 
   const auto        type = property_type_of(Property);
-  const auto        best = best_accessors_among<Accessor>(candidates, type);
+  const auto        best = best_accessors_among<Accessor>(candidates, met_type_of<Accessor>(Property));
   if(best.size() == 1)
   {
     return;
@@ -815,6 +848,10 @@ consteval void check_conventional_accessor(meta::info Super, meta::info Property
   else if constexpr(Accessor == ^^setter_t)
   {
     expected = "callable with one " + type_name + " lvalue without dropping a fraction";
+  }
+  else if constexpr(Accessor == ^^listener_t)
+  {
+    expected += " or with one " + type_name;
   }
 
   REFLEX_META_CHECK(not best.empty(),
@@ -893,8 +930,10 @@ template <meta::info Accessor> consteval void check_accessors_of(meta::info Supe
     }
     else
     {
-      REFLEX_META_CHECK(
-          callable_with(fn, 0), "the " + named + " must be callable with no argument", fn);
+      REFLEX_META_CHECK(usable_as<Accessor>(fn, met_type_of<Accessor>(p)),
+                        "the " + named + " must be callable with no argument or with one "
+                            + type_name + ", the value of " + std::string{identifier_of(p)},
+                        fn);
       REFLEX_META_CHECK(property_spec_of(p).notify,
                         "the " + named + " needs " + std::string{identifier_of(p)}
                             + " to notify; drop its .notify = false",
@@ -1376,7 +1415,15 @@ template <typename Super, meta::info Property> void notify_change(auto& self)
   static constexpr auto handler = accessor_for<^^listener_t>(^^Super, Property);
   if constexpr(handler != meta::null)
   {
-    qt::access<Super>::template call<handler>(self);
+    if constexpr(listens_to_value(handler, met_type_of<^^listener_t>(Property)))
+    {
+      auto value = read_property<Super, Property>(self);
+      qt::access<Super>::template call<handler>(self, value);
+    }
+    else
+    {
+      qt::access<Super>::template call<handler>(self);
+    }
   }
   if constexpr(meta::is_subclass_of(^^Super, ^^qt::object, meta::access_context::unchecked())
                and property_spec_of(Property).notifying())
