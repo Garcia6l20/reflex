@@ -205,6 +205,10 @@ private:
   {
   }
 
+  /** @brief The argument @p I, an omitted one as a copy of its default.
+   *
+   * A slot may delete the object holding this signal, and the default with it.
+   */
   template <std::size_t I, typename... CallArgs>
   constexpr decltype(auto) argument_at(CallArgs&&... args) const
   {
@@ -214,7 +218,7 @@ private:
     }
     else
     {
-      return std::get<I - required_count>(defaults_);
+      return auto(std::get<I - required_count>(defaults_));
     }
   }
 
