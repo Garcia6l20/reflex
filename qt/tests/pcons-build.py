@@ -73,6 +73,9 @@ def engine_module():
 
 engine_types = engine_module() if qt_qml else None
 
+# Half of GCC's default, so test-large.cpp fails before a user's class does.
+ops_limits = {"large": 16777216}
+
 for src in sorted(current_dir.glob("test-*.cpp")):
     test_name = src.stem.removeprefix("test-")
     libs = [qt_lib]
@@ -91,6 +94,10 @@ for src in sorted(current_dir.glob("test-*.cpp")):
             continue
         sources.append(moc_mirror)
     test = add_test(test_name, sources, libs, group="qt")
+    if test_name in ops_limits:
+        test.private.compile_flags.append(
+            f"-fconstexpr-ops-limit={ops_limits[test_name]}"
+        )
     print(f"-- Test added: {test.name}")
 
 

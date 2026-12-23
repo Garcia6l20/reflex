@@ -17,6 +17,7 @@
 #include <algorithm>
 #include <concepts>
 #include <cstddef>
+#include <initializer_list>
 #include <ranges>
 #include <string>
 #include <string_view>
@@ -220,6 +221,72 @@ consteval auto property_type_of(meta::info Property) -> meta::info
   return meta::remove_cv(type_of(Property));
 }
 
+/** @brief a constant array a variable template can hold and `extract` can read back */
+template <typename T> struct constant_list
+{
+  T const*    first = nullptr;
+  std::size_t count = 0;
+
+  consteval T const* begin() const
+  {
+    return first;
+  }
+
+  consteval T const* end() const
+  {
+    return first + count;
+  }
+};
+
+template <typename T> consteval auto keep(std::vector<T> const& list) -> constant_list<T>
+{
+  const auto kept = std::define_static_array(list);
+  return {kept.data(), kept.size()};
+}
+
+/** @brief the value of the variable template @p variable for the reflections @p arguments
+ *
+ * Every class-wide scan and every answer about one property is a variable
+ * template read through here. Each is computed once, and GCC counts the
+ * operations of each apart: `-fconstexpr-ops-limit` otherwise stops a class
+ * of a dozen properties with accessors.
+ */
+template <typename T>
+consteval T recall(meta::info variable, std::initializer_list<meta::info> arguments)
+{
+  std::vector<meta::info> constants;
+  for(auto a : arguments)
+  {
+    constants.push_back(std::meta::reflect_constant(a));
+  }
+  return extract<T>(substitute(variable, constants));
+}
+
+/** @brief a member and the name it is looked up by */
+struct named_member
+{
+  meta::info  member;
+  char const* name;
+  std::size_t length;
+
+  consteval bool is_named(std::string_view other) const
+  {
+    return std::string_view{name, length} == other;
+  }
+};
+
+/** @brief a member function or a signal, and the property an annotation of it names */
+struct member_link
+{
+  meta::info member;
+  meta::info property;
+};
+
+consteval auto name_member(meta::info member, std::string_view name) -> named_member
+{
+  return {member, std::define_static_string(name), name.size()};
+}
+
 /** @brief whether the data member @p Member is a `signal` */
 consteval bool is_signal(meta::info Member)
 {
@@ -237,35 +304,114 @@ consteval auto notifier_targets_of(meta::info Member) -> std::vector<meta::info>
   return targets;
 }
 
+consteval auto scan_functions(meta::info Super) -> std::vector<named_member>
+{
+  std::vector<named_member> found;
+  for(auto m : members_of(Super, meta::access_context::unchecked()))
+  {
+    if(is_function(m))
+    {
+      found.push_back(name_member(m, meta::spelling_of(m)));
+    }
+  }
+  return found;
+}
+
+consteval auto scan_signals(meta::info Super) -> std::vector<named_member>
+{
+  std::vector<named_member> found;
+  for(auto m : meta::nonstatic_data_members_of(Super, meta::access_context::unchecked()))
+  {
+    if(is_signal(m) and has_identifier(m))
+    {
+      found.push_back(name_member(m, identifier_of(m)));
+    }
+  }
+  return found;
+}
+
+consteval auto scan_notifiers(meta::info Super) -> std::vector<member_link>
+{
+  std::vector<member_link> found;
+  for(auto m : meta::nonstatic_data_members_of(Super, meta::access_context::unchecked()))
+  {
+    if(is_signal(m))
+    {
+      for(auto p : notifier_targets_of(m))
+      {
+        found.push_back({m, p});
+      }
+    }
+  }
+  return found;
+}
+
+consteval auto scan_properties(meta::info Super) -> std::vector<meta::info>
+{
+  return meta::nonstatic_data_members_annotated_with(
+             Super, ^^prop, meta::access_context::unchecked())
+       | std::ranges::to<std::vector>();
+}
+
+template <meta::info Super> constexpr auto kept_functions  = keep(scan_functions(Super));
+template <meta::info Super> constexpr auto kept_signals    = keep(scan_signals(Super));
+template <meta::info Super> constexpr auto kept_notifiers  = keep(scan_notifiers(Super));
+template <meta::info Super> constexpr auto kept_properties = keep(scan_properties(Super));
+
+/** @brief every member function of @p Super, with its name */
+consteval auto functions_of(meta::info Super) -> constant_list<named_member>
+{
+  return recall<constant_list<named_member>>(^^kept_functions, {Super});
+}
+
+/** @brief every signal of @p Super, with its name */
+consteval auto signals_of(meta::info Super) -> constant_list<named_member>
+{
+  return recall<constant_list<named_member>>(^^kept_signals, {Super});
+}
+
+/** @brief every property of @p Super, in declaration order */
+consteval auto properties_of(meta::info Super) -> constant_list<meta::info>
+{
+  return recall<constant_list<meta::info>>(^^kept_properties, {Super});
+}
+
 /** @brief the declared signal notifying @p Property, `meta::null` when it is generated
  *
  * An annotation naming the property wins. Failing that, and only when the class
  * carries `naming::qt_style`, a signal named `<property>Changed` does.
  */
-consteval auto notifier_for(meta::info Property) -> meta::info
+consteval auto notifier_for(meta::info Property) -> meta::info;
+
+consteval auto find_notifier(meta::info Property) -> meta::info
 {
-  const auto members =
-      meta::nonstatic_data_members_of(parent_of(Property), meta::access_context::unchecked());
-  for(auto m : members)
+  const auto owner = parent_of(Property);
+  for(auto const& link : recall<constant_list<member_link>>(^^kept_notifiers, {owner}))
   {
-    if(is_signal(m) and std::ranges::contains(notifier_targets_of(m), Property))
+    if(link.property == Property)
     {
-      return m;
+      return link.member;
     }
   }
-  if(property_spec_of(Property).notifying()
-     and meta::has_annotation(parent_of(Property), ^^naming::qt_style_t))
+  if(property_spec_of(Property).notifying() and meta::has_annotation(owner, ^^naming::qt_style_t))
   {
     const std::string name = std::string{identifier_of(Property)} + "Changed";
-    for(auto m : members)
+    for(auto const& signal : signals_of(owner))
     {
-      if(is_signal(m) and has_identifier(m) and identifier_of(m) == name)
+      if(signal.is_named(name))
       {
-        return m;
+        return signal.member;
       }
     }
   }
   return meta::null;
+}
+
+template <meta::info Property> constexpr meta::info found_notifier = find_notifier(Property);
+
+consteval auto notifier_for(meta::info Property) -> meta::info
+{
+  return recall<meta::info>(^^found_notifier, {Property});
 }
 
 /** @brief the type of the first argument of the declared @p Signal, `meta::null` with none */
@@ -319,7 +465,9 @@ consteval bool notifier_carries_value(meta::info Property)
  * The notify signal has to carry the value, and to notify no other property: a
  * shared one would deliver theirs as if it were this one's.
  */
-consteval bool observed_through_member(meta::info Property)
+consteval bool observed_through_member(meta::info Property);
+
+consteval bool find_observed(meta::info Property)
 {
   if(not notifier_carries_value(Property))
   {
@@ -330,8 +478,7 @@ consteval bool observed_through_member(meta::info Property)
   {
     return true;
   }
-  for(auto p : meta::nonstatic_data_members_annotated_with(
-          parent_of(Property), ^^prop, meta::access_context::unchecked()))
+  for(auto p : properties_of(parent_of(Property)))
   {
     if(p != Property and notifier_for(p) == declared)
     {
@@ -339,6 +486,13 @@ consteval bool observed_through_member(meta::info Property)
     }
   }
   return true;
+}
+
+template <meta::info Property> constexpr bool found_observed = find_observed(Property);
+
+consteval bool observed_through_member(meta::info Property)
+{
+  return recall<bool>(^^found_observed, {Property});
 }
 
 /** @brief the data member of @p Super named @p name and annotated as a property */
@@ -378,22 +532,6 @@ template <meta::info Accessor> consteval auto accessor_noun() -> std::string_vie
   {
     static_assert(false, "not an accessor annotation");
   }
-}
-
-/** @brief the property @p fn's @p Accessor annotation reflects, or `meta::null`
- *
- * `template_arguments_of` yields a reflection *of* a value argument, so the
- * `std::meta::info` the annotation carries comes back wrapped one level deep
- * and has to be extracted before it compares equal to the member's own
- * reflection.
- */
-template <meta::info Accessor> consteval auto accessor_target_of(meta::info fn) -> meta::info
-{
-  for(auto a : meta::annotations_of_with(fn, Accessor))
-  {
-    return extract<meta::info>(template_arguments_of(type_of(a))[0]);
-  }
-  return meta::null;
 }
 
 /** @brief the name convention mode gives @p Accessor for the property @p name */
@@ -484,26 +622,50 @@ template <meta::info Accessor> consteval int fitness_of(meta::info fn, meta::inf
   return (exact ? 2 : 0) + (meta::is_const(fn) ? 1 : 0);
 }
 
-/** @brief the member function an annotation makes @p Property's @p Accessor */
+consteval auto scan_accessors(meta::info Super, meta::info Accessor) -> std::vector<member_link>
+{
+  std::vector<member_link> found;
+  for(auto const& fn : functions_of(Super))
+  {
+    for(auto a : meta::annotations_of_with(fn.member, Accessor))
+    {
+      found.push_back({fn.member, extract<meta::info>(template_arguments_of(type_of(a))[0])});
+      break;
+    }
+  }
+  return found;
+}
+
+template <meta::info Super, meta::info Accessor>
+constexpr auto kept_accessors = keep(scan_accessors(Super, Accessor));
+
+/** @brief the member functions of @p Super annotated with @p Accessor, and what each names
+ *
+ * `template_arguments_of` yields a reflection *of* a value argument, so the
+ * `std::meta::info` the annotation carries is extracted before it compares equal
+ * to the member's own reflection.
+ */
+consteval auto annotated_accessors_of(meta::info Super, meta::info Accessor)
+    -> constant_list<member_link>
+{
+  return recall<constant_list<member_link>>(^^kept_accessors, {Super, Accessor});
+}
+
+/** @brief the member function an annotation makes @p Property's @p Accessor
+ *
+ * The first of several. @ref check_accessors_of rejects the others.
+ */
 template <meta::info Accessor>
 consteval auto annotated_accessor_for(meta::info Super, meta::info Property) -> meta::info
 {
-  meta::info found = meta::null;
-  for(auto fn :
-      meta::member_functions_annotated_with(Super, Accessor, meta::access_context::unchecked()))
+  for(auto const& link : annotated_accessors_of(Super, Accessor))
   {
-    if(accessor_target_of<Accessor>(fn) != Property)
+    if(link.property == Property)
     {
-      continue;
+      return link.member;
     }
-    REFLEX_META_CHECK(found == meta::null,
-                      "the property " + std::string{identifier_of(Property)} + " already has a "
-                          + std::string{accessor_noun<Accessor>()} + ", "
-                          + meta::spelling_of(found) + "; keep one",
-                      fn);
-    found = fn;
   }
-  return found;
+  return meta::null;
 }
 
 consteval bool is_resettable(meta::info Property);
@@ -537,9 +699,16 @@ consteval auto conventional_candidates_for(meta::info Super, meta::info Property
   {
     return {};
   }
-  return meta::functions_named(Super,
-                               conventional_name_of<Accessor>(identifier_of(Property)),
-                               meta::access_context::unchecked());
+  const std::string       name = conventional_name_of<Accessor>(identifier_of(Property));
+  std::vector<meta::info> candidates;
+  for(auto const& fn : functions_of(Super))
+  {
+    if(fn.is_named(name))
+    {
+      candidates.push_back(fn.member);
+    }
+  }
+  return candidates;
 }
 
 /** @brief the @p candidates fitting @p type best, more than one when they tie */
@@ -576,7 +745,10 @@ consteval auto best_accessors_among(std::vector<meta::info> const& candidates, m
  * one @ref validate_properties rejects.
  */
 template <meta::info Accessor>
-consteval auto accessor_for(meta::info Super, meta::info Property) -> meta::info
+consteval auto accessor_for(meta::info Super, meta::info Property) -> meta::info;
+
+template <meta::info Accessor>
+consteval auto find_accessor(meta::info Super, meta::info Property) -> meta::info
 {
   if(const auto found = annotated_accessor_for<Accessor>(Super, Property); found != meta::null)
   {
@@ -585,6 +757,15 @@ consteval auto accessor_for(meta::info Super, meta::info Property) -> meta::info
   const auto best = best_accessors_among<Accessor>(
       conventional_candidates_for<Accessor>(Super, Property), property_type_of(Property));
   return best.size() == 1 ? best.front() : meta::null;
+}
+
+template <meta::info Accessor, meta::info Super, meta::info Property>
+constexpr meta::info found_accessor = find_accessor<Accessor>(Super, Property);
+
+template <meta::info Accessor>
+consteval auto accessor_for(meta::info Super, meta::info Property) -> meta::info
+{
+  return recall<meta::info>(^^found_accessor, {Accessor, Super, Property});
 }
 
 /** @brief whether @p Property has a resetter */
@@ -610,6 +791,10 @@ consteval void check_conventional_accessor(meta::info Super, meta::info Property
 
   const auto        type = property_type_of(Property);
   const auto        best = best_accessors_among<Accessor>(candidates, type);
+  if(best.size() == 1)
+  {
+    return;
+  }
   const std::string noun{accessor_noun<Accessor>()};
   const std::string type_name{display_string_of(dealias(type))};
   const std::string subject =
@@ -645,26 +830,22 @@ consteval void check_conventional_accessor(meta::info Super, meta::info Property
 
 template <meta::info Accessor> consteval void check_accessors_of(meta::info Super)
 {
-  std::vector<meta::info> claimed;
-
-  for(auto fn :
-      meta::member_functions_annotated_with(Super, Accessor, meta::access_context::unchecked()))
+  for(auto const& [fn, p] : annotated_accessors_of(Super, Accessor))
   {
     const std::string noun{accessor_noun<Accessor>()};
     const std::string named = noun + " " + meta::spelling_of(fn);
 
-    const auto p = accessor_target_of<Accessor>(fn);
     REFLEX_META_CHECK(p != meta::null and meta::is_nonstatic_data_member(p)
                           and meta::has_annotation(p, ^^prop) and parent_of(p) == Super,
                       "the " + named + " names " + std::string{display_string_of(p)}
                           + ", which is not a data member of " + class_name_of(Super)
                           + " annotated with prop{}",
                       fn);
-    REFLEX_META_CHECK(not std::ranges::contains(claimed, p),
+    const auto first = annotated_accessor_for<Accessor>(Super, p);
+    REFLEX_META_CHECK(first == fn,
                       "the property " + std::string{identifier_of(p)} + " already has a " + noun
-                          + "; keep one",
+                          + ", " + meta::spelling_of(first) + "; keep one",
                       fn);
-    claimed.push_back(p);
     REFLEX_META_CHECK(Accessor == ^^getter_t or not meta::is_const_type(type_of(p)),
                       "the " + named + " names " + std::string{identifier_of(p)}
                           + ", which is a const member and never changes; drop the " + noun
@@ -848,8 +1029,12 @@ consteval void check_notifier_of(meta::info Super, meta::info Property)
                           + "false",
                       m);
   }
-  for(auto fn : meta::functions_named(Super, name, ctx))
+  for(auto const& [fn, spelled, length] : functions_of(Super))
   {
+    if(std::string_view{spelled, length} != name)
+    {
+      continue;
+    }
     REFLEX_META_CHECK(not meta::has_annotation(fn, ^^qt::slot_t)
                           and not meta::has_annotation(fn, ^^qt::invocable_t),
                       "the property " + property + " of " + class_name_of(Super)
@@ -902,54 +1087,83 @@ consteval void check_shadowed_notifiers(meta::info Super, meta::info Base)
   }
 }
 
-/** @brief rejects a property or an accessor annotation that cannot be honoured
- *
- * Evaluated once per class, when its metaobject is built. A test pins each
- * rejection by calling it directly under `REFLEX_CONSTEVAL_THROWS`.
- */
-consteval auto validate_properties(meta::info Super) -> bool
+/** @brief rejects what @p Property's own annotation asks for and cannot have */
+consteval void check_spec_of(meta::info Property)
 {
-  const auto properties = meta::nonstatic_data_members_annotated_with(
-                              Super, ^^prop, meta::access_context::unchecked())
-                        | std::ranges::to<std::vector>();
-  for(auto p : properties)
-  {
-    const auto spec = property_spec_of(p);
-    REFLEX_META_CHECK(spec.read or spec.write,
-                      "the property " + std::string{identifier_of(p)}
-                          + " is neither readable nor writable; set .read or .write",
-                      p);
-    REFLEX_META_CHECK(spec.read or not meta::is_const_type(type_of(p)),
-                      "the property " + std::string{identifier_of(p)}
-                          + " is a const member declared .read = false, so it is neither "
-                            "readable nor writable; drop one of the two",
-                      p);
-  }
+  const auto spec = property_spec_of(Property);
+  REFLEX_META_CHECK(spec.read or spec.write,
+                    "the property " + std::string{identifier_of(Property)}
+                        + " is neither readable nor writable; set .read or .write",
+                    Property);
+  REFLEX_META_CHECK(spec.read or not meta::is_const_type(type_of(Property)),
+                    "the property " + std::string{identifier_of(Property)}
+                        + " is a const member declared .read = false, so it is neither "
+                          "readable nor writable; drop one of the two",
+                    Property);
+}
 
+/** @brief rejects annotated accessors and signals of @p Super that cannot be honoured */
+consteval bool validate_annotations(meta::info Super)
+{
+  for(auto p : properties_of(Super))
+  {
+    check_spec_of(p);
+  }
   check_accessors_of<^^getter_t>(Super);
   check_accessors_of<^^setter_t>(Super);
   check_accessors_of<^^resetter_t>(Super);
   check_accessors_of<^^listener_t>(Super);
   check_notifier_annotations(Super);
+  return true;
+}
 
-  for(auto p : properties)
+/** @brief rejects what the names, the types and the notify signal of @p Property rule out */
+consteval bool validate_property(meta::info Super, meta::info Property)
+{
+  check_conventional_accessor<^^getter_t>(Super, Property);
+  check_conventional_accessor<^^setter_t>(Super, Property);
+  check_conventional_accessor<^^resetter_t>(Super, Property);
+  check_conventional_accessor<^^listener_t>(Super, Property);
+  check_copies_of(Super, Property);
+  if(meta::is_subclass_of(Super, ^^qt::object, meta::access_context::unchecked()))
   {
-    check_conventional_accessor<^^getter_t>(Super, p);
-    check_conventional_accessor<^^setter_t>(Super, p);
-    check_conventional_accessor<^^resetter_t>(Super, p);
-    check_conventional_accessor<^^listener_t>(Super, p);
-    check_copies_of(Super, p);
-    if(meta::is_subclass_of(Super, ^^qt::object, meta::access_context::unchecked()))
-    {
-      check_notifier_of(Super, p);
-    }
+    check_notifier_of(Super, Property);
+  }
+  return true;
+}
+
+/** @brief rejects a property or an accessor annotation that cannot be honoured
+ *
+ * The checks of @ref valid_properties in one evaluation. A test pins each
+ * rejection by calling it directly under `REFLEX_CONSTEVAL_THROWS`.
+ */
+consteval bool validate_properties(meta::info Super)
+{
+  validate_annotations(Super);
+  for(auto p : properties_of(Super))
+  {
+    validate_property(Super, p);
   }
   check_shadowed_notifiers(Super, Super);
   return true;
 }
 
-/** @brief @ref validate_properties, evaluated once for @p Super */
-template <typename Super> constexpr bool valid_properties = validate_properties(^^Super);
+template <meta::info Super> constexpr bool valid_annotations = validate_annotations(Super);
+
+template <meta::info Super, meta::info Property>
+constexpr bool valid_property = validate_property(Super, Property);
+
+/** @brief whether every property of @p Super can be honoured, checked once and one at a time */
+template <typename Super> constexpr bool valid_properties = [] consteval
+{
+  bool valid = valid_annotations<^^Super>;
+  for(auto p : properties_of(^^Super))
+  {
+    valid = valid and recall<bool>(^^valid_property, {^^Super, p});
+  }
+  check_shadowed_notifiers(^^Super, ^^Super);
+  return valid;
+}();
 
 /** @brief whether @p Super itself publishes @p Property */
 consteval bool declares_property(meta::info Super, meta::info Property)

@@ -1126,7 +1126,7 @@ TEST_CASE("a property or accessor that cannot be honoured is rejected at compile
     REFLEX_CONSTEVAL_THROWS_WITH("the getter getP1 names bad::unknown_property::p1, which is not "
                                  "a data member of foreign_property annotated with prop{}",
                                  qtd::validate_properties(^^bad::foreign_property));
-    REFLEX_CONSTEVAL_THROWS_WITH("the property p1 already has a getter; keep one",
+    REFLEX_CONSTEVAL_THROWS_WITH("the property p1 already has a getter, getP1; keep one",
                                  qtd::validate_properties(^^bad::duplicate_getter));
     REFLEX_CONSTEVAL_THROWS_WITH("the setter setP1 must take int, the type of p1",
                                  qtd::validate_properties(^^bad::mismatched_setter));
@@ -1147,11 +1147,6 @@ TEST_CASE("a property or accessor that cannot be honoured is rejected at compile
     REFLEX_CONSTEVAL_THROWS_WITH("the property p1 is a const member declared .read = false, so it "
                                  "is neither readable nor writable; drop one of the two",
                                  qtd::validate_properties(^^bad::unreadable_const));
-
-    REFLEX_CONSTEVAL_THROWS_WITH(
-        "the property p1 already has a getter, getP1; keep one",
-        qtd::accessor_for<^^getter_t>(
-            ^^bad::duplicate_getter, qtd::property_named(^^bad::duplicate_getter, "p1")));
   }
 }
 
@@ -1837,7 +1832,7 @@ TEST_CASE("a reset that cannot be honoured is rejected by name")
                                  qtd::validate_properties(^^bad::resetter_of_a_constant));
     REFLEX_CONSTEVAL_THROWS_WITH("the resetter resetP1 names p1, which is a const member",
                                  qtd::validate_properties(^^bad::resetter_of_a_const));
-    REFLEX_CONSTEVAL_THROWS_WITH("the property p1 already has a resetter; keep one",
+    REFLEX_CONSTEVAL_THROWS_WITH("the property p1 already has a resetter, resetP1; keep one",
                                  qtd::validate_properties(^^bad::two_resetters));
     REFLEX_CONSTEVAL_THROWS_WITH(
         "the property p1 of styled_resetter_with_argument has no usable resetter: naming::qt_style "
