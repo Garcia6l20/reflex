@@ -604,7 +604,8 @@ s.ratioChanged(s.property<"ratio">());
 - It is no member, so `set(area, 12)` does not compile. Use `setProperty<"area">(12)`.
 - `connect(&s, &sheet::area, slot)` runs a slot that takes no argument. For the value, connect to
   `&sheet::propertyChanged<"area">`. On a virtual getter it fails at run time with Qt's *signal
-  not found*.
+  not found*. Linked with `--icf=all`, which gives two equal functions one address, connect by
+  name.
 - `^^area` does not compile when `area` is overloaded.
 
 #### Following the inputs
@@ -642,12 +643,17 @@ p.set(p.width, 5);    // widthChanged(5), areaChanged(15), costChanged(150)
   does `QMetaObject::invokeMethod` on a signal.
 - Two inputs written one after the other announce it twice.
 - A setter or a resetter of a dependent property announces nothing by itself. What it writes
-  with `set` does.
+  with `set` does. One that changes something else, a plain member for instance, ends with
+  `announce<"area">()`.
 - A signal without an argument shared by an input and its dependent is emitted once per change,
   after the listeners of both. One that carries the value is emitted for each.
-- The inputs are properties of the same class, declared above. For one of a base, declare a
-  notifier and connect the base's property to `announce<"area">()`. The compile error writes the
-  line.
+- The inputs are properties of the same class, declared above. Write `qt::depends` on the
+  declaration in the class, and not on a definition outside it, which other files do not see.
+- For an input of a base, declare a notifier and connect the base's property to
+  `announce<"area">()`, or call that after each write when the input has no signal. The compile
+  error writes the line.
+- An override with a `prop{}` of its own is a second property, and Qt shows that one. What the base
+  announces for its own does not reach it. An override without `prop{}` has no such trap.
 - A listener or a slot on the way may delete the object. The rest is not announced then.
 
 ### Announcing a change
