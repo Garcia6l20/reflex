@@ -69,6 +69,7 @@ Window {
             anchors.horizontalCenter: parent.horizontalCenter
             color: root.ink
             text: "tick " + ticker.ticks + " of " + ticker.run.high
+                  + ", " + ticker.remaining + " to go"
                   + ", run width " + ticker.run.width()
         }
 
