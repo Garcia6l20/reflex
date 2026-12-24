@@ -299,6 +299,31 @@ consteval bool validate_gadget_base(meta::info Super)
   return true;
 }
 
+/** @brief rejects a second argument of `object` that holds nothing of the class it names
+ *
+ * `object<counter>` carries the metaobject of `counter` and is no `counter`.
+ */
+consteval bool validate_object_parent(meta::info Super)
+{
+  const auto own = own_base_of(Super, ^^qt::object);
+  if(own == meta::null)
+  {
+    return true;
+  }
+  const auto parent = dealias(meta::remove_cv(template_arguments_of(own)[1]));
+  if(is_reflex_base(parent))
+  {
+    const std::string super_name{display_string_of(Super)};
+    const std::string parent_name{display_string_of(extendable_class_of(parent))};
+    REFLEX_META_ERROR("the object " + super_name + " extends reflex::qt::object<" + parent_name
+                          + ">, which holds no member of " + parent_name
+                          + "; derive reflex::qt::object<" + super_name + ", " + parent_name
+                          + "> instead",
+                      Super);
+  }
+  return true;
+}
+
 /** @brief rejects a published method whose return value cannot cross a metacall
  *
  * A metacall hands the dispatcher one `void*` of caller storage and the return
@@ -331,8 +356,8 @@ consteval auto reachable(std::span<const meta::info> members) -> std::span<const
 
 /** @brief the signals @p Super publishes, none for a gadget
  *
- * @throws std::meta::exception when the gadget @p Super declares a member only a
- *         `QObject` can carry, or cannot extend its base.
+ * @throws std::meta::exception when @p Super cannot extend its base, or is a
+ *         gadget declaring a member only a `QObject` can carry.
  */
 template <typename Super> consteval auto published_signals() -> std::span<const meta::info>
 {
@@ -343,6 +368,7 @@ template <typename Super> consteval auto published_signals() -> std::span<const 
     validate_gadget_base(^^Super);
     return {};
   }
+  validate_object_parent(^^Super);
   return reachable<Super>(
       define_static_array(meta::nonstatic_data_members_of(^^Super, ctx)
                           | std::views::filter([](meta::info m) { return is_signal(m); })));

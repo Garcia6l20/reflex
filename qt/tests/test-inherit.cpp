@@ -1,15 +1,33 @@
 #include <doctest/doctest.h>
 
+#include <reflex/const_check.hpp>
 #include <reflex/qt.hpp>
 
 #include <QtCore/QMetaMethod>
 #include <QtCore/QMetaProperty>
 #include <QtCore/QString>
+#include <QtCore/QTimer>
 #include <QtCore/QVariant>
 
 #include <string_view>
 
 using namespace reflex::qt;
+
+namespace bad_parent
+{
+struct counter : reflex::qt::object<counter>
+{
+  [[= prop{}]] int value = 1;
+};
+struct over_timer : reflex::qt::object<over_timer, QTimer>
+{};
+struct wrapped : reflex::qt::object<wrapped, reflex::qt::object<counter>>
+{
+  [[= prop{}]] int own = 42;
+};
+struct wrapped_timer : reflex::qt::object<wrapped_timer, reflex::qt::object<over_timer, QTimer>>
+{};
+}
 
 struct base_object : reflex::qt::object<base_object>
 {
@@ -412,4 +430,21 @@ TEST_CASE("an inherited property is the target of a connection")
   source.set(source.level, 3);
   CHECK(target.level == 3);
   CHECK(target.height == 3);
+}
+
+TEST_CASE("a parent that is itself an object base is rejected by name")
+{
+  consteval
+  {
+    namespace detail = reflex::qt::detail;
+    REFLEX_CONSTEVAL_NOTHROW(detail::published_signals<bad_parent::over_timer>());
+    REFLEX_CONSTEVAL_THROWS_WITH(
+        "the object bad_parent::wrapped extends reflex::qt::object<bad_parent::counter>, which "
+        "holds no member of bad_parent::counter; derive reflex::qt::object<bad_parent::wrapped, "
+        "bad_parent::counter> instead",
+        detail::published_signals<bad_parent::wrapped>());
+    REFLEX_CONSTEVAL_THROWS_WITH(
+        "derive reflex::qt::object<bad_parent::wrapped_timer, bad_parent::over_timer> instead",
+        detail::published_signals<bad_parent::wrapped_timer>());
+  }
 }

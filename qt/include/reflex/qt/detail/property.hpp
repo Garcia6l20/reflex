@@ -211,15 +211,19 @@ template <meta::info Property> inline constexpr notifier_t<Property> notifier{};
 
 namespace detail
 {
-/** @brief the `gadget` @p Super derives with itself as first argument, `meta::null` with none */
-consteval auto own_gadget_of(meta::info Super) -> meta::info
+/** @brief the @p Template @p Super derives with itself as first argument, `meta::null` with none
+ *
+ * @param Template `gadget` or `object`
+ */
+consteval auto own_base_of(meta::info Super, meta::info Template) -> meta::info
 {
-  const auto find = [Super = dealias(Super)](this auto const& self, meta::info from) -> meta::info
+  const auto find = [Super = dealias(Super), Template](this auto const& self, meta::info from)
+      -> meta::info
   {
     for(auto b : bases_of(from, meta::access_context::unchecked()))
     {
       const auto base = dealias(type_of(b));
-      if(meta::is_template_instance_of(base, ^^qt::gadget)
+      if(meta::is_template_instance_of(base, Template)
          and dealias(template_arguments_of(base)[0]) == Super)
       {
         return base;
@@ -232,6 +236,12 @@ consteval auto own_gadget_of(meta::info Super) -> meta::info
     return meta::null;
   };
   return find(Super);
+}
+
+/** @brief the `gadget` @p Super derives with itself as first argument, `meta::null` with none */
+consteval auto own_gadget_of(meta::info Super) -> meta::info
+{
+  return own_base_of(Super, ^^qt::gadget);
 }
 
 /** @brief whether @p Super derives a `gadget` naming @p Super, through `object` included
