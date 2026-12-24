@@ -2809,6 +2809,19 @@ struct [[= qt::naming::qt_style]] styled : qt::object<styled>
   int last = 0;
 };
 
+struct [[= qt::naming::qt_style]] kept_signal : qt::object<kept_signal>
+{
+  [[= qt::prop{.name = "speed"}]] int m_speed = 0;
+  [[= qt::notifier<^^m_speed>]] signal<int> m_speedChanged{this};
+
+  [[= qt::prop{.name = "gear"}]] int   gauge = 0;
+  [[= qt::prop{.name = "gauge"}]] int  m_gauge = 0;
+  signal<int>                          gaugeChanged{this};
+
+  [[= qt::prop{.notify = false, .name = "silent"}]] int m_silent = 0;
+  signal<int>                                          m_silentChanged{this};
+};
+
 struct dollar : qt::object<dollar>
 {
   [[= qt::prop{}]] int a$b = 1;
@@ -2828,6 +2841,18 @@ struct twice : qt::object<twice>
 {
   [[= qt::prop{}]] int                 speed   = 0;
   [[= qt::prop{.name = "speed"}]] int m_speed = 0;
+};
+struct [[= qt::naming::qt_style]] stale_signal : qt::object<stale_signal>
+{
+  [[= qt::prop{.name = "speed"}]] int m_speed = 0;
+
+  signal<int> m_speedChanged{this};
+};
+struct stale_unstyled : qt::object<stale_unstyled>
+{
+  [[= qt::prop{.name = "speed"}]] int m_speed = 0;
+
+  signal<int> m_speedChanged{this};
 };
 struct taken_signal : qt::object<taken_signal>
 {
@@ -2939,6 +2964,14 @@ TEST_CASE("a published name that cannot be used is rejected")
         "underscores",
         detail::validate_properties(^^published_name::bad::spaced));
     REFLEX_CONSTEVAL_NOTHROW(detail::validate_properties(^^dollar));
+    REFLEX_CONSTEVAL_NOTHROW(detail::validate_properties(^^kept_signal));
+    REFLEX_CONSTEVAL_THROWS_WITH(
+        "the signal m_speedChanged of stale_signal is named after the member m_speed, which is "
+        "published as speed, and no write emits it; rename it to speedChanged, or annotate it with "
+        "qt::notifier<^^m_speed>",
+        detail::validate_properties(^^published_name::bad::stale_signal));
+    REFLEX_CONSTEVAL_THROWS_WITH("the signal m_speedChanged of stale_unstyled is named after",
+                                 detail::validate_properties(^^published_name::bad::stale_unstyled));
     REFLEX_CONSTEVAL_THROWS_WITH("published as \"2nd\", which is no identifier",
                                  detail::validate_properties(^^published_name::bad::digit_first));
     REFLEX_CONSTEVAL_THROWS_WITH(

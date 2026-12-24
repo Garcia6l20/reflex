@@ -1290,6 +1290,35 @@ consteval void check_notifier_annotations(meta::info Super)
   }
 }
 
+/** @brief rejects a signal still named after the member of a property `.name` renamed
+ *
+ * Under `naming::qt_style` it notified the property until the annotation gave
+ * another name, and nothing emits it since.
+ */
+consteval void check_stale_notifier(meta::info Super, meta::info Property)
+{
+  const std::string name{published_name_of(Property)};
+  const std::string stale = std::string{identifier_of(Property)} + "Changed";
+  if(name == identifier_of(Property))
+  {
+    return;
+  }
+  for(auto const& signal : signals_of(Super))
+  {
+    const auto m        = signal.member;
+    const auto notified = [m](meta::info p) { return notifier_for(p) == m; };
+    const auto list     = properties_of(Super);
+    REFLEX_META_CHECK(not signal.is_named(stale) or std::any_of(list.begin(), list.end(), notified),
+                      "the signal " + stale + " of " + class_name_of(Super)
+                          + " is named after the member " + std::string{identifier_of(Property)}
+                          + ", which is published as " + name
+                          + ", and no write emits it; rename it to " + name
+                          + "Changed, or annotate it with qt::notifier<^^"
+                          + std::string{identifier_of(Property)} + ">",
+                      m);
+  }
+}
+
 /** @brief rejects a notify signal of @p Property that cannot be emitted or published
  *
  * A declared one has to be callable with the value or with nothing. A generated
@@ -1303,6 +1332,7 @@ consteval void check_notifier_of(meta::info Super, meta::info Property)
   {
     return;
   }
+  check_stale_notifier(Super, Property);
   const std::string property{published_name_of(Property)};
 
   if(const auto declared = notifier_for(Property); declared != meta::null)
@@ -1482,12 +1512,13 @@ consteval void check_announced(meta::info Super, meta::info Property)
     return;
   }
   const std::string name{identifier_of(Property)};
-  REFLEX_META_CHECK(notifier_for(Property) != meta::null or is_writable(Property),
+  REFLEX_META_CHECK(notifier_for(Property) != meta::null or is_writable(Property)
+                        or is_resettable(Property),
                     "the property " + std::string{published_name_of(Property)} + " of "
                         + class_name_of(Super)
                         + " is computed and nothing announces a change; annotate a signal with "
                           "qt::notifier<^^"
-                        + name + ">, give it a qt::setter<^^" + name
+                        + name + ">, give it a qt::setter<^^" + name + "> or a qt::resetter<^^" + name
                         + ">, or declare it .constant = true or .notify = false",
                     Property);
 }
