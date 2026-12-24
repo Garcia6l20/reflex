@@ -181,3 +181,31 @@ TEST_CASE("a module body exposes a qml class like any other")
   CHECK(files.front().classes[0].className == "plain");
   CHECK(files.front().classes[1].className == "lone");
 }
+
+struct [[= qt::publish]] extent
+{
+  [[= qt::prop{}]] int width = 0;
+};
+struct [[= qt::publish]] over_published : extent
+{
+};
+struct [[= qt::publish]] over_gadget : versioned
+{
+};
+struct [[= qt::publish]] over_moc : qml_versioned
+{
+};
+
+TEST_CASE("QML is handed the metaobject of a published struct and not its base's")
+{
+  CHECK(QQmlPrivate::StaticMetaObject<extent>::staticMetaObject() == &qt::meta_object_of<extent>());
+  CHECK(QQmlPrivate::StaticMetaObject<over_published>::staticMetaObject()
+        == &qt::meta_object_of<over_published>());
+  CHECK(QQmlPrivate::StaticMetaObject<over_gadget>::staticMetaObject()
+        == &qt::meta_object_of<over_gadget>());
+  CHECK(QQmlPrivate::StaticMetaObject<over_moc>::staticMetaObject()
+        == &qt::meta_object_of<over_moc>());
+  CHECK(qt::meta_object_of<over_moc>().superClass() == &qml_versioned::staticMetaObject);
+  CHECK(QQmlPrivate::StaticMetaObject<versioned>::staticMetaObject()
+        == &versioned::staticMetaObject);
+}

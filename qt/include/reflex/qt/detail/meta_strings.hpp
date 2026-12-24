@@ -242,7 +242,7 @@ consteval bool starts_with(meta::info Super, meta::info Base)
   return false;
 }
 
-/** @brief rejects a second argument of `gadget` that @p Super cannot extend
+/** @brief rejects the base of a gadget or a published struct that @p Super cannot extend
  *
  * Qt hands a pointer to @p Super to the metaobject of the base unchanged, so the
  * two have to share an address.
@@ -250,7 +250,7 @@ consteval bool starts_with(meta::info Super, meta::info Base)
 consteval bool validate_gadget_base(meta::info Super)
 {
   constexpr auto ctx  = meta::access_context::unchecked();
-  const auto     base = gadget_base_of(Super);
+  const auto     base = extended_base_of(Super);
   if(base == meta::null)
   {
     return true;
@@ -269,7 +269,7 @@ consteval bool validate_gadget_base(meta::info Super)
                         + "; derive reflex::qt::gadget<" + super_name
                         + (named == dealias(Super) ? "" : ", " + base_name) + "> instead",
                     Super);
-  const auto owner = metaobject_owner_of(base);
+  const auto owner = linked_base_of(Super);
   if(owner == meta::null)
   {
     const auto declarer = unpublished_declarer_of(base);

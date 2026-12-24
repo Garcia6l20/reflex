@@ -43,6 +43,18 @@ struct [[= qt::qml{.name = "crate"}]] crate : qt::gadget<crate, extent>
 {
   [[= qt::prop{}]] int depth = 0;
 };
+
+/** @brief a published struct extending a published one */
+struct [[= qt::publish]] [[= qt::qml{.name = "lid"}]] lid : extent
+{
+  [[= qt::prop{}]] int height = 0;
+};
+
+/** @brief a published struct extending a gadget */
+struct [[= qt::publish]] [[= qt::qml{.name = "chest"}]] chest : crate
+{
+  [[= qt::prop{}]] int height = 0;
+};
 }
 
 consteval
@@ -71,6 +83,12 @@ public:
 
   /** @brief a gadget whose QML reads go through its base as well */
   [[= qt::prop{}]] crate box{{{6}}, 7};
+
+  /** @brief a published struct whose QML reads go through a published base */
+  [[= qt::prop{}]] lid cover{{2}, 3};
+
+  /** @brief a published struct whose QML reads go through two bases */
+  [[= qt::prop{}]] chest trunk{{{{2}}, 3}, 4};
 
   /** @brief Raises @ref level by one from C++. */
   [[= qt::invocable]] void raise()

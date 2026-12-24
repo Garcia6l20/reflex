@@ -37,6 +37,12 @@ struct [[= qt::publish]] DSO_TEST_API reading
   [[= qt::prop{}]] int level = 0;
 };
 
+/** @brief a gadget the program extends */
+struct DSO_TEST_API mark : qt::gadget<mark>
+{
+  [[= qt::prop{}]] int place = 0;
+};
+
 /** @brief a @ref reading boxed by the library */
 DSO_TEST_API QVariant make_reading(int level);
 
@@ -45,6 +51,12 @@ DSO_TEST_API int level_seen_by_library(QVariant const& boxed);
 
 /** @brief the metaobject of @ref reading as the library sees it */
 DSO_TEST_API const QMetaObject* reading_metaobject();
+
+/** @brief the metaobject of @ref mark as the library sees it */
+DSO_TEST_API const QMetaObject* mark_metaobject();
+
+/** @brief the @ref mark::place the library reads from @p boxed, converted to a @ref mark */
+DSO_TEST_API int place_seen_by_library(QVariant const& boxed);
 
 /** @brief a new @ref counter, owned by the caller */
 DSO_TEST_API QObject* make_counter();

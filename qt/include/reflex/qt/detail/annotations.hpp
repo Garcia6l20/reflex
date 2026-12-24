@@ -65,9 +65,10 @@ struct publish_t
 /** @brief publishes what reflex.qt would otherwise leave out
  *
  * On a private or protected nested enumeration, or on a `QFlags` alias over
- * one, it adds the descriptor a public one gets unasked. On a struct deriving
- * no reflex.qt base it publishes the struct as a gadget, the way `make_gadget`
- * does for a type whose definition cannot be changed.
+ * one, it adds the descriptor a public one gets unasked. On a struct that does
+ * not name itself in a reflex.qt base it publishes the struct as a gadget, the
+ * way `make_gadget` does for a type whose definition cannot be changed. The one
+ * published class such a struct inherits publicly becomes its superclass for Qt.
  *
  * ```cpp
  * struct [[= reflex::qt::publish]] vec2 { [[= reflex::qt::prop{}]] int x = 0; };
@@ -364,51 +365,6 @@ consteval auto extendable_class_of(meta::info Base) -> meta::info
   return is_reflex_base(Base) ? dealias(template_arguments_of(Base)[0]) : Base;
 }
 
-/** @brief rejects publishing the class @p T as a gadget when a base decides otherwise
- *
- * A class naming itself in `qt::gadget` or `qt::object` is published already.
- * One that inherits a published class or a `QObject` would lose its own members
- * to the base's metaobject, so the message gives the base to write instead.
- *
- * @param by what asks for the publication, as the message names it
- */
-consteval void check_adoptable(meta::info T, std::string const& by)
-{
-  constexpr auto    ctx = meta::access_context::unchecked();
-  const std::string name{display_string_of(T)};
-
-  REFLEX_META_CHECK(not derives_own_gadget(T),
-                    name + " derives reflex::qt::gadget or reflex::qt::object and is published "
-                        + "already; drop " + by,
-                    T);
-  for(auto b : bases_of(T, ctx))
-  {
-    const auto        base = meta::dealias(type_of(b));
-    const std::string base_name{display_string_of(extendable_class_of(base))};
-    REFLEX_META_CHECK(not meta::is_subclass_of(base, ^^QObject, ctx) and base != ^^QObject,
-                      name + " derives the QObject class " + base_name + ", which " + by
-                          + " cannot publish it over; derive reflex::qt::object<" + name + ", "
-                          + base_name + "> instead",
-                      T);
-    REFLEX_META_CHECK(not meta::is_template_instance_of(base, ^^qt::gadget)
-                          and not meta::is_subclass_of(base, ^^qt::gadget, ctx),
-                      name + " derives the gadget " + base_name + ", which " + by
-                          + " cannot publish it over; derive reflex::qt::gadget<" + name + ", "
-                          + base_name + "> instead",
-                      T);
-  }
-}
-
-/** @brief rejects `qt::publish` on the class @p Super when a base rules it out */
-consteval bool validate_publish(meta::info Super)
-{
-  if(meta::has_annotation(Super, ^^qt::publish_t))
-  {
-    check_adoptable(Super, "qt::publish");
-  }
-  return true;
-}
-
 /** @brief rejects `qt::skip` and `qt::publish` on a data member or a member function */
 consteval void check_enum_annotations_of(meta::info M)
 {
@@ -621,11 +577,45 @@ consteval auto metaobject_owner_of(meta::info Base) -> meta::info
            : meta::null;
 }
 
-/** @brief the class whose metaobject is the superclass of the gadget @p Super's, `meta::null` with none */
+/** @brief the class whose metaobject is the superclass of @p Super's, `meta::null` with none
+ *
+ * A gadget names it as its second argument. A published struct has the one
+ * published class it inherits publicly, @ref check_adoptable refuses a second.
+ */
 consteval auto linked_base_of(meta::info Super) -> meta::info
 {
-  const auto base = gadget_base_of(Super);
-  return base == meta::null ? base : metaobject_owner_of(base);
+  if(const auto base = gadget_base_of(Super); base != meta::null)
+  {
+    return metaobject_owner_of(base);
+  }
+  if(derives_own_gadget(Super) or not is_adopted(Super))
+  {
+    return meta::null;
+  }
+  const auto bases = published_bases_of(Super, meta::access_context::unprivileged());
+  return bases.empty() ? meta::null : bases.front();
+}
+
+/** @brief the direct base @p Super reaches @ref linked_base_of through, as written */
+consteval auto extended_base_of(meta::info Super) -> meta::info
+{
+  if(const auto base = gadget_base_of(Super); base != meta::null)
+  {
+    return base;
+  }
+  const auto owner = linked_base_of(Super);
+  if(owner != meta::null)
+  {
+    for(auto b : bases_of(Super, meta::access_context::unprivileged()))
+    {
+      const auto base = dealias(type_of(b));
+      if(base == owner or meta::is_base_of_type(owner, base))
+      {
+        return base;
+      }
+    }
+  }
+  return meta::null;
 }
 
 /** @brief what to write for @p T to get a metaobject, as the end of a message */
@@ -656,6 +646,76 @@ consteval auto qml_spec_of(meta::info Super) -> qml
     return extract<qt::qml>(constant_of(a));
   }
   return qml{};
+}
+
+/** @brief rejects publishing the class @p T as a gadget when a base rules it out
+ *
+ * A class naming itself in `qt::gadget` or `qt::object` is published already. A
+ * published struct extends one published class it inherits publicly, and a
+ * private or protected base stays out of it. The message gives what to write
+ * instead.
+ *
+ * @param by what asks for the publication, as the message names it
+ */
+consteval void check_adoptable(meta::info T, std::string const& by)
+{
+  constexpr auto    ctx = meta::access_context::unchecked();
+  const std::string name{display_string_of(T)};
+
+  REFLEX_META_CHECK(not derives_own_gadget(T),
+                    name + " derives reflex::qt::gadget or reflex::qt::object and is published "
+                        + "already; drop " + by,
+                    T);
+  for(auto b : bases_of(T, ctx))
+  {
+    const auto        base = dealias(type_of(b));
+    const std::string base_name{display_string_of(extendable_class_of(base))};
+    REFLEX_META_CHECK(not meta::is_subclass_of(base, ^^QObject, ctx) and base != ^^QObject,
+                      name + " derives the QObject class " + base_name + ", which " + by
+                          + " cannot publish it over; derive reflex::qt::object<" + name + ", "
+                          + base_name + "> instead",
+                      T);
+  }
+
+  const auto published = published_bases_of(T, meta::access_context::unprivileged());
+  for(auto base : published)
+  {
+    const std::string base_name{display_string_of(extendable_class_of(base))};
+    REFLEX_META_CHECK(not is_reflex_base(base),
+                      name + " derives reflex::qt::gadget<" + base_name
+                          + ">, which holds no member of " + base_name + "; derive " + base_name
+                          + " instead",
+                      T);
+  }
+  if(published.size() > 1)
+  {
+    REFLEX_META_ERROR(name + " inherits both " + std::string{display_string_of(published[0])}
+                          + " and " + std::string{display_string_of(published[1])}
+                          + ", and a metaobject has one superclass; keep one of them, or inherit "
+                            "one privately",
+                      T);
+  }
+  for(auto b : bases_of(T, meta::access_context::unprivileged()))
+  {
+    const auto lost = unpublished_declarer_of(dealias(type_of(b)));
+    if(lost != meta::null and properties_of(lost).count > 0)
+    {
+      REFLEX_META_ERROR(name + " inherits " + std::string{display_string_of(lost)}
+                            + ", which declares properties and is not published; "
+                            + publishing_advice(lost) + ", or drop its annotations",
+                        T);
+    }
+  }
+}
+
+/** @brief rejects `qt::publish` on the class @p Super when a base rules it out */
+consteval bool validate_publish(meta::info Super)
+{
+  if(meta::has_annotation(Super, ^^qt::publish_t))
+  {
+    check_adoptable(Super, "qt::publish");
+  }
+  return true;
 }
 
 /** @brief rejects a `qml` annotation that cannot be honoured */

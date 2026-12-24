@@ -533,6 +533,42 @@ TEST_CASE("a gadget extends a plain struct over one moc wrote, as moc does")
   CHECK_EQ(described.superClasses.front().name, "mirror_bare");
 }
 
+/** @brief a published struct extending one moc wrote */
+struct [[= reflex::qt::publish]] published_over_moc : mirror_gadget
+{
+  [[= reflex::qt::prop{}]] int height = 2;
+};
+
+TEST_CASE("a published struct extends one moc wrote")
+{
+  const QMetaObject& mo = reflex::qt::meta_object_of<published_over_moc>();
+  CHECK(mo.superClass() == &mirror_gadget::staticMetaObject);
+  CHECK(QMetaType::fromType<published_over_moc>().metaObject() == &mo);
+  CHECK(QMetaType::fromType<published_over_moc*>().metaObject() == &mo);
+
+  published_over_moc o;
+  CHECK(mo.property(mo.indexOfProperty("length")).writeOnGadget(&o, 5));
+  CHECK(mo.property(mo.indexOfProperty("height")).writeOnGadget(&o, 6));
+  CHECK_EQ(o.length, 5);
+  CHECK_EQ(o.height, 6);
+  CHECK_EQ(QVariant::fromValue(o).value<mirror_gadget>().length, 5);
+}
+
+TEST_CASE("a published struct and moc link the same bases")
+{
+  const QMetaObject& lid = reflex::qt::meta_object_of<twin_lid>();
+  CHECK(lid.superClass() == &reflex::qt::meta_object_of<twin_published>());
+  CHECK_EQ(lid.propertyOffset(), mirror_lid::staticMetaObject.propertyOffset());
+  CHECK(property_rows(lid) == property_rows(mirror_lid::staticMetaObject));
+  CHECK(method_rows(lid) == method_rows(mirror_lid::staticMetaObject));
+
+  const QMetaObject& sheet = reflex::qt::meta_object_of<twin_sheet>();
+  CHECK(sheet.superClass() == &twin_gadget::staticMetaObject);
+  CHECK_EQ(sheet.propertyOffset(), mirror_sheet::staticMetaObject.propertyOffset());
+  CHECK(property_rows(sheet) == property_rows(mirror_sheet::staticMetaObject));
+  CHECK(method_rows(sheet) == method_rows(mirror_sheet::staticMetaObject));
+}
+
 TEST_CASE("a gadget extends one moc wrote")
 {
   const QMetaObject& mo = over_moc::staticMetaObject;

@@ -28,7 +28,8 @@
  * - the consteval block sits at global scope, because a specialization has to
  *   be declared in a namespace enclosing the template it specializes, and the
  *   marker template is one of reflex.qt's own
- * - the block precedes every query of `adopted<T>` for the same type, because
+ * - the block precedes every query of `adopted<T>` for the same type, which a
+ *   published struct deriving @p T makes when it is looked at, because
  *   the variable template's value is cached from its first instantiation, so a
  *   later mark is silently lost
  *
@@ -52,6 +53,7 @@
 #include <QtCore/qmetatype.h>
 
 #include <string>
+#include <type_traits>
 
 namespace reflex::qt
 {
@@ -86,8 +88,11 @@ consteval bool is_adopted(meta::info T)
 
 /** @brief Publishes the class @p T to Qt as a gadget.
  *
- * @throws std::meta::exception when @p T is not a complete class type, or when
- *         it derives a reflex.qt class or a `QObject`.
+ * One published class that @p T inherits publicly becomes its superclass for Qt.
+ *
+ * @throws std::meta::exception when @p T is not a complete class type, names
+ *         itself in a reflex.qt base, derives a `QObject`, inherits two published
+ *         classes, or inherits an unpublished one that declares properties.
  */
 consteval void make_gadget(meta::info T)
 {
@@ -129,6 +134,23 @@ template <typename T> const QMetaObject& meta_object_of()
     return T::staticMetaObject;
   }
 }
+
+namespace detail
+{
+/** @brief what Qt's `MetaObjectForType` answers for an adopted @p T */
+template <typename T> struct adopted_meta_object_for
+{
+  static constexpr const QMetaObject* value()
+  {
+    return &adopted_meta_object<T>;
+  }
+
+  static constexpr const QMetaObject* metaObjectFunction(const QtPrivate::QMetaTypeInterface*)
+  {
+    return value();
+  }
+};
+}
 }
 
 QT_BEGIN_NAMESPACE
@@ -139,22 +161,37 @@ namespace QtPrivate
  * `IsGadgetHelper` is deliberately left unclaimed for an adopted type. Claiming
  * it makes Qt's own `MetaObjectForType` partial specialization match, and that
  * one hardwires `&T::staticMetaObject`, which an adopted type does not have.
- * The two specializations are then ambiguous, since neither is more
- * specialized. Leaving the trait alone makes this one the sole candidate.
+ * A base with a `staticMetaObject` claims it all the same, and the next
+ * specialization answers for that one.
+ */
+template <typename T>
+  requires(reflex::qt::adopted<T> and not IsGadgetHelper<T>::IsGadgetOrDerivedFrom)
+struct MetaObjectForType<T, void> : reflex::qt::detail::adopted_meta_object_for<T>
+{
+};
+
+/** @brief the same for an adopted type over a reflex.qt or a moc gadget
+ *
+ * Qt's own specialization matches too and names the base's metaobject. This one
+ * repeats its argument to the letter, so the constraint alone makes it win.
  */
 template <typename T>
   requires reflex::qt::adopted<T>
-struct MetaObjectForType<T, void>
+struct MetaObjectForType<T, std::enable_if_t<
+    std::disjunction_v<
+        std::bool_constant<IsGadgetHelper<T>::IsGadgetOrDerivedFrom>,
+        std::is_base_of<QObject, T>
+    >
+>> : reflex::qt::detail::adopted_meta_object_for<T>
 {
-  static constexpr const QMetaObject* value()
-  {
-    return &reflex::qt::adopted_meta_object<T>;
-  }
+};
 
-  static constexpr const QMetaObject* metaObjectFunction(const QMetaTypeInterface*)
-  {
-    return value();
-  }
+/** @brief the same for a pointer to such a type */
+template <typename T>
+  requires reflex::qt::adopted<std::remove_cv_t<std::remove_pointer_t<T>>>
+struct MetaObjectForType<T, typename std::enable_if<IsPointerToGadgetHelper<T>::IsGadgetOrDerivedFrom>::type>
+    : reflex::qt::detail::adopted_meta_object_for<std::remove_cv_t<std::remove_pointer_t<T>>>
+{
 };
 
 /** @brief restores the `QMetaType::IsGadget` flag `IsGadgetHelper` would carry

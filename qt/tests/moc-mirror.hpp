@@ -345,6 +345,28 @@ public:
   int width = 0;
 };
 
+/** @brief a published struct extending another, mirroring `twin_lid` */
+class mirror_lid : public mirror_published
+{
+  Q_GADGET
+  QML_VALUE_TYPE(lid)
+  Q_PROPERTY(int height MEMBER height)
+
+public:
+  int height = 0;
+};
+
+/** @brief a published struct extending a gadget, mirroring `twin_sheet` */
+class mirror_sheet : public mirror_gadget
+{
+  Q_GADGET
+  QML_VALUE_TYPE(sheet)
+  Q_PROPERTY(int height MEMBER height)
+
+public:
+  int height = 0;
+};
+
 /** @brief a third-party struct over a moc gadget, with no macro of its own */
 struct mirror_bare : mirror_gadget
 {
