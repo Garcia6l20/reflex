@@ -4,6 +4,7 @@
 
 #include <QtCore/QCoreApplication>
 #include <QtCore/QObject>
+#include <QtCore/QPointer>
 #include <QtCore/QString>
 #include <QtQml/QJSValue>
 #include <QtQml/QQmlApplicationEngine>
@@ -160,4 +161,53 @@ TEST_CASE("the engine drives a class template through a named subclass")
   REQUIRE(holder != nullptr);
   CHECK(std::string{holder->metaObject()->superClass()->className()} == "engine_test::holder<int>");
   CHECK(holder->property("value").toInt() == 20);
+}
+
+namespace
+{
+/** @brief its setter writes another property, whose slot may delete the object */
+struct doomed : qt::object<doomed>
+{
+  [[= qt::prop{}]] int inner = 1;
+
+  [[= qt::prop{}]] int outer = 1;
+  [[= qt::setter<^^outer>]] void setOuter(int value)
+  {
+    outer = value;
+    set(inner, value);
+  }
+  [[= qt::resetter<^^outer>]] void resetOuter()
+  {
+    outer = 0;
+    set(inner, 0);
+  }
+
+  [[= qt::prop{}, = qt::depends<^^outer>]] int twice() const
+  {
+    return 2 * outer;
+  }
+};
+}
+
+TEST_CASE("a write and a reset from QML survive a slot deleting the object")
+{
+  application();
+
+  for(const char* script : {"target.outer = 5", "target.outer = undefined", "target.inner = 5"})
+  {
+    CAPTURE(script);
+    QQmlEngine      engine;
+    QPointer<doomed> object = new doomed;
+    int             later  = 0;
+    QObject::connect(object, &doomed::inner, [&](int) { delete object.data(); });
+    QObject::connect(object, &doomed::propertyChanged<"outer">, [&](int) { ++later; });
+    QObject::connect(object, &doomed::propertyChanged<"twice">, [&](int) { ++later; });
+
+    QQmlEngine::setObjectOwnership(object, QQmlEngine::CppOwnership);
+    engine.globalObject().setProperty("target", engine.newQObject(object));
+    const QJSValue result = engine.evaluate(script);
+    CHECK_FALSE(result.isError());
+    CHECK(object.isNull());
+    CHECK(later == 0);
+  }
 }
