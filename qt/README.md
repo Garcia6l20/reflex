@@ -459,9 +459,8 @@ struct scaled : qt::object<scaled>
 - A **listener** runs after a change, before the notify signal. It is callable with the
   value, `void onRawChanged(int value)`, or with no argument. One that could take either
   gets the value when its parameter has exactly the property's type. For a write-only
-  property there is no value to take. A listener is allowed wherever something can change
-  the property, `.notify = false` included, and is a compile error on a constant one or a
-  read-only one with no resetter.
+  property there is no value to take. A listener is allowed on any property that is not
+  constant, since [`announce`](#announcing-a-change) runs it on a read-only one.
 - A **resetter** is callable with no argument, see [below](#resetting).
 
 Defaulted trailing arguments are fine, and so is a static member function. There is one
@@ -591,6 +590,46 @@ s.ratioChanged(s.property<"ratio">());
   compiles and fails at run time with Qt's *signal not found*. Use `setProperty<"area">` and
   `&sheet::propertyChanged<"area">`.
 - `^^area` does not compile when `area` is overloaded.
+
+### Announcing a change
+
+`announce` runs the listener and emits the notify signal of a property that changed without
+`set`:
+
+```cpp
+struct recorder : qt::object<recorder>
+{
+  [[= qt::prop{.write = false}]] int peak = 0;
+
+  [[= qt::prop{}]] int margin() const
+  {
+    return 100 - peak;
+  }
+  [[= qt::notifier<^^margin>]] signal<int> marginChanged{this};
+
+  void sample(int value)
+  {
+    if(value > peak)
+    {
+      peak = value;
+      announce(peak);          // peakChanged(value)
+      announce<"margin">();    // marginChanged(100 - value)
+    }
+  }
+};
+```
+
+- By member it takes a data member, found as `set` finds it, with the same mistakes fatal at run
+  time. By name it takes any property, a computed or an inherited one included.
+- It reads the value and does not compare: called twice, it announces twice. A setter that
+  announces its own property does so twice as well, since the write announces it after.
+- The property needs a listener or a notify signal, and cannot be constant. On a gadget that
+  means a listener.
+- It is no substitute for the notifier of a read-only computed property: declare the signal, as
+  above, and `announce` emits it.
+
+`propertyChanged<"x">` emits the generated signal alone, without the listener. A class with an
+`announce` of its own hides this one, `qt::gadget<recorder>::announce(peak)` still reaches it.
 
 ### Naming conventions
 
@@ -788,8 +827,8 @@ the class has a writable property of the same type.
 A second `qt::gadget` or `Q_GADGET` cannot be a base at all, since both bring a
 `staticMetaObject`. Hold it in a member.
 
-`gadget` hides a function of the base named `set`, `reset`, `property`, `setProperty` or
-`resetProperty`. Call it through the base, `d.base::reset()`.
+`gadget` hides a function of the base named `set`, `reset`, `announce`, `property`,
+`setProperty` or `resetProperty`. Call it through the base, `d.base::reset()`.
 
 A `QVariant` holding a `point3` converts to `point` and slices it.
 
