@@ -142,8 +142,9 @@ public:
    * type at compile time and by its address at run time.
    *
    * A member whose type no writable property has is a compile error. Next to a
-   * property of the same type, three mistakes are fatal at run time instead: a
-   * member that is not a property, a copy, and a member of another object.
+   * property of the same type, four mistakes are fatal at run time instead: a
+   * member that is not a property, one declared `.write = false`, a copy, and a
+   * member of another object.
    * `setProperty<"name">` cannot make them.
    */
   template <typename T> void set(this auto& self, T& member, std::type_identity_t<T> value)
@@ -321,22 +322,22 @@ class __attribute__((visibility("default"))) gadget<Super, BaseT>
     : public BaseT
     , public gadget<Super>
 {
-  using base_type = std::remove_cv_t<BaseT>;
-  using own_type  = gadget<Super>;
+  using gadget_base_type = std::remove_cv_t<BaseT>;
+  using gadget_own_type  = gadget<Super>;
 
 public:
-  using base_type::base_type;
-  using own_type::announce;
-  using own_type::property;
-  using own_type::reset;
-  using own_type::resetProperty;
-  using own_type::set;
-  using own_type::setProperty;
-  using own_type::staticMetaObject;
+  using gadget_base_type::gadget_base_type;
+  using gadget_own_type::announce;
+  using gadget_own_type::property;
+  using gadget_own_type::reset;
+  using gadget_own_type::resetProperty;
+  using gadget_own_type::set;
+  using gadget_own_type::setProperty;
+  using gadget_own_type::staticMetaObject;
 
   gadget() = default;
 
-  explicit gadget(base_type base) : base_type(std::move(base))
+  explicit gadget(gadget_base_type base) : gadget_base_type(std::move(base))
   {}
 };
 }

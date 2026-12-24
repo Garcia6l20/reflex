@@ -75,6 +75,7 @@ to know the class that emits it.
 | `Q_PROPERTY(int x MEMBER x)` | `[[= qt::prop{.notify = false}]] int x = 0;` |
 | `Q_PROPERTY(int x MEMBER m_x NOTIFY xChanged)` | [`[[= qt::prop{.name = "x"}]] int m_x = 0;`](#a-name-of-its-own) |
 | `Q_PROPERTY(int area READ area NOTIFY areaChanged)` and no member | `[[= qt::prop{}, = qt::depends<^^width>]] int area() const`, see [computed properties](#computed-properties) |
+| `Q_PROPERTY(int x READ x WRITE setX NOTIFY xChanged)` over a private `m_x` | `[[= qt::prop{}]]` on `x()`, `[[= qt::setter<^^x>]]` on `setX`, and no signal. `connect(&c, &C::x, ...)` then passes no value, `&C::propertyChanged<"x">` does |
 | `READ getX` | `[[= qt::getter<^^x>]]` on `getX` |
 | `WRITE setX` | `[[= qt::setter<^^x>]]` on `setX` |
 | `RESET resetX` | `[[= qt::resetter<^^x>]]` on `resetX` |
@@ -325,7 +326,9 @@ type, four mistakes compile and end in a `qFatal` naming the class:
 compile error.
 
 A class with a member function named `set`, `reset` or `announce` hides the one here. Write
-`this->object::set(member, value)` there, and `resetProperty(member)` for a reset.
+`this->object::set(member, value)` there, and `resetProperty(member)` for a reset. The other way
+around, `object` hides a function of these names in the Qt parent. Call it through the parent,
+`this->QThing::announce()`.
 
 #### Move-only types
 
@@ -372,7 +375,8 @@ its argument.
 
 ### Binding properties
 
-A property is the slot too, for any signal whose first argument converts to its type:
+A data member that is a property is the slot too, for any signal whose first argument converts to
+its type:
 
 ```cpp
 QObject::connect(&a, &counter::value, &b, &counter::value);           // property to property
@@ -382,6 +386,14 @@ QObject::connect(&slider, &QSlider::valueChanged, &b, &counter::value);  // any 
 The delivery is a `set` on the receiver, so its setter, listener and notify signal run.
 Always name the receiver: `connect(&a, &counter::value, &counter::value)` writes into the
 sender.
+
+**A [computed property](#computed-properties) given as the slot does nothing.** The connection is
+valid, and each delivery calls the getter and drops the result. Write through its setter in a
+lambda:
+
+```cpp
+QObject::connect(&a, &sheet::width, &b, [&b](int v) { b.setProperty<"area">(v); });
+```
 
 Two properties bound both ways settle, because a write that leaves the value unchanged
 notifies nothing:
@@ -601,7 +613,10 @@ s.ratioChanged(s.property<"ratio">());
 - The function has to be `const` and callable with no argument. It returns something Qt can copy,
   by value or by reference, so no array and no `std::unique_ptr`. It cannot be `static`, nor a
   slot or an invocable as well. A virtual one answers the override.
-- It is no member, so `set(area, 12)` does not compile. Use `setProperty<"area">(12)`.
+- **By name always works.** It is no member, so `set(area, 12)` does not compile, `connect` on it
+  passes no value, and as a [slot](#binding-properties) it does nothing.
+  `setProperty<"area">(12)`, `propertyChanged<"area">` and `announce<"area">()` have none of these
+  limits.
 - `connect(&s, &sheet::area, slot)` runs a slot that takes no argument. For the value, connect to
   `&sheet::propertyChanged<"area">`. On a virtual getter it fails at run time with Qt's *signal
   not found*. Linked with `--icf=all`, which gives two equal functions one address, connect by
