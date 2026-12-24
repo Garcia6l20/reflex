@@ -10,6 +10,7 @@
 #include <QtCore/qanystringview.h>
 #include <QtCore/qbytearrayview.h>
 #include <QtCore/qlatin1stringview.h>
+#include <QtCore/qobjectdefs.h>
 #include <QtCore/qpointer.h>
 #include <QtCore/qstringview.h>
 #include <QtCore/qttypetraits.h>
@@ -39,6 +40,7 @@ consteval bool is_adopted(meta::info T);
 namespace detail
 {
 template <typename ObjectT, typename... Args> class signal_decl;
+template <typename Super> struct gadget_impl;
 }
 
 /** @brief accessor naming conventions, annotating the class itself */
@@ -1791,18 +1793,26 @@ consteval auto required_member_named(meta::info Super, std::string_view name) ->
   return p;
 }
 
-/** @brief whether @p Property has a listener to run or a notify signal to emit, and can change
+/** @brief whether @p Super emits a signal for @p Property */
+consteval bool emits_for(meta::info Super, meta::info Property)
+{
+  return property_spec_of(Property).notifying()
+     and meta::is_subclass_of(Super, ^^qt::object, meta::access_context::unchecked());
+}
+
+/** @brief whether a change of @p Property has anybody to tell, a listener or a notify signal */
+consteval bool is_observed(meta::info Super, meta::info Property)
+{
+  return accessor_for<^^listener_t>(Super, Property) != meta::null or emits_for(Super, Property);
+}
+
+/** @brief whether a change of @p Property can be announced
  *
  * Writable or not: `announce` is for the change nothing else notifies.
  */
 consteval bool is_announceable(meta::info Property)
 {
-  const auto owner = parent_of(Property);
-  const auto spec  = property_spec_of(Property);
-  return not spec.constant
-     and (accessor_for<^^listener_t>(owner, Property) != meta::null
-          or (spec.notify
-              and meta::is_subclass_of(owner, ^^qt::object, meta::access_context::unchecked())));
+  return not property_spec_of(Property).constant and is_observed(parent_of(Property), Property);
 }
 
 /** @brief what the member handed to `set`, `reset` or `announce` has to be */
@@ -1956,13 +1966,6 @@ auto read_property(auto& self) -> typename[:property_type_of(Property):]
   }
 }
 
-/** @brief whether @p Super emits a signal for @p Property */
-consteval bool emits_for(meta::info Super, meta::info Property)
-{
-  return property_spec_of(Property).notifying()
-     and meta::is_subclass_of(Super, ^^qt::object, meta::access_context::unchecked());
-}
-
 /** @brief Runs the listener of @p Property. */
 template <typename Super, meta::info Property> void run_listener(auto& self)
 {
@@ -1981,13 +1984,21 @@ template <typename Super, meta::info Property> void run_listener(auto& self)
   }
 }
 
+/** @brief Emits the generated notify signal of @p Property, with @p value unless there is none. */
+template <typename Super, meta::info Property> void emit_generated(auto& self, auto&... value)
+{
+  static constexpr auto index = gadget_impl<Super>::strings::generated_index_of(Property);
+
+  void* args[] = {nullptr, std::addressof(value)...};
+  QMetaObject::activate(&self, &Super::staticMetaObject, int(index), args);
+}
+
 /** @brief Emits the notify signal of @p Property, declared or generated. */
 template <typename Super, meta::info Property> void emit_notifier(auto& self)
 {
   if constexpr(emits_for(^^Super, Property))
   {
-    static constexpr constant_string name{published_name_of(Property)};
-    static constexpr auto            declared = notifier_for(Property);
+    static constexpr auto declared = notifier_for(Property);
     if constexpr(declared != meta::null)
     {
       auto& signal = qt::access<Super>::template member<declared>(self);
@@ -2002,11 +2013,12 @@ template <typename Super, meta::info Property> void emit_notifier(auto& self)
     }
     else if constexpr(notifier_carries_value(Property))
     {
-      self.template propertyChanged<name>(read_property<Super, Property>(self));
+      auto value = read_property<Super, Property>(self);
+      emit_generated<Super, Property>(self, value);
     }
     else
     {
-      self.template propertyChanged<name>();
+      emit_generated<Super, Property>(self);
     }
   }
 }
@@ -2088,11 +2100,7 @@ template <typename Super, meta::info Property> void notify_after(auto& self, aut
 {
   using property_type = [:property_type_of(Property):];
 
-  static constexpr bool observed =
-      accessor_for<^^listener_t>(^^Super, Property) != meta::null
-      or (property_spec_of(Property).notifying()
-          and meta::is_subclass_of(^^Super, ^^qt::object, meta::access_context::unchecked()));
-  if constexpr(not observed)
+  if constexpr(not is_observed(^^Super, Property))
   {
     change();
   }
