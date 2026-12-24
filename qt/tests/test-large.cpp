@@ -41,6 +41,17 @@ namespace qt = reflex::qt;
 
 #define ONE_PLAIN(n) [[= qt::prop{}]] int p##n = 0;
 
+#define ONE_COMPUTED(n)                                                                            \
+  [[= qt::prop{}]] int p##n() const                                                                \
+  {                                                                                                \
+    return m##n;                                                                                   \
+  }                                                                                                \
+  [[= qt::setter<^^p##n>]] void setP##n(int value)                                                 \
+  {                                                                                                \
+    m##n = value;                                                                                  \
+  }                                                                                                \
+  int m##n = 0;
+
 #define TEN(one, t)                                                                                \
   one(t##0) one(t##1) one(t##2) one(t##3) one(t##4) one(t##5) one(t##6) one(t##7) one(t##8)        \
       one(t##9)
@@ -59,6 +70,11 @@ struct plain : qt::object<plain>
 {
   TEN(ONE_PLAIN, 1) TEN(ONE_PLAIN, 2) TEN(ONE_PLAIN, 3) TEN(ONE_PLAIN, 4) TEN(ONE_PLAIN, 5)
   TEN(ONE_PLAIN, 6)
+};
+
+struct computed : qt::object<computed>
+{
+  TEN(ONE_COMPUTED, 1) TEN(ONE_COMPUTED, 2) TEN(ONE_COMPUTED, 3) TEN(ONE_COMPUTED, 4)
 };
 
 template <typename T> static void check_last(int count, int T::*member)
@@ -87,4 +103,18 @@ TEST_CASE("forty properties with accessors and signals found by name")
 TEST_CASE("sixty plain properties")
 {
   check_last(60, &plain::p69);
+}
+
+TEST_CASE("forty computed properties with setters")
+{
+  const QMetaObject& mo = computed::staticMetaObject;
+  CHECK(mo.propertyCount() - mo.propertyOffset() == 40);
+  CHECK(mo.methodCount() - mo.methodOffset() == 40);
+
+  computed object;
+  int      seen = 0;
+  REQUIRE(QObject::connect(
+      &object, &computed::propertyChanged<"p49">, [&seen](int value) { seen = value; }));
+  object.setProperty<"p49">(7);
+  CHECK(seen == 7);
 }

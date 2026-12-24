@@ -821,6 +821,51 @@ struct car : qt::object<car>
   [[= qt::prop{.name = "speed"}]] int m_speed = 0;
 };
 
+struct sheet : qt::object<sheet>
+{
+  [[= qt::prop{}]] int width  = 2;
+  [[= qt::prop{}]] int height = 3;
+
+  [[= qt::prop{}]] int area() const
+  {
+    return width * height;
+  }
+
+  [[= qt::setter<^^area>]] void setArea(int value)
+  {
+    set(width, value);
+    set(height, 1);
+  }
+
+  [[= qt::prop{.name = "ratio"}]] double getRatio() const
+  {
+    return double(width) / height;
+  }
+
+  [[= qt::notifier<^^getRatio>]] signal<double> ratioChanged{this};
+};
+
+TEST_CASE("README: computed properties")
+{
+  sheet s;
+  int   area  = 0;
+  int   count = 0;
+  REQUIRE(QObject::connect(&s, &sheet::propertyChanged<"area">, [&](int value) {
+    area = value;
+    ++count;
+  }));
+  CHECK(s.property<"area">() == 6);
+  s.setProperty<"area">(12);
+  CHECK(area == 12);
+  s.set(s.width, 5);
+  CHECK(count == 1);
+
+  double ratio = 0;
+  REQUIRE(QObject::connect(&s, &sheet::ratioChanged, [&](double value) { ratio = value; }));
+  s.ratioChanged(s.property<"ratio">());
+  CHECK(ratio == 5);
+}
+
 TEST_CASE("README: a published name")
 {
   car c;

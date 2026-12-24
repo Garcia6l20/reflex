@@ -114,8 +114,9 @@ TEST_CASE("the engine knows a property by its published name")
   REQUIRE_FALSE(engine.rootObjects().isEmpty());
 
   auto* const root = engine.rootObjects().constFirst();
-  CHECK(root->property("boundSpeed").toInt() == 12);
-  CHECK(root->property("speeds").value<QJSValue>().toVariant().toList() == QVariantList{12});
+  CHECK(root->property("boundSpeed").toInt() == 15);
+  CHECK(root->property("speeds").value<QJSValue>().toVariant().toList() == QVariantList{12, 15});
+  CHECK(root->property("boundDouble").toInt() == 30);
 }
 
 TEST_CASE("the engine reads adopted gadgets as QML value types")

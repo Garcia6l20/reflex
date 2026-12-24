@@ -38,6 +38,8 @@ QtObject {
 
     property var speeds: []
 
+    property int boundDouble: probe.doubleSpeed
+
     property int boundLevel: probe.level
 
     property var gauges: []
@@ -65,6 +67,7 @@ QtObject {
         probe.level = 50
         probe.gauge = 9
         probe.speed = 12
+        probe.doubleSpeed = 30
         probe.limited = 40
         probe.limited = 50
         probe.limited = undefined

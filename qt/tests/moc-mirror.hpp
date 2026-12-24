@@ -716,3 +716,58 @@ Q_SIGNALS:
   void speedChanged(int speed);
   void gearChanged(int gear);
 };
+
+/** @brief properties read through a function, mirroring `twin_computed` */
+class mirror_computed : public QObject
+{
+  Q_OBJECT
+
+  Q_PROPERTY(int sides READ sides CONSTANT)
+  Q_PROPERTY(int area READ area WRITE setArea RESET resetArea NOTIFY areaChanged)
+  Q_PROPERTY(QString label READ getLabel NOTIFY relabelled)
+
+public:
+  int sides() const
+  {
+    return 4;
+  }
+
+  int area() const
+  {
+    return width * width;
+  }
+
+  void setArea(int value)
+  {
+    width = value;
+  }
+
+  void resetArea()
+  {
+    width = 0;
+  }
+
+  QString getLabel() const
+  {
+    return {};
+  }
+
+  int width = 1;
+
+Q_SIGNALS:
+  void relabelled();
+  void areaChanged(int area);
+};
+
+/** @brief the same on a gadget, mirroring `twin_computed_gadget` */
+class mirror_computed_gadget
+{
+  Q_GADGET
+  Q_PROPERTY(int area READ area)
+
+public:
+  int area() const
+  {
+    return 1;
+  }
+};
