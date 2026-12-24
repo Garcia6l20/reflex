@@ -465,6 +465,9 @@ struct scaled : qt::object<scaled>
   constant, since [`announce`](#announcing-a-change) runs it on a read-only one.
 - A **resetter** is callable with no argument, see [below](#resetting).
 
+A listener may delete the object, and the notify signal is not emitted then. A setter and a
+resetter on a `.constant` property never run, and are a compile error.
+
 Defaulted trailing arguments are fine, and so is a static member function. There is one
 accessor of each kind per property. One listener or one resetter may name several
 properties, a getter or a setter only one. A floating-point value may not pass through an
@@ -586,7 +589,7 @@ s.ratioChanged(s.property<"ratio">());
   say that there is none, with `.notify = false` or `.constant = true`. Anything else is a compile error.
   A gadget has no signals and needs nothing.
 - The function has to be `const` and callable with no argument, and returns by value or by
-  reference. It cannot be `static`, nor a slot or an invocable as well. A virtual one answers
+  reference something Qt can copy, no array and no `std::unique_ptr`. It cannot be `static`, nor a slot or an invocable as well. A virtual one answers
   the override.
 - It is no member, so `set(area, 12)` does not compile, and `connect(&s, &sheet::area, ...)`
   compiles and fails at run time with Qt's *signal not found*. Use `setProperty<"area">` and
@@ -623,7 +626,8 @@ struct recorder : qt::object<recorder>
 
 - By member it takes a data member, found as `set` finds it, with the same mistakes fatal at run
   time. By name it takes any property, a computed or an inherited one included.
-- It reads the value and does not compare: called twice, it announces twice. A setter that
+- It reads the value and does not compare: called twice, it announces twice. A listener that
+  announces its own property calls itself without end, where `set` stops at the same value. A setter that
   announces its own property does so twice as well, since the write announces it after.
 - The property needs a listener or a notify signal, and cannot be constant. On a gadget that
   means a listener.

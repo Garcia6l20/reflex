@@ -63,6 +63,19 @@ struct loud_setter : qt::object<loud_setter>
   }
 };
 
+struct doomed : qt::object<doomed>
+{
+  [[= qt::prop{}]] int level = 0;
+
+  [[= qt::listener<^^level>]] void onLevel()
+  {
+    ++deleted;
+    delete this;
+  }
+
+  static inline int deleted = 0;
+};
+
 struct sensor : qt::gadget<sensor>
 {
   [[= qt::prop{.write = false}]] int value = 1;
@@ -193,6 +206,28 @@ TEST_CASE("announce reaches an inherited property")
   s.announce<"peak">();
   CHECK(peak == 13);
   s.announce(s.count);
+}
+
+TEST_CASE("a listener deleting the object stops the notification")
+{
+  int  seen = 0;
+  auto make = [&]
+  {
+    auto* const object = new announced::doomed;
+    QObject::connect(object, &announced::doomed::level, [&](int) { ++seen; });
+    return object;
+  };
+
+  auto* object = make();
+  object->set(object->level, 3);
+  object = make();
+  object->announce(object->level);
+  object = make();
+  object->announce<"level">();
+  object = make();
+  object->QObject::setProperty("level", 4);
+  CHECK(announced::doomed::deleted == 4);
+  CHECK(seen == 0);
 }
 
 TEST_CASE("a setter announcing its own property announces it twice")

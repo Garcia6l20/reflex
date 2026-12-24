@@ -10,6 +10,7 @@
 #include <QtCore/qanystringview.h>
 #include <QtCore/qbytearrayview.h>
 #include <QtCore/qlatin1stringview.h>
+#include <QtCore/qpointer.h>
 #include <QtCore/qstringview.h>
 #include <QtCore/qttypetraits.h>
 #include <QtCore/qutf8stringview.h>
@@ -1176,6 +1177,13 @@ template <meta::info Accessor> consteval void check_accessors_of(meta::info Supe
                       "the " + named + " is &&-qualified and cannot be called on the object",
                       fn);
 
+    if constexpr(Accessor == ^^setter_t)
+    {
+      REFLEX_META_CHECK(not property_spec_of(p).constant,
+                        "the " + named + " can never run: " + std::string{identifier_of(p)}
+                            + " is declared .constant = true; drop one of the two",
+                        fn);
+    }
     if constexpr(Accessor == ^^getter_t)
     {
       REFLEX_META_CHECK(
@@ -1243,6 +1251,11 @@ consteval void check_copies_of(meta::info Super, meta::info Property)
                             meta::add_lvalue_reference(declared_type_of(Property)), type),
                     std::string{display_string_of(type)} + " cannot be copied out of the member "
                         + member + "; give it a getter, or hold a std::shared_ptr",
+                    Property);
+  REFLEX_META_CHECK(is_backed(Property) or meta::is_copy_constructible_type(type),
+                    std::string{display_string_of(type)} + ", the result of " + member
+                        + ", cannot be copied, and Qt reads a property into a copy; return a "
+                          "std::shared_ptr",
                     Property);
   REFLEX_META_CHECK(not is_writable(Property)
                         or accessor_for<^^setter_t>(Super, Property) != meta::null
@@ -1483,6 +1496,11 @@ consteval void check_computed(meta::info Property)
   REFLEX_META_CHECK(not meta::is_rvalue_reference_qualified(Property),
                     named + "&&-qualified, and cannot be called on the object",
                     Property);
+  const auto parameters = parameters_of(Property);
+  REFLEX_META_CHECK(parameters.empty() or not meta::is_explicit_object_parameter(parameters[0]),
+                    named + "takes an explicit object parameter, which is not supported; make it a "
+                            "const member function",
+                    Property);
   REFLEX_META_CHECK(meta::is_const(Property),
                     named + "not const, and Qt reads a property from a const object; add const",
                     Property);
@@ -1491,6 +1509,10 @@ consteval void check_computed(meta::info Property)
                     Property);
   REFLEX_META_CHECK(dealias(meta::remove_cv(return_type_of(Property))) != ^^void,
                     named + "returns void; return the value",
+                    Property);
+  REFLEX_META_CHECK(not meta::is_array_type(meta::remove_reference(return_type_of(Property))),
+                    named + "returns an array, which Qt has no value for; return a QList or a "
+                            "std::array",
                     Property);
   REFLEX_META_CHECK(not meta::has_annotation(Property, ^^qt::slot_t)
                         and not meta::has_annotation(Property, ^^qt::invocable_t),
@@ -1934,8 +1956,15 @@ auto read_property(auto& self) -> typename[:property_type_of(Property):]
   }
 }
 
-/** @brief Runs the listener of @p Property, then emits its notify signal. */
-template <typename Super, meta::info Property> void notify_change(auto& self)
+/** @brief whether @p Super emits a signal for @p Property */
+consteval bool emits_for(meta::info Super, meta::info Property)
+{
+  return property_spec_of(Property).notifying()
+     and meta::is_subclass_of(Super, ^^qt::object, meta::access_context::unchecked());
+}
+
+/** @brief Runs the listener of @p Property. */
+template <typename Super, meta::info Property> void run_listener(auto& self)
 {
   static constexpr auto handler = accessor_for<^^listener_t>(^^Super, Property);
   if constexpr(handler != meta::null)
@@ -1950,8 +1979,12 @@ template <typename Super, meta::info Property> void notify_change(auto& self)
       qt::access<Super>::template call<handler>(self);
     }
   }
-  if constexpr(meta::is_subclass_of(^^Super, ^^qt::object, meta::access_context::unchecked())
-               and property_spec_of(Property).notifying())
+}
+
+/** @brief Emits the notify signal of @p Property, declared or generated. */
+template <typename Super, meta::info Property> void emit_notifier(auto& self)
+{
+  if constexpr(emits_for(^^Super, Property))
   {
     static constexpr constant_string name{published_name_of(Property)};
     static constexpr auto            declared = notifier_for(Property);
@@ -1975,6 +2008,29 @@ template <typename Super, meta::info Property> void notify_change(auto& self)
     {
       self.template propertyChanged<name>();
     }
+  }
+}
+
+/** @brief Runs the listener of @p Property, then emits its notify signal.
+ *
+ * The listener may delete the object, and nothing is emitted then.
+ */
+template <typename Super, meta::info Property> void notify_change(auto& self)
+{
+  if constexpr(accessor_for<^^listener_t>(^^Super, Property) != meta::null
+               and emits_for(^^Super, Property))
+  {
+    const QPointer<QObject> alive{&self};
+    run_listener<Super, Property>(self);
+    if(not alive.isNull())
+    {
+      emit_notifier<Super, Property>(self);
+    }
+  }
+  else
+  {
+    run_listener<Super, Property>(self);
+    emit_notifier<Super, Property>(self);
   }
 }
 
