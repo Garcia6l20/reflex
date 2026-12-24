@@ -787,8 +787,14 @@ consteval bool check_own_name(meta::info T)
              + std::string{identifier_of(first)};
   }
 
-  const auto  published = published_bases_of(lost, ctx).front();
-  const auto  named     = extendable_class_of(published);
+  const auto derives_qobject = [](meta::info R)
+  { return R == ^^QObject or meta::is_subclass_of(R, ^^QObject, meta::access_context::unchecked()); };
+
+  const auto bases     = published_bases_of(lost, ctx);
+  const bool is_object = derives_qobject(lost);
+  const auto published = is_object ? *std::ranges::find_if(bases, derives_qobject) : bases.front();
+  const auto named     = extendable_class_of(published);
+
   std::string advice;
   if(is_reflex_base(published) and meta::is_complete_type(named)
      and meta::is_base_of_type(lost, named))
@@ -798,10 +804,13 @@ consteval bool check_own_name(meta::info T)
   else
   {
     const auto base = extendable_class_of(direct_base_to(lost, published, ctx));
-    advice = std::string{"derive reflex::qt::"}
-           + (meta::is_subclass_of(lost, ^^QObject, meta::access_context::unchecked()) ? "object<"
-                                                                                       : "gadget<")
-           + name + ", " + std::string{display_string_of(base)} + ">";
+    advice = std::string{"derive reflex::qt::"} + (is_object ? "object<" : "gadget<") + name + ", "
+           + std::string{display_string_of(base)} + ">";
+    if(not is_object and bases.size() > 1)
+    {
+      advice += ", and drop " + std::string{display_string_of(extendable_class_of(bases[1]))}
+              + ", since a metaobject has one superclass";
+    }
   }
   REFLEX_META_ERROR(name + " declares " + declared + " and Qt will not see it; " + advice, lost);
 }
@@ -813,12 +822,18 @@ constexpr bool declarations_seen =
     or has_own_metaobject(dealias(meta::remove_cv(^^T)))
     or check_own_name(dealias(meta::remove_cv(^^T)));
 
-/** @brief whether @p T, or the class it points to, declares something Qt will not see */
+/** @brief whether @p T, or the class it points to, declares something Qt will not see
+ *
+ * Qt asks this about every type it boxes. A class with no public base has nothing
+ * to lose, and asking further would cost time and settle `adopted` for a type
+ * `make_gadget` may still mark.
+ */
 template <typename T>
 constexpr bool loses_declarations = [] consteval
 {
   const auto R = dealias(meta::remove_cv(meta::remove_pointer(^^T)));
-  return meta::is_class_type(R) and meta::is_complete_type(R) and not has_own_metaobject(R)
+  return meta::is_class_type(R) and meta::is_complete_type(R)
+     and not bases_of(R, meta::access_context::unprivileged()).empty() and not has_own_metaobject(R)
      and unnamed_declarer_of(R) != meta::null;
 }();
 

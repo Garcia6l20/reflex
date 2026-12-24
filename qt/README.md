@@ -704,9 +704,14 @@ metaobject.
 
 Only one published class can be linked. A second public one is a compile error, and so is a
 published class beside `qt::gadget<point3>`, which belongs in the second argument. An
-unpublished public base with annotations for Qt is refused as well. A private or protected
-struct published without a base is left out without an error. A second `qt::gadget` or
-`Q_GADGET` cannot be a base at all, since both bring a `staticMetaObject`: hold it in a member.
+unpublished public base with annotations for Qt is refused as well.
+
+A private or protected struct published without a base is left out without an error. `set` on
+one of its members, called inside the class, does not compile, or is fatal at run time when
+the class has a writable property of the same type.
+
+A second `qt::gadget` or `Q_GADGET` cannot be a base at all, since both bring a
+`staticMetaObject`. Hold it in a member.
 
 `gadget` hides a function of the base named `set`, `reset`, `property`, `setProperty` or
 `resetProperty`. Call it through the base, `d.base::reset()`.
@@ -1269,8 +1274,11 @@ type as `methodSignature()` answers it.
   for it. Write `qt::object<derived, base>` for an object and `qt::gadget<derived, base>` for a
   gadget. Forgetting it is a compile error where reflex.qt meets the real type: `set` and its
   siblings called on or inside `derived`, `connect` on one of its properties, `qobject_cast`,
-  `QVariant`, `meta_object_of`, the QML exporter, and a class that extends `derived`. Code that
-  only goes through a `base&` reports nothing. A `derived` that declares nothing for Qt is fine.
+  `findChild`, `QVariant`, `meta_object_of`, the QML exporter, and a class that extends
+  `derived`. Code that only goes through a `base&` reports nothing.
+
+  A `derived` that declares nothing for Qt is fine, and is still no target for `qobject_cast`,
+  `findChild` and `findChildren`, as a class without `Q_OBJECT` is not. Cast to `base`.
 - **Disconnecting by naming a target signal or property, and `Qt::UniqueConnection` onto
   one.** Qt compares slots that are member functions only. A unique connection aborts in a
   debug build and connects nothing in a release one. To disconnect, keep the connection:

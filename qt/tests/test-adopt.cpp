@@ -370,6 +370,22 @@ struct marked_late
 };
 }
 
+namespace adopt_test
+{
+struct boxed_first
+{
+  int x = 0;
+};
+constexpr QMetaType boxed_pointer = QMetaType::fromType<boxed_first*>();
+}
+
+consteval
+{
+  qt::make_gadget(^^adopt_test::boxed_first);
+}
+
+static_assert(qt::adopted<boxed_first>, "a pointer boxed before the mark does not settle it");
+
 static_assert(not qt::adopted<marked_late>);
 
 consteval
