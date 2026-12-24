@@ -186,12 +186,13 @@ template <typename Super> struct gadget_impl
           {
             constexpr auto notifier =
                 &Super::template propertyChanged<constant_string{
-                    identifier_of(strings::methods[i].member)}>;
+                    published_name_of(strings::methods[i].member)}>;
             if(index_of_notifier(a, notifier, int(i)))
             {
               return;
             }
-            if constexpr(strings::methods[i].arity == 1)
+            if constexpr(strings::methods[i].arity == 1
+                         and is_backed(strings::methods[i].member))
             {
               if(index_of_notifier(
                      a, qt::access<Super>::template pointer<strings::methods[i].member>(), int(i)))
@@ -223,7 +224,7 @@ template <typename Super> struct gadget_impl
     {
       template for(constexpr auto i : std::views::iota(0uz, strings::property_count))
       {
-        if constexpr(property_spec_of(strings::properties[i]).writable())
+        if constexpr(is_writable(strings::properties[i]))
         {
           if(int(i) == id)
           {

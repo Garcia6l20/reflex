@@ -231,14 +231,15 @@ template <typename T> auto describe() -> class_meta
     constexpr auto spec      = qt::detail::property_spec_of(p);
     constexpr auto reader    = qt::detail::accessor_for<^^qt::getter_t>(^^T, p);
     constexpr auto writer    = qt::detail::accessor_for<^^qt::setter_t>(^^T, p);
-    constexpr auto type_text = std::define_static_string(detail::type_name_of<T>(type_of(p)));
+    constexpr auto type_text = std::define_static_string(
+        detail::type_name_of<T>(qt::detail::declared_type_of(p)));
 
     property_meta described_property;
     described_property.constant   = spec.constant;
     described_property.final      = spec.final;
     described_property.index      = property_index++;
     described_property.lineNumber = int(source_location_of(p).line());
-    described_property.name       = std::string{identifier_of(p)};
+    described_property.name       = std::string{qt::detail::published_name_of(p)};
     described_property.required   = spec.required;
     described_property.type       = std::string{type_text};
 
@@ -246,7 +247,7 @@ template <typename T> auto describe() -> class_meta
     {
       described_property.read = std::string{identifier_of(reader)};
     }
-    if constexpr(spec.writable() and writer != meta::null)
+    if constexpr(qt::detail::is_writable(p) and writer != meta::null)
     {
       described_property.write = std::string{identifier_of(writer)};
     }
@@ -256,7 +257,7 @@ template <typename T> auto describe() -> class_meta
       described_property.reset = std::string{identifier_of(function)};
     }
     if constexpr((spec.read and reader == meta::null)
-                 or (spec.writable() and writer == meta::null))
+                 or (qt::detail::is_writable(p) and writer == meta::null))
     {
       described_property.member = std::string{identifier_of(p)};
     }
@@ -315,9 +316,11 @@ template <typename T> auto describe() -> class_meta
       if constexpr(entry.arity == 1)
       {
         constexpr auto value_text =
-            std::define_static_string(detail::type_name_of<T>(type_of(entry.member)));
+            std::define_static_string(
+            detail::type_name_of<T>(qt::detail::declared_type_of(entry.member)));
         described_method.arguments.push_back(
-            {.name = std::string{identifier_of(entry.member)}, .type = std::string{value_text}});
+            {.name = std::string{qt::detail::published_name_of(entry.member)},
+             .type = std::string{value_text}});
       }
     }
     else

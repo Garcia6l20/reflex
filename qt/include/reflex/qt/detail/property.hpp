@@ -209,18 +209,54 @@ template <meta::info Property> inline constexpr notifier_t<Property> notifier{};
 
 namespace detail
 {
-/** @brief @p Property's `prop` annotation, `constant` on a `const` member */
-consteval auto property_spec_of(meta::info Property) -> prop
+/** @brief whether a data member holds the value of @p Property */
+consteval bool is_backed(meta::info Property)
 {
-  auto spec     = meta::annotation_value_of_with<prop>(Property);
-  spec.constant = spec.constant or meta::is_const_type(type_of(Property));
-  return spec;
+  return meta::is_nonstatic_data_member(Property);
+}
+
+/** @brief the type @p Property is declared with, `const` included */
+consteval auto declared_type_of(meta::info Property) -> meta::info
+{
+  return type_of(Property);
 }
 
 /** @brief the type a metacall stores @p Property's value in, never `const` */
 consteval auto property_type_of(meta::info Property) -> meta::info
 {
-  return meta::remove_cv(type_of(Property));
+  return meta::remove_cv(declared_type_of(Property));
+}
+
+/** @brief whether @p Property is a `const` member, which nothing can change */
+consteval bool is_const_member(meta::info Property)
+{
+  return is_backed(Property) and meta::is_const_type(declared_type_of(Property));
+}
+
+/** @brief whether @p Property is a data member of exactly the type @p type */
+consteval bool is_member_of_type(meta::info Property, meta::info type)
+{
+  return is_backed(Property) and dealias(declared_type_of(Property)) == dealias(type);
+}
+
+/** @brief the name Qt knows @p Property by, where `identifier_of` is the C++ one */
+consteval auto published_name_of(meta::info Property) -> std::string_view
+{
+  return identifier_of(Property);
+}
+
+/** @brief @p Property's `prop` annotation, `constant` on a `const` member */
+consteval auto property_spec_of(meta::info Property) -> prop
+{
+  auto spec     = meta::annotation_value_of_with<prop>(Property);
+  spec.constant = spec.constant or is_const_member(Property);
+  return spec;
+}
+
+/** @brief whether a write of @p Property is allowed */
+consteval bool is_writable(meta::info Property)
+{
+  return property_spec_of(Property).writable();
 }
 
 /** @brief a constant array a variable template can hold and `extract` can read back */
@@ -292,7 +328,7 @@ consteval auto name_member(meta::info member, std::string_view name) -> named_me
 /** @brief the name of the notify signal @p Property generates */
 consteval std::string notifier_name_of(meta::info Property)
 {
-  return std::string{identifier_of(Property)} + "Changed";
+  return std::string{published_name_of(Property)} + "Changed";
 }
 
 /** @brief whether the data member @p Member is a `signal` */
@@ -383,6 +419,46 @@ consteval auto properties_of(meta::info Super) -> constant_list<meta::info>
 {
   return recall<constant_list<meta::info>>(^^kept_properties, {Super});
 }
+
+/** @brief whether @p Super itself publishes @p Property */
+consteval bool declares_property(meta::info Super, meta::info Property)
+{
+  for(auto p : properties_of(Super))
+  {
+    if(p == Property)
+    {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** @brief a property as a template argument, in the one spelling @ref properties_of gives it
+ *
+ * `^^area` and `^^box::area` compare equal, and GCC 16 can still take them for
+ * two arguments and emit one symbol twice, which it does for a member function.
+ * The constructor settles the spelling before the argument exists. What names no
+ * property is kept as it is, for @ref check_declared to reject.
+ */
+struct property_ref
+{
+  meta::info value;
+
+  consteval property_ref(meta::info raw) : value{raw}
+  {
+    if(not has_parent(raw) or not is_type(parent_of(raw)) or not is_class_type(parent_of(raw)))
+    {
+      return;
+    }
+    for(auto p : properties_of(parent_of(raw)))
+    {
+      if(p == raw)
+      {
+        value = p;
+      }
+    }
+  }
+};
 
 /** @brief the declared signal notifying @p Property, `meta::null` when it is generated
  *
@@ -477,7 +553,7 @@ consteval bool observed_through_member(meta::info Property);
 
 consteval bool find_observed(meta::info Property)
 {
-  if(not notifier_carries_value(Property))
+  if(not is_backed(Property) or not notifier_carries_value(Property))
   {
     return false;
   }
@@ -503,13 +579,12 @@ consteval bool observed_through_member(meta::info Property)
   return recall<bool>(^^found_observed, {Property});
 }
 
-/** @brief the data member of @p Super named @p name and annotated as a property */
+/** @brief the property @p Super itself publishes as @p name, `meta::null` with none */
 consteval auto property_named(meta::info Super, std::string_view name) -> meta::info
 {
-  for(auto p : meta::nonstatic_data_members_annotated_with(
-          Super, ^^prop, meta::access_context::unchecked()))
+  for(auto p : properties_of(Super))
   {
-    if(identifier_of(p) == name)
+    if(published_name_of(p) == name)
     {
       return p;
     }
@@ -747,7 +822,7 @@ consteval auto conventional_candidates_for(meta::info Super, meta::info Property
   {
     return {};
   }
-  const std::string       name = conventional_name_of<Accessor>(identifier_of(Property));
+  const std::string       name = conventional_name_of<Accessor>(published_name_of(Property));
   std::vector<meta::info> candidates;
   for(auto const& fn : functions_of(Super))
   {
@@ -846,7 +921,7 @@ consteval void check_conventional_accessor(meta::info Super, meta::info Property
   const std::string noun{accessor_noun<Accessor>()};
   const std::string type_name{display_string_of(dealias(type))};
   const std::string subject =
-      "the property " + std::string{identifier_of(Property)} + " of " + class_name_of(Super);
+      "the property " + std::string{published_name_of(Property)} + " of " + class_name_of(Super);
 
   std::string list;
   for(auto fn : best.empty() ? candidates : best)
@@ -887,15 +962,14 @@ template <meta::info Accessor> consteval void check_accessors_of(meta::info Supe
     const std::string noun{accessor_noun<Accessor>()};
     const std::string named = noun + " " + meta::spelling_of(fn);
 
-    REFLEX_META_CHECK(p != meta::null and meta::is_nonstatic_data_member(p)
-                          and meta::has_annotation(p, ^^prop) and parent_of(p) == Super,
+    REFLEX_META_CHECK(declares_property(Super, p),
                       "the " + named + " names " + std::string{display_string_of(p)}
                           + ", which is not a data member of " + class_name_of(Super)
                           + " annotated with prop{}",
                       fn);
     const auto first = annotated_accessor_for<Accessor>(Super, p);
     REFLEX_META_CHECK(first == fn,
-                      "the property " + std::string{identifier_of(p)} + " already has a " + noun
+                      "the property " + std::string{published_name_of(p)} + " already has a " + noun
                           + ", " + meta::spelling_of(first) + "; keep one",
                       fn);
     if constexpr(Accessor == ^^getter_t or Accessor == ^^setter_t)
@@ -910,7 +984,7 @@ template <meta::info Accessor> consteval void check_accessors_of(meta::info Supe
                           fn);
       }
     }
-    REFLEX_META_CHECK(Accessor == ^^getter_t or not meta::is_const_type(type_of(p)),
+    REFLEX_META_CHECK(Accessor == ^^getter_t or not is_const_member(p),
                       "the " + named + " names " + std::string{identifier_of(p)}
                           + ", which is a const member and never changes; drop the " + noun
                           + " or the const",
@@ -961,7 +1035,7 @@ template <meta::info Accessor> consteval void check_accessors_of(meta::info Supe
                         "the " + named + " must be callable with no argument or with one "
                             + type_name + ", the value of " + std::string{identifier_of(p)},
                         fn);
-      REFLEX_META_CHECK(property_spec_of(p).writable() or is_resettable(p),
+      REFLEX_META_CHECK(is_writable(p) or is_resettable(p),
                         "the " + named + " can never run: nothing changes "
                             + std::string{identifier_of(p)}
                             + ", which is constant, or read-only with no resetter; drop the "
@@ -987,11 +1061,12 @@ consteval void check_copies_of(meta::info Super, meta::info Property)
 
   REFLEX_META_CHECK(not spec.read or accessor_for<^^getter_t>(Super, Property) != meta::null
                         or meta::is_convertible_type(
-                            meta::add_lvalue_reference(type_of(Property)), type),
+                            meta::add_lvalue_reference(declared_type_of(Property)), type),
                     std::string{display_string_of(type)} + " cannot be copied out of the member "
                         + member + "; give it a getter, or hold a std::shared_ptr",
                     Property);
-  REFLEX_META_CHECK(not spec.writable() or accessor_for<^^setter_t>(Super, Property) != meta::null
+  REFLEX_META_CHECK(not is_writable(Property)
+                        or accessor_for<^^setter_t>(Super, Property) != meta::null
                         or meta::is_assignable_type(lvalue, lvalue),
                     std::string{display_string_of(type)} + " cannot be copied into the member "
                         + member
@@ -1017,8 +1092,7 @@ consteval void check_notifier_annotations(meta::info Super)
     {
       const std::string named = "the notifier " + std::string{identifier_of(m)};
       REFLEX_META_CHECK(is_signal(m), named + " is not a signal<...> data member", m);
-      REFLEX_META_CHECK(p != meta::null and meta::is_nonstatic_data_member(p)
-                            and meta::has_annotation(p, ^^prop) and parent_of(p) == Super,
+      REFLEX_META_CHECK(declares_property(Super, p),
                         named + " names " + std::string{display_string_of(p)}
                             + ", which is not a data member of " + class_name_of(Super)
                             + " annotated with prop{}",
@@ -1029,7 +1103,7 @@ consteval void check_notifier_annotations(meta::info Super)
                               "true or its const",
                         m);
       REFLEX_META_CHECK(not std::ranges::contains(claimed, p),
-                        "the property " + std::string{identifier_of(p)}
+                        "the property " + std::string{published_name_of(p)}
                             + " already has a notifier; keep one",
                         m);
       claimed.push_back(p);
@@ -1050,7 +1124,7 @@ consteval void check_notifier_of(meta::info Super, meta::info Property)
   {
     return;
   }
-  const std::string property{identifier_of(Property)};
+  const std::string property{published_name_of(Property)};
 
   if(const auto declared = notifier_for(Property); declared != meta::null)
   {
@@ -1093,8 +1167,8 @@ consteval void check_notifier_of(meta::info Super, meta::info Property)
                           + " generates the signal " + name
                           + ", and the class declares one of that name; delete it, the generated "
                             "one carries the value, or annotate it with qt::notifier<^^"
-                          + property + "> below the property, or declare the property .notify = "
-                          + "false",
+                          + std::string{identifier_of(Property)}
+                          + "> below the property, or declare the property .notify = false",
                       m);
   }
   for(auto const& [fn, spelled, length] : functions_of(Super))
@@ -1129,7 +1203,7 @@ consteval void check_shadowed_notifiers(meta::info Super, meta::info Base)
     {
       continue;
     }
-    for(auto p : meta::nonstatic_data_members_annotated_with(base, ^^prop, ctx))
+    for(auto p : properties_of(base))
     {
       if(not property_spec_of(p).notifying() or notifier_for(p) != meta::null)
       {
@@ -1139,14 +1213,15 @@ consteval void check_shadowed_notifiers(meta::info Super, meta::info Base)
       for(auto m : meta::nonstatic_data_members_of(Super, ctx))
       {
         const bool same = is_signal(m) and has_identifier(m) and identifier_of(m) == name;
+        const auto own  = properties_of(Super);
         REFLEX_META_CHECK(
             not same
-                or std::ranges::any_of(
-                    meta::nonstatic_data_members_annotated_with(Super, ^^prop, ctx),
-                    [m](meta::info own) { return notifier_for(own) == m; }),
+                or std::ranges::any_of(own.begin(),
+                                       own.end(),
+                                       [m](meta::info p) { return notifier_for(p) == m; }),
             "the signal " + name + " of " + class_name_of(Super)
                 + " has the name of the notify signal the inherited property "
-                + std::string{identifier_of(p)} + " of " + class_name_of(base)
+                + std::string{published_name_of(p)} + " of " + class_name_of(base)
                 + " generates, and no write emits it; delete it and connect to the property, or "
                   "rename it",
             m);
@@ -1160,11 +1235,11 @@ consteval void check_spec_of(meta::info Property)
 {
   const auto spec = property_spec_of(Property);
   REFLEX_META_CHECK(spec.read or spec.write,
-                    "the property " + std::string{identifier_of(Property)}
+                    "the property " + std::string{published_name_of(Property)}
                         + " is neither readable nor writable; set .read or .write",
                     Property);
-  REFLEX_META_CHECK(spec.read or not meta::is_const_type(type_of(Property)),
-                    "the property " + std::string{identifier_of(Property)}
+  REFLEX_META_CHECK(spec.read or not is_const_member(Property),
+                    "the property " + std::string{published_name_of(Property)}
                         + " is a const member declared .read = false, so it is neither "
                           "readable nor writable; drop one of the two",
                     Property);
@@ -1233,20 +1308,6 @@ template <typename Super> constexpr bool valid_properties = [] consteval
   return valid;
 }();
 
-/** @brief whether @p Super itself publishes @p Property */
-consteval bool declares_property(meta::info Super, meta::info Property)
-{
-  for(auto p : meta::nonstatic_data_members_annotated_with(
-          Super, ^^prop, meta::access_context::unchecked()))
-  {
-    if(p == Property)
-    {
-      return true;
-    }
-  }
-  return false;
-}
-
 /** @brief rejects a member @p Super does not publish as a property */
 consteval void check_declared(meta::info Super, meta::info Property)
 {
@@ -1261,7 +1322,7 @@ consteval bool check_readable(meta::info Super, meta::info Property)
 {
   check_declared(Super, Property);
   REFLEX_META_CHECK(property_spec_of(Property).read,
-                    "the property " + std::string{identifier_of(Property)}
+                    "the property " + std::string{published_name_of(Property)}
                         + " is declared .read = false and cannot be read",
                     Property);
   return true;
@@ -1271,12 +1332,12 @@ consteval bool check_readable(meta::info Super, meta::info Property)
 consteval bool check_writable(meta::info Super, meta::info Property)
 {
   check_declared(Super, Property);
-  REFLEX_META_CHECK(not meta::is_const_type(type_of(Property)),
-                    "the property " + std::string{identifier_of(Property)}
+  REFLEX_META_CHECK(not is_const_member(Property),
+                    "the property " + std::string{published_name_of(Property)}
                         + " is a const member and cannot be written",
                     Property);
-  REFLEX_META_CHECK(property_spec_of(Property).writable(),
-                    "the property " + std::string{identifier_of(Property)}
+  REFLEX_META_CHECK(is_writable(Property),
+                    "the property " + std::string{published_name_of(Property)}
                         + " is declared .write = false or .constant = true and cannot be written",
                     Property);
   return true;
@@ -1285,18 +1346,18 @@ consteval bool check_writable(meta::info Super, meta::info Property)
 /** @brief rejects a property with no notify signal */
 consteval bool check_notifying(meta::info Property)
 {
-  REFLEX_META_CHECK(not meta::is_const_type(type_of(Property)),
-                    "the property " + std::string{identifier_of(Property)}
+  REFLEX_META_CHECK(not is_const_member(Property),
+                    "the property " + std::string{published_name_of(Property)}
                         + " is a const member and publishes no notify signal",
                     Property);
   REFLEX_META_CHECK(property_spec_of(Property).notifying(),
-                    "the property " + std::string{identifier_of(Property)}
+                    "the property " + std::string{published_name_of(Property)}
                         + " publishes no notify signal; drop its .notify = false or "
                           ".constant = true",
                     Property);
   const auto declared = notifier_for(Property);
   REFLEX_META_CHECK(declared == meta::null,
-                    "the property " + std::string{identifier_of(Property)}
+                    "the property " + std::string{published_name_of(Property)}
                         + " is notified by the declared signal "
                         + std::string{identifier_of(declared)} + "; connect to it, or emit it, instead",
                     Property);
@@ -1350,11 +1411,10 @@ consteval auto changeable_properties_of(meta::info Super, meta::info type, chang
   std::vector<meta::info> found;
   if(meta::is_subclass_of(Super, substitute(^^qt::gadget, {Super}), ctx))
   {
-    for(auto p : meta::nonstatic_data_members_annotated_with(Super, ^^prop, ctx))
+    for(auto p : properties_of(Super))
     {
-      const bool allowed =
-          Change == change::write ? property_spec_of(p).writable() : is_resettable(p);
-      if(allowed and dealias(type_of(p)) == dealias(type))
+      const bool allowed = Change == change::write ? is_writable(p) : is_resettable(p);
+      if(allowed and is_member_of_type(p, type))
       {
         found.push_back(p);
       }
@@ -1398,24 +1458,21 @@ consteval bool check_mutable(meta::info Super, bool is_const, change Change)
  */
 consteval bool check_connectable(meta::info Super, meta::info type)
 {
-  for(auto p : meta::nonstatic_data_members_annotated_with(
-          Super, ^^prop, meta::access_context::unchecked()))
+  for(auto p : properties_of(Super))
   {
-    if((observed_through_member(p) or property_spec_of(p).writable())
-       and dealias(type_of(p)) == dealias(type))
+    if((observed_through_member(p) or is_writable(p)) and is_member_of_type(p, type))
     {
       return true;
     }
   }
-  for(auto p : meta::nonstatic_data_members_annotated_with(
-          Super, ^^prop, meta::access_context::unchecked()))
+  for(auto p : properties_of(Super))
   {
     REFLEX_META_CHECK(not property_spec_of(p).constant
                           or dealias(property_type_of(p)) != dealias(meta::remove_const(type)),
                       class_name_of(Super) + " has no property of type "
                           + std::string{display_string_of(dealias(property_type_of(p)))}
                           + " to connect, and "
-                          + std::string{identifier_of(p)}
+                          + std::string{published_name_of(p)}
                           + " is constant: it takes no write and has no notify signal",
                       p);
   }
@@ -1470,7 +1527,7 @@ template <typename Super, meta::info Property> void notify_change(auto& self)
   if constexpr(meta::is_subclass_of(^^Super, ^^qt::object, meta::access_context::unchecked())
                and property_spec_of(Property).notifying())
   {
-    static constexpr constant_string name{identifier_of(Property)};
+    static constexpr constant_string name{published_name_of(Property)};
     static constexpr auto            declared = notifier_for(Property);
     if constexpr(declared != meta::null)
     {
@@ -1580,7 +1637,7 @@ consteval bool check_resettable(meta::info Super, meta::info Property)
 {
   check_declared(Super, Property);
   REFLEX_META_CHECK(is_resettable(Property),
-                    "the property " + std::string{identifier_of(Property)}
+                    "the property " + std::string{published_name_of(Property)}
                         + " has no resetter; annotate a member function with qt::resetter",
                     Property);
   return true;

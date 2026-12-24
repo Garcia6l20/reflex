@@ -292,10 +292,8 @@ template <typename Tag, typename Super> struct meta_strings
   static constexpr auto properties = [] consteval
   {
     static_assert(valid_properties<Super>);
-    const auto declared = reachable(define_static_array(
-        meta::nonstatic_data_members_annotated_with(^^Super,
-                                                    ^^qt::prop,
-                                                    meta::access_context::unchecked())));
+    const auto list     = properties_of(^^Super);
+    const auto declared = reachable({list.first, list.count});
     for(auto p : declared)
     {
       for(auto a : {accessor_for<^^qt::getter_t>(^^Super, p),
@@ -380,7 +378,7 @@ template <typename Tag, typename Super> struct meta_strings
 
     for(auto p : properties)
     {
-      try_push(type_of(p));
+      try_push(declared_type_of(p));
     }
     for(auto const& e : methods)
     {
@@ -488,7 +486,7 @@ template <typename Tag, typename Super> struct meta_strings
     }
     for(auto p : properties)
     {
-      push(identifier_of(p));
+      push(published_name_of(p));
     }
     for(auto t : custom_types)
     {
@@ -537,7 +535,7 @@ template <typename Tag, typename Super> struct meta_strings
     const auto declared = notifier_for(Property);
     if(declared == meta::null)
     {
-      return notifier_index_of(identifier_of(Property));
+      return notifier_index_of(published_name_of(Property));
     }
     for(std::size_t i = 0; i < methods.size(); ++i)
     {
@@ -554,7 +552,7 @@ template <typename Tag, typename Super> struct meta_strings
   {
     for(std::size_t i = 0; i < methods.size(); ++i)
     {
-      if(methods[i].kind == method_kind::notifier and identifier_of(methods[i].member) == name)
+      if(methods[i].kind == method_kind::notifier and published_name_of(methods[i].member) == name)
       {
         return i;
       }
@@ -632,7 +630,8 @@ template <typename Tag, typename Super> struct meta_strings
                          empty_string_index,
                          QMC::AccessPublic,
                          QMetaType::Void,
-                         {{{meta_type_id_of(type_of(p)), index_of(identifier_of(p))}}});
+                         {{{meta_type_id_of(declared_type_of(p)),
+                            index_of(published_name_of(p))}}});
       }
     }
     else
@@ -670,7 +669,7 @@ template <typename Tag, typename Super> struct meta_strings
     {
       flags &= ~uint(QMC::Readable);
     }
-    if constexpr(spec.writable())
+    if constexpr(is_writable(p))
     {
       flags |= QMC::Writable;
     }
@@ -690,20 +689,21 @@ template <typename Tag, typename Super> struct meta_strings
     {
       flags |= QMC::Required;
     }
-    if constexpr(is_enum_or_flags(type_of(p)))
+    if constexpr(is_enum_or_flags(declared_type_of(p)))
     {
       flags |= QMC::EnumOrFlag;
     }
     if constexpr(constexpr auto writer = accessor_for<^^qt::setter_t>(^^Super, p);
-                 spec.writable() and writer != meta::null
-                 and identifier_of(writer) == conventional_name_of<^^qt::setter_t>(identifier_of(p)))
+                 is_writable(p) and writer != meta::null
+                 and identifier_of(writer)
+                         == conventional_name_of<^^qt::setter_t>(published_name_of(p)))
     {
       flags |= QMC::StdCppSet;
     }
     constexpr uint notify_id =
         (is_object and spec.notifying()) ? uint(notify_index_of(p)) : uint(-1);
-    return QtMocHelpers::PropertyData<property_type>(index_of(identifier_of(p)),
-                                                     meta_type_id_of(type_of(p)),
+    return QtMocHelpers::PropertyData<property_type>(index_of(published_name_of(p)),
+                                                     meta_type_id_of(declared_type_of(p)),
                                                      flags,
                                                      notify_id);
   }

@@ -1457,6 +1457,58 @@ TEST_CASE("a move-only property without the accessor it needs is rejected by nam
   }
 }
 
+/** @brief names its property by a reflection taken inside the class */
+struct named_inside : gadget<named_inside>
+{
+  [[= prop{}]] int value = 1;
+  [[= resetter<^^value>]] void clear()
+  {
+    value = 0;
+  }
+
+  int read()
+  {
+    return property<^^value>();
+  }
+  void write(int v)
+  {
+    setProperty<^^value>(v);
+  }
+  void restore()
+  {
+    resetProperty<^^value>();
+  }
+};
+
+TEST_CASE("a property is one template argument wherever its reflection is taken")
+{
+  named_inside n;
+
+  n.write(5);
+  CHECK(n.property<^^named_inside::value>() == 5);
+  n.setProperty<^^named_inside::value>(6);
+  CHECK(n.read() == 6);
+  CHECK(n.property<"value">() == 6);
+  n.resetProperty<^^named_inside::value>();
+  CHECK(n.read() == 0);
+  n.setProperty<"value">(7);
+  n.restore();
+  CHECK(n.value == 0);
+}
+
+TEST_CASE("a reflection that names no property is kept for the rejection to name")
+{
+  consteval
+  {
+    REFLEX_CONSTEVAL_THROWS_WITH(
+        "accessed::listener_calls is not a property of accessed; annotate it with prop{}",
+        qtd::check_readable(^^accessed, qtd::property_ref{^^accessed::listener_calls}.value));
+  }
+  static_assert(qtd::property_ref{^^int}.value == ^^int);
+  static_assert(qtd::property_ref{^^::}.value == ^^::);
+  static_assert(qtd::property_ref{^^accessed::p1}.value == ^^accessed::p1);
+}
+
 TEST_CASE("a property query the class cannot answer is rejected at compile time")
 {
   consteval
