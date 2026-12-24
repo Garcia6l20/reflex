@@ -592,9 +592,10 @@ s.ratioChanged(s.property<"ratio">());
 - The function has to be `const` and callable with no argument, and returns by value or by
   reference something Qt can copy, no array and no `std::unique_ptr`. It cannot be `static`, nor a slot or an invocable as well. A virtual one answers
   the override.
-- It is no member, so `set(area, 12)` does not compile, and `connect(&s, &sheet::area, ...)`
-  compiles and fails at run time with Qt's *signal not found*. Use `setProperty<"area">` and
-  `&sheet::propertyChanged<"area">`.
+- It is no member, so `set(area, 12)` does not compile. Use `setProperty<"area">(12)`.
+- `connect(&s, &sheet::area, slot)` runs a slot that takes no argument. For the value, connect to
+  `&sheet::propertyChanged<"area">`. On a virtual getter it fails at run time with Qt's *signal
+  not found*.
 - `^^area` does not compile when `area` is overloaded.
 
 #### Following the inputs
