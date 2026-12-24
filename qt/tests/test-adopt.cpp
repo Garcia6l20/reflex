@@ -124,6 +124,14 @@ struct unmarked_over_gadget : twin
 {
 };
 
+struct [[= qt::publish]] over_wrapper : qt::gadget<twin>
+{
+};
+
+struct [[= qt::publish]] over_object_wrapper : qt::object<inherited_object>
+{
+};
+
 struct [[= qt::publish]] over_qobject : QObject
 {
   [[= qt::prop{}]] int b = 0;
@@ -264,6 +272,13 @@ TEST_CASE("the annotation on a class a base already decides for is rejected")
         "publish it over; derive reflex::qt::gadget<adopt_test::over_gadget, adopt_test::twin> "
         "instead",
         qtd::is_annotated_gadget(^^over_gadget));
+    REFLEX_CONSTEVAL_THROWS_WITH(
+        "derive reflex::qt::gadget<adopt_test::over_wrapper, adopt_test::twin> instead",
+        qtd::is_annotated_gadget(^^over_wrapper));
+    REFLEX_CONSTEVAL_THROWS_WITH(
+        "derive reflex::qt::object<adopt_test::over_object_wrapper, "
+        "adopt_test::inherited_object> instead",
+        qtd::is_annotated_gadget(^^over_object_wrapper));
     REFLEX_CONSTEVAL_THROWS_WITH(
         "adopt_test::over_qobject derives the QObject class QObject, which qt::publish cannot "
         "publish it over; derive reflex::qt::object<adopt_test::over_qobject, QObject> instead",

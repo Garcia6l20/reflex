@@ -76,7 +76,7 @@ template <typename Super> struct gadget_impl
     {
       return QMetaObject::SuperData::link<Super::parent_type::staticMetaObject>();
     }
-    else if constexpr(constexpr auto base = gadget_base_of(^^Super); base != meta::null)
+    else if constexpr(constexpr auto base = linked_base_of(^^Super); base != meta::null)
     {
       return super_data_of<typename[:base:]>();
     }

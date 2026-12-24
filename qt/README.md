@@ -665,8 +665,12 @@ p.setProperty<"y">(4);
 
 `point3` inherits the properties and the methods of `point`, in C++, in Qt and in QML. The
 base is a `qt::gadget`, a struct published [without a base](#without-a-base), or a class with
-moc's `Q_GADGET`. The properties of a moc class cannot be reflected, so `set` and
-`setProperty<"x">` do not reach them. `QMetaProperty` and QML do.
+moc's `Q_GADGET`. A plain struct over one of these works too, as long as it declares nothing
+for Qt itself. One that does has to be published, and the error says how.
+
+The properties of a moc class cannot be reflected, so `setProperty<"x">` on one does not
+compile, and `set` on its member does not compile or is fatal at run time, when the derived
+class has a writable property of the same type. `QMetaProperty` and QML reach them.
 
 The struct stays an aggregate, and each base adds two levels of braces: `point3{{{{}, 3, 4}}, 5}`.
 A base without a default constructor is built through `gadget`:
@@ -684,6 +688,10 @@ struct large : qt::gadget<large, size>
   large() : gadget{size(7)} {}
 };
 ```
+
+In a class template, name the class in front of it: `large() : large::gadget{size(7)} {}`.
+When the base has a virtual function, `gadget` takes its constructors as well,
+`large() : gadget{7} {}`, which also serves a base that cannot be moved.
 
 Qt hands a `point3` to the metaobject of `point` at the same address, so three shapes are a
 compile error: a virtual function in the derived class when the base has none, a virtual

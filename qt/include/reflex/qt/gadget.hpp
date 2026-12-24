@@ -30,6 +30,10 @@ template <typename Super> struct __attribute__((visibility("default"))) no_gadge
 
 template <typename Super, typename BaseT>
 using gadget_parent_t = std::conditional_t<std::is_void_v<BaseT>, no_gadget_base<Super>, BaseT>;
+
+/** @brief a gadget base no aggregate can start with, a class with a virtual function */
+template <typename BaseT>
+concept polymorphic_gadget = std::is_polymorphic_v<BaseT> and not std::is_base_of_v<QObject, BaseT>;
 }
 
 /** @brief CRTP base publishing @p Super to Qt as a `Q_GADGET`
@@ -224,6 +228,37 @@ private:
              writes ? "writable" : "resettable");
     }
   }
+};
+
+/** @brief a gadget extending a class with a virtual function, built through its constructors
+ *
+ * Such a class ends the aggregate, so `gadget{base(...)}` needs a constructor to
+ * call. Declaring one on the template above would end it for every other gadget.
+ */
+template <typename Super, detail::polymorphic_gadget BaseT>
+class __attribute__((visibility("default"))) gadget<Super, BaseT>
+    : public BaseT
+    , public gadget<Super>
+{
+  using base_type = std::remove_cv_t<BaseT>;
+  using own_type  = gadget<Super>;
+
+public:
+  using base_type::base_type;
+  using own_type::property;
+  using own_type::reset;
+  using own_type::resetProperty;
+  using own_type::set;
+  using own_type::setProperty;
+  using own_type::staticMetaObject;
+
+  gadget() = default;
+
+  explicit gadget(base_type base) : base_type(std::move(base))
+  {}
+
+private:
+  static constexpr bool QtGadgetHelper = false;
 };
 }
 

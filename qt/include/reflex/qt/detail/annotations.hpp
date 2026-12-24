@@ -10,6 +10,7 @@
 #include <QtCore/qflags.h>
 #include <QtCore/qobject.h>
 
+#include <algorithm>
 #include <cstddef>
 #include <string>
 #include <string_view>
@@ -350,6 +351,19 @@ consteval bool is_published_enum(meta::info M)
   return publish or (not skip and is_public(M));
 }
 
+/** @brief whether @p T is a `gadget` or an `object` itself, not a class deriving one */
+consteval bool is_reflex_base(meta::info T)
+{
+  return meta::is_template_instance_of(T, ^^qt::gadget)
+      or meta::is_template_instance_of(T, ^^qt::object);
+}
+
+/** @brief the class to write where @p Base was given, `X` for a `gadget<X>` or an `object<X>` */
+consteval auto extendable_class_of(meta::info Base) -> meta::info
+{
+  return is_reflex_base(Base) ? dealias(template_arguments_of(Base)[0]) : Base;
+}
+
 /** @brief rejects publishing the class @p T as a gadget when a base decides otherwise
  *
  * A class naming itself in `qt::gadget` or `qt::object` is published already.
@@ -370,7 +384,7 @@ consteval void check_adoptable(meta::info T, std::string const& by)
   for(auto b : bases_of(T, ctx))
   {
     const auto        base = meta::dealias(type_of(b));
-    const std::string base_name{display_string_of(base)};
+    const std::string base_name{display_string_of(extendable_class_of(base))};
     REFLEX_META_CHECK(not meta::is_subclass_of(base, ^^QObject, ctx) and base != ^^QObject,
                       name + " derives the QObject class " + base_name + ", which " + by
                           + " cannot publish it over; derive reflex::qt::object<" + name + ", "
@@ -497,6 +511,143 @@ struct qml
 
 namespace detail
 {
+consteval bool is_timer_member(meta::info M);
+
+/** @brief whether a metaobject describes @p T itself, written by reflex.qt or by moc */
+consteval bool has_own_metaobject(meta::info T)
+{
+  return names_itself(T)
+      or (not is_reflex_base(T)
+          and meta::member_named(T, "staticMetaObject", meta::access_context::unchecked())
+                  != meta::null);
+}
+
+/** @brief whether @p T itself, bases left out, declares something only a metaobject carries
+ *
+ * An enumeration does not count: a public one needs no annotation, so it says
+ * nothing about Qt.
+ */
+consteval bool declares_for_qt(meta::info T)
+{
+  constexpr auto ctx = meta::access_context::unchecked();
+  return properties_of(T).count > 0 or meta::has_annotation(T, ^^qt::classinfo)
+      or meta::has_annotation(T, ^^qt::qml)
+      or std::ranges::any_of(meta::members_of(T, ctx),
+                             [](meta::info m)
+                             {
+                               if(meta::is_function(m))
+                               {
+                                 return meta::has_annotation(m, ^^qt::slot_t)
+                                     or meta::has_annotation(m, ^^qt::invocable_t);
+                               }
+                               return meta::is_nonstatic_data_member(m)
+                                  and (is_signal(m) or is_timer_member(m));
+                             });
+}
+
+/** @brief the nearest classes under @p T with a metaobject of their own, each once
+ *
+ * A `gadget<other>` that no `other` derives is one of them, and nothing can
+ * extend it.
+ *
+ * @param ctx decides whether a private or protected base is looked at
+ */
+consteval auto published_bases_of(meta::info T, meta::access_context ctx)
+    -> std::vector<meta::info>
+{
+  std::vector<meta::info> found;
+  const auto collect = [&found, ctx, T = dealias(T)](this auto const& self, meta::info from) -> void
+  {
+    for(auto b : bases_of(from, ctx))
+    {
+      const auto base = dealias(type_of(b));
+      const bool ends = is_reflex_base(base) ? extendable_class_of(base) != T
+                                             : has_own_metaobject(base);
+      if(not ends)
+      {
+        self(base);
+      }
+      else if(not std::ranges::contains(found, base))
+      {
+        found.push_back(base);
+      }
+    }
+  };
+  collect(T);
+  return found;
+}
+
+/** @brief @p T or a public base whose declarations no metaobject carries, `meta::null` with none */
+consteval auto unpublished_declarer_of(meta::info T) -> meta::info
+{
+  if(is_reflex_base(T) or has_own_metaobject(T))
+  {
+    return meta::null;
+  }
+  if(declares_for_qt(T))
+  {
+    return T;
+  }
+  for(auto b : bases_of(T, meta::access_context::unprivileged()))
+  {
+    if(const auto found = unpublished_declarer_of(dealias(type_of(b))); found != meta::null)
+    {
+      return found;
+    }
+  }
+  return meta::null;
+}
+
+/** @brief the class whose metaobject stands for @p Base when a class extends it
+ *
+ * @p Base itself, or the one published class it inherits publicly when nothing
+ * in between declares anything for Qt. moc links the same one. `meta::null` when
+ * there is no such class.
+ */
+consteval auto metaobject_owner_of(meta::info Base) -> meta::info
+{
+  if(is_reflex_base(Base))
+  {
+    return meta::null;
+  }
+  if(has_own_metaobject(Base))
+  {
+    return Base;
+  }
+  const auto bases = published_bases_of(Base, meta::access_context::unprivileged());
+  return bases.size() == 1 and not is_reflex_base(bases.front())
+             and unpublished_declarer_of(Base) == meta::null
+           ? bases.front()
+           : meta::null;
+}
+
+/** @brief the class whose metaobject is the superclass of the gadget @p Super's, `meta::null` with none */
+consteval auto linked_base_of(meta::info Super) -> meta::info
+{
+  const auto base = gadget_base_of(Super);
+  return base == meta::null ? base : metaobject_owner_of(base);
+}
+
+/** @brief what to write for @p T to get a metaobject, as the end of a message */
+consteval auto publishing_advice(meta::info T) -> std::string
+{
+  const std::string name{display_string_of(T)};
+  const auto        bases = published_bases_of(T, meta::access_context::unchecked());
+  if(bases.empty())
+  {
+    return "derive " + name + " from reflex::qt::gadget<" + name
+         + ">, or annotate it with qt::publish";
+  }
+  const std::string first{display_string_of(extendable_class_of(bases.front()))};
+  if(bases.size() > 1)
+  {
+    return name + " inherits both " + first + " and "
+         + std::string{display_string_of(extendable_class_of(bases[1]))}
+         + ", and a metaobject has one superclass; keep one of them";
+  }
+  return "derive " + name + " from reflex::qt::gadget<" + name + ", " + first + ">";
+}
+
 /** @brief @p Super's `qml` annotation, or the default one when it carries none */
 consteval auto qml_spec_of(meta::info Super) -> qml
 {

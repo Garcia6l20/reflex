@@ -780,6 +780,42 @@ struct large : qt::gadget<large, size>
   {}
 };
 
+template <typename T> struct large_of : qt::gadget<large_of<T>, size>
+{
+  large_of() : large_of::gadget{size(8)}
+  {}
+};
+
+struct abstract_size : qt::gadget<abstract_size>
+{
+  explicit abstract_size(int v) : value(v)
+  {}
+  abstract_size(abstract_size const&) = delete;
+  virtual ~abstract_size()            = default;
+
+  virtual int area() const = 0;
+
+  [[= qt::prop{}]] int value;
+};
+
+struct square : qt::gadget<square, abstract_size>
+{
+  square() : gadget{9}
+  {}
+
+  int area() const override
+  {
+    return value * value;
+  }
+};
+
+TEST_CASE("README: building the base of a gadget")
+{
+  CHECK(large_of<int>().value == 8);
+  CHECK(square().area() == 81);
+  CHECK(square::staticMetaObject.superClass() == &abstract_size::staticMetaObject);
+}
+
 TEST_CASE("README: extending a gadget")
 {
   point3 p;

@@ -251,7 +251,7 @@ consteval auto gadget_base_of(meta::info Super) -> meta::info
   {
     return meta::null;
   }
-  const auto base = dealias(template_arguments_of(own)[1]);
+  const auto base = dealias(meta::remove_cv(template_arguments_of(own)[1]));
   return base == ^^void ? meta::null : base;
 }
 
@@ -1364,6 +1364,14 @@ template <typename Super> constexpr bool valid_properties = [] consteval
 /** @brief rejects a member @p Super does not publish as a property */
 consteval void check_declared(meta::info Super, meta::info Property)
 {
+  const auto owner = parent_of(Property);
+  REFLEX_META_CHECK(owner == dealias(Super)
+                        or not meta::is_base_of_type(owner, Super)
+                        or not declares_property(owner, Property),
+                    std::string{display_string_of(Property)} + " is a property " + class_name_of(Super)
+                        + " inherits from " + class_name_of(owner) + "; give its name, <\""
+                        + std::string{published_name_of(Property)} + "\">, instead of its reflection",
+                    Property);
   REFLEX_META_CHECK(declares_property(Super, Property),
                     std::string{display_string_of(Property)} + " is not a property of "
                         + class_name_of(Super) + "; annotate it with prop{}",
