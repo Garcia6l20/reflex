@@ -43,6 +43,11 @@ struct deep : qt::gadget<deep>
 } // namespace inner
 } // namespace shapes
 
+struct unnamed_line : shapes::line
+{
+  [[= qt::prop{}]] int width = 0;
+};
+
 struct hidden_property : qt::object<hidden_property>
 {
 private:
@@ -199,6 +204,9 @@ TEST_CASE("exposing anything but a reachable reflex.qt class is rejected at comp
                                  "reflex::qt::object<T>, or one published with "
                                  "reflex::qt::publish or reflex::qt::make_gadget",
                                  m.expose<shapes::helper>());
+    REFLEX_CONSTEVAL_THROWS_WITH("unnamed_line declares the property width and Qt will not see it; "
+                                 "derive reflex::qt::object<unnamed_line, shapes::line>",
+                                 m.expose<unnamed_line>());
     REFLEX_CONSTEVAL_THROWS_WITH("reflex.qt cannot reach hidden_property::secret: add 'friend "
                                  "reflex::qt::access<hidden_property>;' to hidden_property",
                                  m.expose<hidden_property>());

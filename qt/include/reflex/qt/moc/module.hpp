@@ -94,6 +94,7 @@ template <typename T> consteval void check_exposable()
                           "reflex::qt::gadget<T> or reflex::qt::object<T>, or one published with "
                           "reflex::qt::publish or reflex::qt::make_gadget",
                     ^^T);
+  qt::detail::check_own_name(^^T);
 
   for(auto m : meta::members_of(^^T, meta::access_context::unchecked()))
   {

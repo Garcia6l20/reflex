@@ -432,6 +432,242 @@ TEST_CASE("an inherited property is the target of a connection")
   CHECK(target.height == 3);
 }
 
+namespace unnamed
+{
+namespace qt = reflex::qt;
+
+struct base : qt::object<base>
+{
+  [[= qt::prop{}]] int level = 1;
+
+  void raise()
+  {
+    set(level, level + 1);
+  }
+};
+struct with_property : base
+{
+  [[= qt::prop{}]] int speed = 0;
+};
+class with_private_slot : public base
+{
+  [[= qt::slot]] void run()
+  {}
+};
+struct with_invocable : base
+{
+  [[= qt::invocable]] int twice() const
+  {
+    return 2;
+  }
+};
+struct with_signal : base
+{
+  signal<int> beeped{this};
+};
+struct [[= qt::classinfo{"author", "reflex"}]] with_info : base
+{};
+struct [[= qt::qml{}]] with_qml : base
+{};
+struct over_property : with_property
+{};
+
+struct quiet : base
+{
+  enum class Mode
+  {
+    Fast
+  };
+  int plain = 0;
+
+  void raise_twice()
+  {
+    set(level, level + 2);
+    setProperty<"level">(property<"level">() + 0);
+  }
+};
+struct under_quiet : qt::object<under_quiet, quiet>
+{
+  [[= qt::prop{}]] int own = 5;
+
+  void write_both(int value)
+  {
+    this->base::set(level, value);
+    set(own, value);
+  }
+};
+struct leaf final : qt::object<leaf, under_quiet>
+{
+  [[= qt::prop{}]] int last = 6;
+
+  void write_all(int value)
+  {
+    this->under_quiet::set(own, value);
+    this->base::set(level, value);
+    this->base::setProperty<"level">(value);
+    set(last, value);
+  }
+};
+template <typename T> struct cell : qt::object<cell<T>, base>
+{
+  [[= qt::prop{}]] T held{};
+};
+
+struct lost_struct : qt::gadget<lost_struct>
+{
+  [[= qt::prop{}]] int x = 1;
+};
+struct unnamed_struct : lost_struct
+{
+  [[= qt::prop{}]] int y = 2;
+};
+struct beside : base, unnamed_struct
+{};
+struct [[= qt::publish]] published
+{
+  [[= qt::prop{}]] int x = 1;
+};
+struct over_published : published
+{
+  [[= qt::prop{}]] int y = 2;
+};
+struct privately : private lost_struct
+{
+  [[= qt::prop{}]] int y = 2;
+};
+
+struct under_lost : qt::object<under_lost, with_property>
+{};
+template <typename D> struct common : qt::object<D, base>
+{
+  [[= qt::prop{}]] int shared = 0;
+};
+struct through_common : common<through_common>
+{};
+template <typename D> struct quiet_common : qt::object<D, base>
+{
+  void raise_level()
+  {
+    this->set(this->level, this->level + 1);
+  }
+};
+struct through_quiet_common : quiet_common<through_quiet_common>
+{
+  [[= qt::prop{}]] int own = 0;
+};
+struct plain_over_qt : QTimer
+{
+  [[= qt::prop{}]] int speed = 0;
+};
+struct under_plain_over_qt : qt::object<under_plain_over_qt, plain_over_qt>
+{};
+struct quiet_over_qt : QTimer
+{};
+struct under_quiet_over_qt : qt::object<under_quiet_over_qt, quiet_over_qt>
+{};
+}
+
+TEST_CASE("a class declaring something for Qt without naming itself is rejected by name")
+{
+  using namespace unnamed;
+  namespace detail = reflex::qt::detail;
+  consteval
+  {
+    REFLEX_CONSTEVAL_THROWS_WITH(
+        "unnamed::with_property declares the property speed and Qt will not see it; derive "
+        "reflex::qt::object<unnamed::with_property, unnamed::base>",
+        detail::check_own_name(^^with_property));
+    REFLEX_CONSTEVAL_THROWS_WITH("declares the method run and",
+                                 detail::check_own_name(^^with_private_slot));
+    REFLEX_CONSTEVAL_THROWS_WITH("declares the method twice and",
+                                 detail::check_own_name(^^with_invocable));
+    REFLEX_CONSTEVAL_THROWS_WITH("declares the signal beeped and",
+                                 detail::check_own_name(^^with_signal));
+    REFLEX_CONSTEVAL_THROWS_WITH("declares a qt::classinfo and",
+                                 detail::check_own_name(^^with_info));
+    REFLEX_CONSTEVAL_THROWS_WITH("declares a qt::qml annotation and",
+                                 detail::check_own_name(^^with_qml));
+    REFLEX_CONSTEVAL_THROWS_WITH("unnamed::with_property declares the property speed",
+                                 detail::check_own_name(^^over_property));
+    REFLEX_CONSTEVAL_THROWS_WITH(
+        "derive reflex::qt::gadget<unnamed::unnamed_struct, unnamed::lost_struct>",
+        detail::check_own_name(^^unnamed_struct));
+    REFLEX_CONSTEVAL_THROWS_WITH(
+        "derive reflex::qt::gadget<unnamed::over_published, unnamed::published>",
+        detail::check_own_name(^^over_published));
+  }
+  static_assert(detail::loses_declarations<with_property>);
+  static_assert(detail::loses_declarations<with_property*>);
+  static_assert(detail::loses_declarations<unnamed_struct>);
+  static_assert(detail::loses_declarations<over_published>);
+}
+
+TEST_CASE("a class in the middle whose declarations Qt would not see is rejected by name")
+{
+  using namespace unnamed;
+  namespace detail = reflex::qt::detail;
+  consteval
+  {
+    REFLEX_CONSTEVAL_THROWS_WITH(
+        "unnamed::with_property declares the property speed and Qt will not see it; derive "
+        "reflex::qt::object<unnamed::with_property, unnamed::base>",
+        detail::published_signals<under_lost>());
+    REFLEX_CONSTEVAL_THROWS_WITH(
+        "declares the property shared and Qt will not see it; move it to unnamed::through_common",
+        detail::published_signals<through_common>());
+    REFLEX_CONSTEVAL_THROWS_WITH("move it to unnamed::through_common",
+                                 detail::check_own_name(^^common<through_common>));
+    REFLEX_CONSTEVAL_THROWS_WITH("derive reflex::qt::object<unnamed::plain_over_qt, QTimer>",
+                                 detail::published_signals<under_plain_over_qt>());
+    REFLEX_CONSTEVAL_NOTHROW(detail::published_signals<under_quiet_over_qt>());
+  }
+}
+
+TEST_CASE("a class that names itself or declares nothing for Qt is left alone")
+{
+  using namespace unnamed;
+  namespace detail = reflex::qt::detail;
+  static_assert(not detail::loses_declarations<beside>);
+  static_assert(not detail::loses_declarations<privately>);
+  static_assert(not detail::loses_declarations<cell<int>>);
+  static_assert(not detail::loses_declarations<QTimer>);
+  static_assert(not detail::loses_declarations<int>);
+
+  quiet q;
+  q.raise();
+  q.raise_twice();
+  q.set(q.level, q.level + 1);
+  CHECK(q.level == 5);
+  CHECK(qobject_cast<quiet*>(static_cast<QObject*>(&q)) == &q);
+  CHECK(QVariant::fromValue(&q).metaType().metaObject() == &base::staticMetaObject);
+
+  under_quiet u;
+  u.write_both(7);
+  CHECK(u.level == 7);
+  CHECK(u.own == 7);
+
+  leaf l;
+  l.write_all(8);
+  CHECK(l.level == 8);
+  CHECK(l.own == 8);
+  CHECK(l.last == 8);
+
+  cell<int> c;
+  c.set(c.held, 9);
+  c.set(c.level, 9);
+  CHECK(c.held == 9);
+
+  beside b;
+  b.base::set(b.level, 3);
+  CHECK(b.level == 3);
+
+  through_quiet_common t;
+  t.raise_level();
+  t.set(t.own, 2);
+  CHECK(t.level == 2);
+  CHECK(t.own == 2);
+}
+
 TEST_CASE("a parent that is itself an object base is rejected by name")
 {
   consteval

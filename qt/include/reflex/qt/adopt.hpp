@@ -125,6 +125,7 @@ template <typename T> constexpr QMetaObject::SuperData detail::super_data_of()
 /** @brief the `QMetaObject` of @p T, adopted or deriving a reflex.qt base */
 template <typename T> const QMetaObject& meta_object_of()
 {
+  static_assert(detail::declarations_seen<T>);
   if constexpr(adopted<T>)
   {
     return adopted_meta_object<T>;
@@ -192,6 +193,17 @@ template <typename T>
 struct MetaObjectForType<T, typename std::enable_if<IsPointerToGadgetHelper<T>::IsGadgetOrDerivedFrom>::type>
     : reflex::qt::detail::adopted_meta_object_for<std::remove_cv_t<std::remove_pointer_t<T>>>
 {
+};
+
+/** @brief stops at a class, or a pointer to one, whose declarations Qt would not see
+ *
+ * Qt would take the metaobject of its base for its own.
+ */
+template <typename T>
+  requires reflex::qt::detail::loses_declarations<T>
+struct QMetaTypeInterfaceWrapper<T>
+{
+  static_assert(reflex::qt::detail::declarations_seen<std::remove_pointer_t<T>>);
 };
 
 /** @brief restores the `QMetaType::IsGadget` flag `IsGadgetHelper` would carry

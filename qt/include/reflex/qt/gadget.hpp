@@ -57,11 +57,18 @@ consteval auto subject_of(meta::info Super, meta::info Self) -> meta::info
 }
 
 template <typename Super, typename Self>
-constexpr meta::info subject = subject_of(dealias(^^Super), dealias(meta::remove_cvref(^^Self)));
+constexpr meta::info subject =
+    declarations_seen<Self> ? subject_of(dealias(^^Super), dealias(meta::remove_cv(^^Self)))
+                            : meta::null;
 
 /** @brief @ref subject for a reflection, which may also name a property of @p Super */
+consteval auto holder_of(meta::info Super, meta::info Subject, meta::info Property) -> meta::info
+{
+  return declares_property(Super, Property) ? dealias(Super) : Subject;
+}
+
 template <typename Super, typename Self, meta::info Property>
-using holder_t = [:declares_property(^^Super, Property) ? dealias(^^Super) : subject<Super, Self>:];
+using holder_t = [:holder_of(^^Super, subject<Super, Self>, Property):];
 }
 
 /** @brief CRTP base publishing @p Super to Qt as a `Q_GADGET`

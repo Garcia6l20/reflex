@@ -60,7 +60,7 @@ struct base : qt::gadget<base>
 
 struct derived : base
 {
-  [[= qt::prop{}]] int y = 0;
+  int y = 0;
 };
 
 template <typename T, typename U = int> struct defaulted_args

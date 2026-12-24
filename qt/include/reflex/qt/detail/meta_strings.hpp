@@ -369,6 +369,7 @@ template <typename Super> consteval auto published_signals() -> std::span<const 
     return {};
   }
   validate_object_parent(^^Super);
+  check_own_name(^^Super);
   return reachable<Super>(
       define_static_array(meta::nonstatic_data_members_of(^^Super, ctx)
                           | std::views::filter([](meta::info m) { return is_signal(m); })));
