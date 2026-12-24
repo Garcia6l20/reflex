@@ -258,8 +258,8 @@ c.setProperty<"speed">(4);
 
 The generated signal is `speedChanged`, and [`qt_style`](#naming-conventions) looks for
 `setSpeed`. By name only `speed` works, and `setProperty<"m_speed">` is a compile error naming
-it. The name has to be an identifier, a keyword such as `default` included, and two properties
-of one class cannot share one.
+it. The name has to be an identifier, and two properties of one class cannot share one. As in
+moc a keyword is accepted, but QML can only read a property named `default`, not bind it.
 
 `set` writes a property through its member, from inside the class and from outside,
 inherited properties included:
@@ -286,13 +286,13 @@ const QVariant boxed = s.property("volume");    // QVariant(int, 9)
 `s.property<"volume">()` runs the getter where `s.volume` reads the member.
 
 A `.write = false` property is read-only for `set` too. The class changes the member and
-notifies:
+[announces it](#announcing-a-change):
 
 ```cpp
 void measure(int level)
 {
   peak = level;
-  propertyChanged<"peak">(peak);
+  announce(peak);
 }
 ```
 

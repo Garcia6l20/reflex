@@ -2809,6 +2809,11 @@ struct [[= qt::naming::qt_style]] styled : qt::object<styled>
   int last = 0;
 };
 
+struct dollar : qt::object<dollar>
+{
+  [[= qt::prop{}]] int a$b = 1;
+};
+
 namespace bad
 {
 struct spaced : qt::object<spaced>
@@ -2933,6 +2938,7 @@ TEST_CASE("a published name that cannot be used is rejected")
         "m_speed is published as \"my speed\", which is no identifier; use letters, digits and "
         "underscores",
         detail::validate_properties(^^published_name::bad::spaced));
+    REFLEX_CONSTEVAL_NOTHROW(detail::validate_properties(^^dollar));
     REFLEX_CONSTEVAL_THROWS_WITH("published as \"2nd\", which is no identifier",
                                  detail::validate_properties(^^published_name::bad::digit_first));
     REFLEX_CONSTEVAL_THROWS_WITH(

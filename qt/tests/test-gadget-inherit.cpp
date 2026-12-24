@@ -691,7 +691,8 @@ TEST_CASE("a member of a base held twice or privately is refused by name")
         "object_over_twice inherits plain more than once, so its member x is ambiguous",
         qtd::required_member_named(^^object_over_twice, "x"));
     REFLEX_CONSTEVAL_THROWS_WITH(
-        "gadget_private and its public bases declare no member named x",
+        "the member x of gadget_private belongs to plain, a private or protected base, which Qt "
+        "and access by name leave out",
         qtd::required_member_named(^^gadget_private, "x"));
   }
 }
