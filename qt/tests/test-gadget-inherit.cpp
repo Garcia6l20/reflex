@@ -189,8 +189,55 @@ struct beside_plain : qt::object<beside_plain>, plain
   signal<int> xChanged{this};
 };
 
+/** @brief the same over a `QObject` class, and beside a struct nothing publishes */
+struct beside_both : qt::object<beside_both, level_one>, plain
+{
+  [[= qt::prop{}]] int own = 0;
+};
+struct annotated_only
+{
+  [[= qt::prop{}]] int lost = 7;
+};
+struct beside_annotated : qt::object<beside_annotated>, annotated_only
+{
+  [[= qt::prop{}]] int own = 0;
+};
+
+struct unseen
+{
+  int payload = 4;
+};
+struct private_second : qt::gadget<private_second, plain>, private annotated_only, unseen
+{
+  [[= qt::prop{}]] int own = 3;
+};
+struct private_only : qt::gadget<private_only>, private plain
+{
+  [[= qt::prop{}]] int own = 3;
+};
+
 namespace bad
 {
+struct [[= qt::publish]] second_plain
+{
+  [[= qt::prop{}]] int y = 0;
+};
+struct two_plain : qt::gadget<two_plain, plain>, second_plain
+{};
+struct beside_gadget : qt::gadget<beside_gadget>, plain
+{};
+struct behind_gadget : qt::gadget<behind_gadget, plain>, unseen
+{};
+struct with_annotated : qt::gadget<with_annotated>, annotated_only
+{};
+struct plain_and_annotated : qt::gadget<plain_and_annotated, plain>, annotated_only
+{};
+template <typename D> struct common : qt::gadget<D, shape>
+{
+  [[= qt::prop{}]] int shared = 0;
+};
+struct leaf : common<leaf>
+{};
 struct unpublished
 {
   int x = 0;
@@ -482,6 +529,63 @@ TEST_CASE("a published struct beside an object leaves the name of its signal fre
   QObject::connect(&w, &beside_plain::xChanged, [&seen](int value) { seen = value; });
   w.xChanged(3);
   CHECK(seen == 3);
+}
+
+TEST_CASE("Qt does not see the struct beside an object, C++ does")
+{
+  beside_both both;
+  CHECK(beside_both::staticMetaObject.superClass() == &level_one::staticMetaObject);
+  CHECK(beside_both::staticMetaObject.indexOfProperty("x") == -1);
+  both.x = 8;
+  CHECK(both.x == 8);
+
+  beside_annotated annotated;
+  CHECK(beside_annotated::staticMetaObject.indexOfProperty("own") >= 0);
+  CHECK(beside_annotated::staticMetaObject.indexOfProperty("lost") == -1);
+  CHECK(annotated.lost == 7);
+}
+
+TEST_CASE("a private base and a base with nothing for Qt stay out of a gadget")
+{
+  private_second s;
+  CHECK(private_second::staticMetaObject.superClass() == &qt::meta_object_of<plain>());
+  CHECK(private_second::staticMetaObject.propertyCount() == 2);
+  CHECK(private_second::staticMetaObject.property(1).readOnGadget(&s).toInt() == 3);
+  CHECK(s.payload == 4);
+
+  private_only o;
+  CHECK(private_only::staticMetaObject.superClass() == nullptr);
+  CHECK(private_only::staticMetaObject.property(0).readOnGadget(&o).toInt() == 3);
+}
+
+TEST_CASE("a public base Qt would lose is rejected by name")
+{
+  consteval
+  {
+    REFLEX_CONSTEVAL_THROWS_WITH(
+        "gadget_inherit::bad::two_plain inherits both gadget_inherit::plain and "
+        "gadget_inherit::bad::second_plain, and only one published base can be linked",
+        qtd::published_signals<bad::two_plain>());
+    REFLEX_CONSTEVAL_THROWS_WITH(
+        "gadget_inherit::bad::beside_gadget inherits the published class gadget_inherit::plain "
+        "beside its gadget, and Qt would not see it; derive "
+        "reflex::qt::gadget<gadget_inherit::bad::beside_gadget, gadget_inherit::plain> instead",
+        qtd::published_signals<bad::beside_gadget>());
+    REFLEX_CONSTEVAL_NOTHROW(qtd::published_signals<bad::behind_gadget>());
+    REFLEX_CONSTEVAL_THROWS_WITH(
+        "gadget_inherit::bad::with_annotated inherits gadget_inherit::annotated_only, which "
+        "declares something for Qt and is not published; derive gadget_inherit::annotated_only "
+        "from reflex::qt::gadget<gadget_inherit::annotated_only>, or annotate it with "
+        "qt::publish, and derive reflex::qt::gadget<gadget_inherit::bad::with_annotated, "
+        "gadget_inherit::annotated_only>; or drop its declarations",
+        qtd::published_signals<bad::with_annotated>());
+    REFLEX_CONSTEVAL_THROWS_WITH(
+        "gadget_inherit::bad::plain_and_annotated extends gadget_inherit::plain already, so drop "
+        "the declarations or inherit gadget_inherit::annotated_only privately",
+        qtd::published_signals<bad::plain_and_annotated>());
+    REFLEX_CONSTEVAL_THROWS_WITH("move its declarations to gadget_inherit::bad::leaf",
+                                 qtd::published_signals<bad::leaf>());
+  }
 }
 
 TEST_CASE("a gadget that cannot extend its base is rejected by name")

@@ -648,6 +648,80 @@ consteval auto qml_spec_of(meta::info Super) -> qml
   return qml{};
 }
 
+/** @brief rejects a public base of @p T that Qt would lose without a word
+ *
+ * A metaobject links one superclass, so a second published class is lost, and
+ * so is what an unpublished one declares for Qt. One rule serves a gadget and a
+ * published struct. An `object` keeps such a base for C++ alone and is not
+ * checked.
+ */
+consteval void check_public_bases(meta::info T)
+{
+  constexpr auto    ctx = meta::access_context::unprivileged();
+  const std::string name{display_string_of(T)};
+  const auto        published = published_bases_of(T, ctx);
+  for(auto base : published)
+  {
+    const std::string base_name{display_string_of(extendable_class_of(base))};
+    REFLEX_META_CHECK(not is_reflex_base(base),
+                      name + " derives reflex::qt::gadget<" + base_name
+                          + ">, which holds no member of " + base_name + "; derive " + base_name
+                          + " instead",
+                      T);
+  }
+  if(published.size() > 1)
+  {
+    REFLEX_META_ERROR(name + " inherits both " + std::string{display_string_of(published[0])}
+                          + " and " + std::string{display_string_of(published[1])}
+                          + ", and only one published base can be linked; keep one of them, or "
+                            "inherit one privately",
+                      T);
+  }
+
+  const auto own = own_gadget_of(T);
+  if(own != meta::null and gadget_base_of(T) == meta::null and not published.empty())
+  {
+    const std::string base_name{display_string_of(published.front())};
+    REFLEX_META_ERROR(name + " inherits the published class " + base_name
+                          + " beside its gadget, and Qt would not see it; derive "
+                            "reflex::qt::gadget<"
+                          + name + ", " + base_name + "> instead",
+                      T);
+  }
+
+  for(auto b : bases_of(T, ctx))
+  {
+    const auto base = dealias(type_of(b));
+    const auto lost = unpublished_declarer_of(base);
+    if(lost == meta::null)
+    {
+      continue;
+    }
+    const std::string lost_name{display_string_of(lost)};
+    std::string       advice;
+    if(own != meta::null and meta::is_base_of_type(own, lost))
+    {
+      advice = "move its declarations to " + name;
+    }
+    else if(not published.empty() and not meta::is_base_of_type(published.front(), lost))
+    {
+      advice = name + " extends " + std::string{display_string_of(published.front())}
+             + " already, so drop the declarations or inherit " + lost_name + " privately";
+    }
+    else
+    {
+      advice = publishing_advice(lost)
+             + (own == meta::null ? std::string{}
+                                  : ", and derive reflex::qt::gadget<" + name + ", "
+                                        + std::string{display_string_of(base)} + ">")
+             + "; or drop its declarations";
+    }
+    REFLEX_META_ERROR(name + " inherits " + lost_name
+                          + ", which declares something for Qt and is not published; " + advice,
+                      T);
+  }
+}
+
 /** @brief rejects publishing the class @p T as a gadget when a base rules it out
  *
  * A class naming itself in `qt::gadget` or `qt::object` is published already. A
@@ -677,35 +751,7 @@ consteval void check_adoptable(meta::info T, std::string const& by)
                       T);
   }
 
-  const auto published = published_bases_of(T, meta::access_context::unprivileged());
-  for(auto base : published)
-  {
-    const std::string base_name{display_string_of(extendable_class_of(base))};
-    REFLEX_META_CHECK(not is_reflex_base(base),
-                      name + " derives reflex::qt::gadget<" + base_name
-                          + ">, which holds no member of " + base_name + "; derive " + base_name
-                          + " instead",
-                      T);
-  }
-  if(published.size() > 1)
-  {
-    REFLEX_META_ERROR(name + " inherits both " + std::string{display_string_of(published[0])}
-                          + " and " + std::string{display_string_of(published[1])}
-                          + ", and a metaobject has one superclass; keep one of them, or inherit "
-                            "one privately",
-                      T);
-  }
-  for(auto b : bases_of(T, meta::access_context::unprivileged()))
-  {
-    const auto lost = unpublished_declarer_of(dealias(type_of(b)));
-    if(lost != meta::null and properties_of(lost).count > 0)
-    {
-      REFLEX_META_ERROR(name + " inherits " + std::string{display_string_of(lost)}
-                            + ", which declares properties and is not published; "
-                            + publishing_advice(lost) + ", or drop its annotations",
-                        T);
-    }
-  }
+  check_public_bases(T);
 }
 
 /** @brief rejects `qt::publish` on the class @p Super when a base rules it out */

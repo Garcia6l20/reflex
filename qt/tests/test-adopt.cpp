@@ -264,6 +264,19 @@ struct unpublished
 };
 struct [[= qt::publish]] over_unpublished : unpublished
 {};
+struct with_slot
+{
+  [[= qt::slot]] void run()
+  {}
+};
+struct [[= qt::publish]] over_slot : with_slot
+{};
+struct [[= qt::classinfo{"k", "v"}]] with_info
+{};
+struct [[= qt::publish]] over_info : with_info
+{};
+struct [[= qt::publish]] beside_slot : base, with_slot
+{};
 struct hides : unpublished
 {};
 struct [[= qt::publish]] over_hidden : hides
@@ -669,20 +682,28 @@ TEST_CASE("a published struct that cannot extend its base is rejected by name")
   consteval
   {
     REFLEX_CONSTEVAL_THROWS_WITH(
-        "adopt_inherit::bad::two inherits both adopt_inherit::base and adopt_inherit::shape, and a "
-        "metaobject has one superclass",
+        "adopt_inherit::bad::two inherits both adopt_inherit::base and adopt_inherit::shape, and "
+        "only one published base can be linked",
         qtd::is_annotated_gadget(^^bad::two));
     REFLEX_CONSTEVAL_THROWS_WITH("inherits both adopt_inherit::base and adopt_inherit::shape",
                                  qtd::is_annotated_gadget(^^bad::two_below));
     REFLEX_CONSTEVAL_THROWS_WITH(
         "adopt_inherit::bad::over_unpublished inherits adopt_inherit::bad::unpublished, which "
-        "declares properties and is not published; derive adopt_inherit::bad::unpublished from "
-        "reflex::qt::gadget<adopt_inherit::bad::unpublished>, or annotate it with qt::publish, or "
-        "drop its annotations",
+        "declares something for Qt and is not published; derive adopt_inherit::bad::unpublished "
+        "from reflex::qt::gadget<adopt_inherit::bad::unpublished>, or annotate it with "
+        "qt::publish; or drop its declarations",
         qtd::is_annotated_gadget(^^bad::over_unpublished));
     REFLEX_CONSTEVAL_THROWS_WITH(
-        "over_hidden inherits adopt_inherit::bad::unpublished, which declares properties",
+        "over_hidden inherits adopt_inherit::bad::unpublished, which declares something for Qt",
         qtd::is_annotated_gadget(^^bad::over_hidden));
+    REFLEX_CONSTEVAL_THROWS_WITH("inherits adopt_inherit::bad::with_slot, which declares",
+                                 qtd::is_annotated_gadget(^^bad::over_slot));
+    REFLEX_CONSTEVAL_THROWS_WITH("inherits adopt_inherit::bad::with_info, which declares",
+                                 qtd::is_annotated_gadget(^^bad::over_info));
+    REFLEX_CONSTEVAL_THROWS_WITH(
+        "adopt_inherit::bad::beside_slot extends adopt_inherit::base already, so drop the "
+        "declarations or inherit adopt_inherit::bad::with_slot privately",
+        qtd::is_annotated_gadget(^^bad::beside_slot));
     REFLEX_CONSTEVAL_THROWS_WITH(
         "from reflex::qt::gadget<adopt_inherit::bad::unpublished_over_base, adopt_inherit::base>",
         qtd::is_annotated_gadget(^^bad::over_unpublished_over_base));

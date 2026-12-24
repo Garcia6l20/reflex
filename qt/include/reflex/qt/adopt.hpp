@@ -92,7 +92,7 @@ consteval bool is_adopted(meta::info T)
  *
  * @throws std::meta::exception when @p T is not a complete class type, names
  *         itself in a reflex.qt base, derives a `QObject`, inherits two published
- *         classes, or inherits an unpublished one that declares properties.
+ *         classes, or inherits an unpublished one that declares something for Qt.
  */
 consteval void make_gadget(meta::info T)
 {

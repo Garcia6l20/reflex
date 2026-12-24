@@ -123,6 +123,10 @@ struct derived_widget : qt::object<derived_widget, base_widget>
 
 An inherited property is written and notified through the class that declares it.
 
+An object can derive a published struct as a second base,
+`struct w : qt::object<w>, vec2`. The properties of `vec2` stay in C++, and Qt does not see
+them.
+
 Constructors are not inherited, so take those of the Qt base to give an object its parent:
 
 ```cpp
@@ -698,6 +702,11 @@ compile error: a virtual function in the derived class when the base has none, a
 base, and another base with data in front of it. The error comes when something asks for the
 metaobject.
 
+Only one published class can be linked. A second public one is a compile error, and so is a
+published class beside `qt::gadget<point3>`, which belongs in the second argument. An
+unpublished public base with annotations for Qt is refused as well. A private or protected
+base is left out without an error.
+
 A `QVariant` holding a `point3` converts to `point` and slices it.
 
 ### Without a base
@@ -750,7 +759,7 @@ What a base does depends on how `vec3` inherits it:
 |---|---|
 | one published class, public | `vec3` inherits its properties and methods in Qt and QML |
 | two published classes, public | compile error, a metaobject has one superclass |
-| public, not published, with a `prop{}` member | compile error, publish it or drop the annotation |
+| public, not published, with a `prop{}`, a slot, a class info or anything else for Qt | compile error, publish it or drop the annotation |
 | private or protected | left out |
 | nothing annotated | left out, and a published class behind it still counts |
 
