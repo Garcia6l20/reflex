@@ -866,6 +866,41 @@ TEST_CASE("README: computed properties")
   CHECK(ratio == 5);
 }
 
+struct recorder : qt::object<recorder>
+{
+  [[= qt::prop{.write = false}]] int peak = 0;
+
+  [[= qt::prop{}]] int margin() const
+  {
+    return 100 - peak;
+  }
+  [[= qt::notifier<^^margin>]] signal<int> marginChanged{this};
+
+  void sample(int value)
+  {
+    if(value > peak)
+    {
+      peak = value;
+      announce(peak);
+      announce<"margin">();
+    }
+  }
+};
+
+TEST_CASE("README: announcing a change")
+{
+  recorder m;
+  int   peak   = 0;
+  int   margin = 0;
+  REQUIRE(QObject::connect(&m, &recorder::peak, [&](int value) { peak = value; }));
+  REQUIRE(QObject::connect(&m, &recorder::marginChanged, [&](int value) { margin = value; }));
+  m.sample(30);
+  m.sample(20);
+  CHECK(peak == 30);
+  CHECK(margin == 70);
+  m.qt::gadget<recorder>::announce(m.peak);
+}
+
 TEST_CASE("README: a published name")
 {
   car c;

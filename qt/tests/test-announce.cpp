@@ -1,0 +1,271 @@
+#include <doctest/doctest.h>
+
+#include <reflex/const_check.hpp>
+#include <reflex/qt.hpp>
+
+#include <QtCore/QString>
+
+#include <vector>
+
+namespace qt  = reflex::qt;
+namespace qtd = reflex::qt::detail;
+
+namespace announced
+{
+struct meter : qt::object<meter>
+{
+  [[= qt::prop{.write = false}]] int peak  = 1;
+  [[= qt::prop{}]] int               level = 2;
+  [[= qt::prop{.read = false}]] int  gain  = 3;
+  [[= qt::prop{}]] int               zoom  = 4;
+  [[= qt::notifier<^^zoom>]] signal<> zoomed{this};
+  [[= qt::prop{.notify = false}]] int quiet = 5;
+  [[= qt::prop{.notify = false}]] double mute = 6;
+  [[= qt::prop{.constant = true}]] int serial = 7;
+
+  [[= qt::listener<^^peak>]] void onPeak(int value)
+  {
+    heard.push_back(value);
+  }
+  [[= qt::listener<^^quiet>]] void onQuiet()
+  {
+    heard.push_back(-1);
+  }
+
+  [[= qt::prop{}]] int twice() const
+  {
+    return 2 * level;
+  }
+  [[= qt::notifier<^^twice>]] signal<int> twiceChanged{this};
+
+  void sample(int value)
+  {
+    peak = value;
+    announce(peak);
+    announce<"peak">();
+  }
+
+  std::vector<int> heard;
+};
+
+struct station : qt::object<station, meter>
+{
+  [[= qt::prop{}]] int count = 8;
+};
+
+struct loud_setter : qt::object<loud_setter>
+{
+  [[= qt::prop{}]] int level = 0;
+  [[= qt::setter<^^level>]] void setLevel(int value)
+  {
+    level = value;
+    announce(level);
+  }
+};
+
+struct sensor : qt::gadget<sensor>
+{
+  [[= qt::prop{.write = false}]] int value = 1;
+  [[= qt::prop{}]] int               silent = 2;
+
+  [[= qt::listener<^^value>]] void onValue()
+  {
+    ++heard;
+  }
+
+  int heard = 0;
+};
+struct [[= qt::publish]] probe : sensor
+{
+  [[= qt::prop{}]] int depth = 3;
+
+  [[= qt::listener<^^depth>]] void onDepth()
+  {
+    heard += 10;
+  }
+};
+struct [[= qt::publish]] bare
+{
+  [[= qt::prop{.write = false}]] int value = 1;
+
+  [[= qt::listener<^^value>]] void onValue()
+  {
+    ++heard;
+  }
+
+  int heard = 0;
+};
+struct over_bare : qt::gadget<over_bare, bare>
+{};
+struct virtual_sensor : qt::gadget<virtual_sensor>
+{
+  virtual ~virtual_sensor() = default;
+
+  [[= qt::prop{}]] int value = 1;
+
+  [[= qt::listener<^^value>]] void onValue()
+  {
+    ++heard;
+  }
+
+  int heard = 0;
+};
+struct over_virtual : qt::gadget<over_virtual, virtual_sensor>
+{};
+
+struct[[= qt::naming::qt_style]] styled : qt::object<styled>
+{
+  [[= qt::prop{.write = false}]] int peak = 0;
+
+  void onPeakChanged(int value)
+  {
+    heard = value;
+  }
+
+  int heard = 0;
+};
+struct[[= qt::naming::qt_style]] styled_badly : qt::object<styled_badly>
+{
+  [[= qt::prop{.write = false}]] int peak = 0;
+
+  void onPeakChanged(QString const&) {}
+};
+struct mute_gadget : qt::gadget<mute_gadget>
+{
+  [[= qt::prop{}]] int value = 1;
+};
+}
+
+TEST_CASE("announce by member runs the listener and emits the signal")
+{
+  announced::meter m;
+  std::vector<int> seen;
+  REQUIRE(QObject::connect(&m, &announced::meter::peak, [&](int value) { seen.push_back(value); }));
+
+  m.peak = 9;
+  m.announce(m.peak);
+  CHECK(seen == std::vector{9});
+  CHECK(m.heard == std::vector{9});
+
+  m.announce(m.peak);
+  CHECK(seen == std::vector{9, 9});
+
+  m.sample(10);
+  CHECK(seen == std::vector{9, 9, 10, 10});
+
+  int level = 0;
+  REQUIRE(QObject::connect(&m, &announced::meter::level, [&](int value) { level = value; }));
+  m.level = 11;
+  m.announce(m.level);
+  CHECK(level == 11);
+}
+
+TEST_CASE("announce reaches a declared, a silent and a write-only property")
+{
+  announced::meter m;
+  int              zoomed = 0;
+  int              gained = 0;
+  int              twice  = 0;
+  REQUIRE(QObject::connect(&m, &announced::meter::zoomed, [&] { ++zoomed; }));
+  REQUIRE(QObject::connect(&m, &announced::meter::propertyChanged<"gain">, [&] { ++gained; }));
+  REQUIRE(QObject::connect(&m, &announced::meter::twiceChanged, [&](int value) { twice = value; }));
+
+  m.announce(m.zoom);
+  m.announce<"zoom">();
+  CHECK(zoomed == 2);
+  m.announce(m.gain);
+  CHECK(gained == 1);
+  m.announce(m.quiet);
+  CHECK(m.heard == std::vector{-1});
+  m.announce<"twice">();
+  CHECK(twice == 4);
+}
+
+TEST_CASE("announce reaches an inherited property")
+{
+  announced::station s;
+  int                peak = 0;
+  REQUIRE(QObject::connect(&s, &announced::station::peak, [&](int value) { peak = value; }));
+  s.peak = 12;
+  s.announce(s.peak);
+  CHECK(peak == 12);
+  s.peak = 13;
+  s.announce<"peak">();
+  CHECK(peak == 13);
+  s.announce(s.count);
+}
+
+TEST_CASE("a setter announcing its own property announces it twice")
+{
+  announced::loud_setter s;
+  int                    count = 0;
+  REQUIRE(QObject::connect(&s, &announced::loud_setter::level, [&](int) { ++count; }));
+  s.set(s.level, 3);
+  CHECK(count == 2);
+}
+
+TEST_CASE("announce runs the listener of a gadget and of a published struct")
+{
+  using namespace announced;
+  sensor s;
+  s.announce(s.value);
+  s.announce<"value">();
+  CHECK(s.heard == 2);
+
+  probe p;
+  p.announce(p.value);
+  p.announce(p.depth);
+  p.announce<"depth">();
+  CHECK(p.heard == 21);
+
+  over_bare o;
+  o.announce(o.value);
+  o.announce<"value">();
+  CHECK(o.heard == 2);
+
+  over_virtual v;
+  v.announce(v.value);
+  v.announce<"value">();
+  CHECK(v.heard == 2);
+}
+
+TEST_CASE("qt_style finds the listener of a read-only property")
+{
+  announced::styled s;
+  s.peak = 4;
+  s.announce(s.peak);
+  CHECK(s.heard == 4);
+
+  consteval
+  {
+    REFLEX_CONSTEVAL_THROWS_WITH("has no usable listener",
+                                 qtd::validate_properties(^^announced::styled_badly));
+  }
+}
+
+TEST_CASE("an announcement nobody would hear is rejected by name")
+{
+  using namespace announced;
+  consteval
+  {
+    REFLEX_CONSTEVAL_THROWS_WITH("the property serial is constant, so it has no change to announce",
+                                 qtd::check_announceable(^^meter, ^^meter::serial));
+    REFLEX_CONSTEVAL_THROWS_WITH(
+        "the property mute has neither a listener nor a notify signal to announce it with; give it "
+        "a qt::listener<^^mute>, or drop its .notify = false",
+        qtd::check_announceable(^^meter, ^^meter::mute));
+    REFLEX_CONSTEVAL_THROWS_WITH(
+        "the property silent has neither a listener nor a notify signal to announce it with; give "
+        "it a qt::listener<^^silent>, since a gadget has no signals",
+        qtd::check_announceable(^^sensor, ^^sensor::silent));
+    REFLEX_CONSTEVAL_THROWS_WITH(
+        "mute_gadget has no announceable property of type int for announce(); the property needs a "
+        "qt::listener or a notify signal, and cannot be constant",
+        qtd::check_changeable(^^mute_gadget, ^^int, qtd::change::announce));
+    REFLEX_CONSTEVAL_THROWS_WITH("has no announceable property of type double for announce()",
+                                 qtd::check_changeable(^^meter, ^^double, qtd::change::announce));
+    REFLEX_CONSTEVAL_THROWS_WITH("announce() was called on a const meter",
+                                 qtd::check_mutable(^^meter, true, qtd::change::announce));
+    REFLEX_CONSTEVAL_NOTHROW(qtd::check_changeable(^^meter, ^^int, qtd::change::announce));
+  }
+}

@@ -193,6 +193,44 @@ public:
     detail::reset_property<owner, p>(static_cast<owner&>(self));
   }
 
+  /** @brief Announces a change of the property stored in the data member @p member.
+   *
+   * ```cpp
+   * peak = 9;
+   * announce(peak);
+   * ```
+   *
+   * Runs the listener and emits the notify signal with the value as it is,
+   * whether it changed or not. For a change made past @ref set, on a property
+   * declared `.write = false` above all. The property is found the way @ref set
+   * finds it, with the same mistakes fatal at run time.
+   */
+  template <typename T> void announce(this auto& self, T& member)
+  {
+    change_at<detail::change::announce>(
+        self,
+        member,
+        []<typename Owner, meta::info P>(Owner& holder)
+        { detail::announce_property<Owner, P>(holder); });
+  }
+
+  /** @brief Announces a change of the property named @p name, a computed one or one a base declares included. */
+  template <constant_string name, typename Self> void announce(this Self& self)
+  {
+    static constexpr auto subject = detail::subject<Super, Self>;
+    if constexpr(std::is_const_v<Self>)
+    {
+      [[maybe_unused]] static constexpr bool checked =
+          detail::check_mutable(subject, true, detail::change::announce);
+    }
+    else
+    {
+      static constexpr auto p = detail::required_member_named(subject, *name);
+      using owner             = [:meta::parent_of(p):];
+      detail::announce_property<owner, p>(static_cast<owner&>(self));
+    }
+  }
+
   template <detail::property_ref Property, typename T, typename Self>
   void setProperty(this Self& self, T&& value)
   {
@@ -262,11 +300,12 @@ private:
       }
 
       static constexpr auto name = std::define_static_string(detail::spelled_type_name(subject));
-      static constexpr bool writes = Change == detail::change::write;
-      qFatal("reflex.qt: %s() on %s was given a member that is not a %s property of this object",
-             writes ? "set" : "reset",
+      static constexpr auto verb = std::define_static_string(detail::name_of(Change));
+      static constexpr auto kind = std::define_static_string(detail::target_of(Change));
+      qFatal("reflex.qt: %s() on %s was given a member that is not %s property of this object",
+             verb,
              name,
-             writes ? "writable" : "resettable");
+             kind);
     }
   }
 };
@@ -286,6 +325,7 @@ class __attribute__((visibility("default"))) gadget<Super, BaseT>
 
 public:
   using base_type::base_type;
+  using own_type::announce;
   using own_type::property;
   using own_type::reset;
   using own_type::resetProperty;

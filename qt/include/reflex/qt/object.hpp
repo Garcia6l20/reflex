@@ -95,6 +95,7 @@ public:
   using inherited_names::setProperty;
   using gadget<Super>::setProperty;
 
+  using gadget<Super>::announce;
   using gadget<Super>::set;
   using gadget<Super>::reset;
   using gadget<Super>::resetProperty;

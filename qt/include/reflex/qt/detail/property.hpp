@@ -966,8 +966,8 @@ consteval bool is_resettable(meta::info Property);
  *
  * Empty unless @p Super carries `naming::qt_style`, and empty for an accessor
  * @p Property never calls: a getter when it is not readable, a setter when it is
- * not writable, a resetter when it is constant, and a listener when nothing can
- * change it. A computed property is its own getter.
+ * not writable, and a resetter or a listener when it is constant. A computed
+ * property is its own getter.
  */
 template <meta::info Accessor>
 consteval auto conventional_candidates_for(meta::info Super, meta::info Property)
@@ -979,13 +979,9 @@ consteval auto conventional_candidates_for(meta::info Super, meta::info Property
   {
     called = spec.read and is_backed(Property);
   }
-  else if constexpr(Accessor == ^^resetter_t)
+  else if constexpr(Accessor == ^^resetter_t or Accessor == ^^listener_t)
   {
     called = not spec.constant;
-  }
-  else if constexpr(Accessor == ^^listener_t)
-  {
-    called = called or is_resettable(Property);
   }
   if(not called or not meta::has_annotation(Super, ^^naming::qt_style_t))
   {
@@ -1219,11 +1215,10 @@ template <meta::info Accessor> consteval void check_accessors_of(meta::info Supe
                         "the " + named + " must be callable with no argument or with one "
                             + type_name + ", the value of " + std::string{identifier_of(p)},
                         fn);
-      REFLEX_META_CHECK(is_writable(p) or is_resettable(p),
+      REFLEX_META_CHECK(not property_spec_of(p).constant,
                         "the " + named + " can never run: nothing changes "
                             + std::string{identifier_of(p)}
-                            + ", which is constant, or read-only with no resetter; drop the "
-                              "listener, or give the property a resetter",
+                            + ", which is constant; drop the listener, or the .constant = true",
                         fn);
     }
   }
@@ -1734,12 +1729,55 @@ consteval auto required_member_named(meta::info Super, std::string_view name) ->
   return p;
 }
 
-/** @brief what a member handed to `set` or `reset` has to be */
+/** @brief whether @p Property has a listener to run or a notify signal to emit, and can change
+ *
+ * Writable or not: `announce` is for the change nothing else notifies.
+ */
+consteval bool is_announceable(meta::info Property)
+{
+  const auto owner = parent_of(Property);
+  const auto spec  = property_spec_of(Property);
+  return not spec.constant
+     and (accessor_for<^^listener_t>(owner, Property) != meta::null
+          or (spec.notify
+              and meta::is_subclass_of(owner, ^^qt::object, meta::access_context::unchecked())));
+}
+
+/** @brief what the member handed to `set`, `reset` or `announce` has to be */
 enum class change : unsigned
 {
   write,
-  reset
+  reset,
+  announce
 };
+
+/** @brief whether @p Property allows @p Change */
+consteval bool allows(meta::info Property, change Change)
+{
+  switch(Change)
+  {
+  case change::write:
+    return is_writable(Property);
+  case change::reset:
+    return is_resettable(Property);
+  case change::announce:
+    return is_announceable(Property);
+  }
+  return false;
+}
+
+/** @brief the member function @p Change stands for, and the property it takes, for a message */
+consteval auto name_of(change Change) -> std::string_view
+{
+  return Change == change::write ? "set" : Change == change::reset ? "reset" : "announce";
+}
+
+consteval auto target_of(change Change) -> std::string_view
+{
+  return Change == change::write   ? "a writable"
+       : Change == change::reset   ? "a resettable"
+                                   : "an announceable";
+}
 
 /** @brief the properties of type @p type in @p Super and its public reflex.qt bases that allow @p Change
  *
@@ -1756,8 +1794,7 @@ consteval auto changeable_properties_of(meta::info Super, meta::info type, chang
     {
       for(auto p : properties_of(from))
       {
-        const bool allowed = Change == change::write ? is_writable(p) : is_resettable(p);
-        if(allowed and is_member_of_type(p, type) and not std::ranges::contains(found, p))
+        if(allows(p, Change) and is_member_of_type(p, type) and not std::ranges::contains(found, p))
         {
           found.push_back(p);
         }
@@ -1772,24 +1809,28 @@ consteval auto changeable_properties_of(meta::info Super, meta::info type, chang
   return found;
 }
 
-/** @brief rejects a `set` or a `reset` on a member of a type no fitting property of @p Super has */
+/** @brief rejects a @p Change of a member of a type no fitting property of @p Super has */
 consteval bool check_changeable(meta::info Super, meta::info type, change Change)
 {
-  const bool writes = Change == change::write;
+  const std::string_view cure =
+      Change == change::write ? "annotate the member with prop{}, and leave .write on"
+      : Change == change::reset
+          ? "give the property a qt::resetter"
+          : "the property needs a qt::listener or a notify signal, and cannot be constant";
   REFLEX_META_CHECK(not changeable_properties_of(Super, type, Change).empty(),
-                    class_name_of(Super) + " has no " + (writes ? "writable" : "resettable")
+                    class_name_of(Super) + " has no "
+                        + std::string{target_of(Change).substr(target_of(Change).find(' ') + 1)}
                         + " property of type " + std::string{display_string_of(dealias(type))}
-                        + (writes ? " for set(); annotate the member with prop{}, and leave .write on"
-                                  : " for reset(); give the property a qt::resetter"),
+                        + " for " + std::string{name_of(Change)} + "(); " + std::string{cure},
                     Super);
   return true;
 }
 
-/** @brief rejects a `set` or a `reset` through a `const` object */
+/** @brief rejects a @p Change through a `const` object */
 consteval bool check_mutable(meta::info Super, bool is_const, change Change)
 {
   REFLEX_META_CHECK(not is_const,
-                    std::string{Change == change::write ? "set" : "reset"}
+                    std::string{name_of(Change)}
                         + "() was called on a const " + class_name_of(Super)
                         + "; a property changes through a non-const object",
                     Super);
@@ -1895,6 +1936,34 @@ template <typename Super, meta::info Property> void notify_change(auto& self)
       self.template propertyChanged<name>();
     }
   }
+}
+
+/** @brief rejects an announcement nobody would hear */
+consteval bool check_announceable(meta::info Super, meta::info Property)
+{
+  check_declared(Super, Property);
+  const std::string named = "the property " + std::string{published_name_of(Property)};
+  REFLEX_META_CHECK(not property_spec_of(Property).constant,
+                    named + " is constant, so it has no change to announce",
+                    Property);
+  REFLEX_META_CHECK(
+      is_announceable(Property),
+      named + " has neither a listener nor a notify signal to announce it with; give it a "
+              "qt::listener<^^"
+          + std::string{identifier_of(Property)} + ">"
+          + (meta::is_subclass_of(Super, ^^qt::object, meta::access_context::unchecked())
+                 ? ", or drop its .notify = false"
+                 : ", since a gadget has no signals"),
+      Property);
+  return true;
+}
+
+/** @brief Runs the listener of @p Property and emits its notify signal, changed or not. */
+template <typename Super, meta::info Property> void announce_property(auto& self)
+{
+  [[maybe_unused]] static constexpr bool checked =
+      check_announceable(^^Super, Property) and valid_properties<Super>;
+  notify_change<Super, Property>(self);
 }
 
 /** @brief whether two values of @p T compare
