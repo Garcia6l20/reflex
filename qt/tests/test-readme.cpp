@@ -78,7 +78,7 @@ struct motor : qt::object<motor>
   void applied()
   {
     speed = requested;
-    propertyChanged<"speed">(speed);
+    announce(speed);
   }
 
   int requested = 0;
@@ -946,6 +946,67 @@ TEST_CASE("README: following the inputs")
   REQUIRE(QObject::connect(&d, &deep_panel::halfChanged, [&](int value) { half = value; }));
   d.set(d.width, 8);
   CHECK(half == 4);
+}
+
+struct chained_recorder : qt::object<chained_recorder>
+{
+  [[= qt::prop{.write = false}]] int peak = 0;
+
+  [[= qt::prop{}, = qt::depends<^^peak>]] int margin() const
+  {
+    return 100 - peak;
+  }
+
+  void sample(int value)
+  {
+    peak = value;
+    this->object::announce(peak);
+  }
+};
+template <typename T> struct templated_recorder : qt::object<templated_recorder<T>>
+{
+  [[= qt::prop{.write = false}]] T peak{};
+
+  void sample(T value)
+  {
+    peak = value;
+    this->announce(peak);
+    this->template announce<"peak">();
+  }
+};
+struct derived_recorder : qt::object<derived_recorder, recorder>
+{
+  void emit_alone()
+  {
+    recorder::propertyChanged<"peak">(peak);
+  }
+};
+struct prefixed : qt::object<prefixed>
+{
+  [[= qt::prop{.write = false, .name = "speed"}]] int m_speed = 0;
+};
+
+TEST_CASE("README: announce with dependents, in a template and in a derived class")
+{
+  chained_recorder c;
+  int              margin = 0;
+  REQUIRE(QObject::connect(
+      &c, &chained_recorder::propertyChanged<"margin">, [&](int value) { margin = value; }));
+  c.sample(30);
+  CHECK(margin == 70);
+
+  templated_recorder<int> t;
+  int                     count = 0;
+  REQUIRE(QObject::connect(&t, &templated_recorder<int>::peak, [&](int) { ++count; }));
+  t.sample(3);
+  CHECK(count == 2);
+
+  derived_recorder d;
+  REQUIRE(QObject::connect(&d, &derived_recorder::peak, [&](int) { ++count; }));
+  d.emit_alone();
+  CHECK(count == 3);
+
+  CHECK(prefixed::staticMetaObject.indexOfProperty("speed") >= 0);
 }
 
 TEST_CASE("README: a published name")

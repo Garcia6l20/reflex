@@ -82,6 +82,15 @@ public:
   /** @brief the run the clock stops at the end of */
   [[= qt::prop{}]] span run{0, 5};
 
+  /** @brief how many ticks are left, computed and never written
+   *
+   * A write of either input announces it, so a QML binding follows.
+   */
+  [[= qt::prop{}, = qt::depends<^^ticks, ^^run>]] int remaining() const
+  {
+    return run.high - ticks;
+  }
+
   /** @brief the shade QML picks out of `Palette` */
   [[= qt::prop{}]] Palette::Shade shade = Palette::Shade::mid;
 

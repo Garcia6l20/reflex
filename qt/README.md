@@ -11,7 +11,8 @@ Header-only. `#include <reflex/qt.hpp>` and link `Qt6Core`.
 
 - [Quick start](#quick-start)
 - [Coming from moc](#coming-from-moc), macro by macro
-- [Objects](#objects): signals, slots, properties, accessors, timers
+- [Objects](#objects): signals, slots, [properties](#properties), [accessors](#accessors),
+  [computed properties](#computed-properties), timers
 - [Gadgets](#gadgets), [enums and flags](#enums-and-flags), [class
   templates](#class-templates), [private members](#private-members)
 - [QML](#qml)
@@ -67,18 +68,21 @@ to know the class that emits it.
 |---|---|
 | `class C : public QObject { Q_OBJECT` | `struct C : qt::object<C>` |
 | `class C : public QWidget { Q_OBJECT` | `struct C : qt::object<C, QWidget>` |
+| `class D : public C { Q_OBJECT` | `struct D : qt::object<D, C>` |
 | `Q_GADGET` | `struct G : qt::gadget<G>`, or [`[[= qt::publish]]`](#without-a-base) on a plain struct |
 | `class D : public G { Q_GADGET` | [`struct D : qt::gadget<D, G>`](#extending-a-gadget) |
 | `Q_PROPERTY(int x MEMBER x NOTIFY xChanged)` and the signal | `[[= qt::prop{}]] int x = 0;` |
 | `Q_PROPERTY(int x MEMBER x)` | `[[= qt::prop{.notify = false}]] int x = 0;` |
+| `Q_PROPERTY(int x MEMBER m_x NOTIFY xChanged)` | [`[[= qt::prop{.name = "x"}]] int m_x = 0;`](#a-name-of-its-own) |
+| `Q_PROPERTY(int area READ area NOTIFY areaChanged)` and no member | `[[= qt::prop{}, = qt::depends<^^width>]] int area() const`, see [computed properties](#computed-properties) |
 | `READ getX` | `[[= qt::getter<^^x>]]` on `getX` |
-| `READ getX` with no member `x` | `[[= qt::prop{.name = "x"}]]` on [`getX`](#computed-properties) |
 | `WRITE setX` | `[[= qt::setter<^^x>]]` on `setX` |
 | `RESET resetX` | `[[= qt::resetter<^^x>]]` on `resetX` |
 | `NOTIFY changed` | nothing, or `[[= qt::notifier<^^x>]]` on [a signal of your own](#a-signal-of-your-own) |
 | `CONSTANT`, `FINAL`, `REQUIRED` | `prop{.constant = true}`, `.final`, `.required` |
 | `Q_SIGNALS: void moved(int);` | `signal<int> moved{this};` |
 | `emit moved(3);` | `moved(3);` |
+| `emit xChanged(x);` | nothing after `set`, [`announce(x)`](#announcing-a-change) after a plain assignment |
 | `public Q_SLOTS: void go();` | `[[= qt::slot]] void go();` |
 | `Q_INVOKABLE int f() const;` | `[[= qt::invocable]] int f() const;` |
 | `Q_ENUM(E)`, `Q_FLAG(F)` | nothing for a public one, `[[= qt::publish]]` for a private one |
@@ -93,14 +97,17 @@ to know the class that emits it.
 Under `[[= qt::naming::qt_style]]` on the class, `getX`, `setX`, `resetX` and a signal
 `xChanged` are found by name and need no annotation. See [Naming](#naming-conventions).
 
-Four habits change:
+Five habits change:
 
 - Write a property with `set(x, 3)` and not with `x = 3`.
-- A property is published under the name of its member, so `m_value` becomes `value`.
+- A property is published under the name of its member, so rename `m_value` to `value`, or keep it
+  and write `prop{.name = "value"}`.
 - Do not emit the notify signal in a setter or a resetter. It follows by itself, once, when
   the value changed.
 - `SIGNAL(xChanged())` does not match a generated notify signal, which carries the value:
   `SIGNAL(xChanged(int))`, or connect to `&C::x`.
+- Every class names itself in its base, a derived one too. `struct D : C` alone publishes nothing
+  of `D`, and [the build says so](#not-supported) where it can.
 
 ---
 
@@ -241,28 +248,6 @@ struct settings : qt::object<settings>
 
 A `const` member is always `.constant`, spelled or not.
 
-`.name` serves a code base whose members carry a prefix:
-
-```cpp
-struct car : qt::object<car>
-{
-  [[= qt::prop{.name = "speed"}]] int m_speed = 0;
-};
-```
-
-```cpp
-car c;
-c.set(c.m_speed, 3);         // emits speedChanged
-c.setProperty<"speed">(4);
-```
-
-The generated signal is `speedChanged`, and [`qt_style`](#naming-conventions) looks for
-`setSpeed`. A signal still named `m_speedChanged` is a compile error unless it carries
-`qt::notifier`, since nothing would emit it. By name only `speed` works, and `setProperty<"m_speed">` is a compile error naming
-it. The name has to be an identifier, and two properties of one class cannot share one. A C++
-keyword such as `union` is accepted, as in moc. One that QML reserves as well, such as `class`,
-can be read and assigned in a script, and `Car { class: 5 }` is a syntax error.
-
 `set` writes a property through its member, from inside the class and from outside,
 inherited properties included:
 
@@ -298,6 +283,33 @@ void measure(int level)
 }
 ```
 
+#### A name of its own
+
+`.name` serves a code base whose members carry a prefix:
+
+```cpp
+struct car : qt::object<car>
+{
+  [[= qt::prop{.name = "speed"}]] int m_speed = 0;
+};
+```
+
+```cpp
+car c;
+c.set(c.m_speed, 3);         // emits speedChanged
+c.setProperty<"speed">(4);
+```
+
+- The generated signal is `speedChanged`, and [`qt_style`](#naming-conventions) looks for
+  `setSpeed`.
+- By name only `speed` works. `setProperty<"m_speed">` is a compile error naming it.
+- A signal still called `m_speedChanged` is a compile error unless it carries `qt::notifier`,
+  since nothing would emit it.
+- The name has to be an identifier, and two properties of one class cannot share one. A C++
+  keyword such as `union` is accepted, as in moc. One that QML reserves as well, such as
+  `class`, can be read and assigned in a script, and `Car { class: 5 }` is a syntax error.
+- `.name` is the last field of `prop`, `prop{.write = false, .name = "speed"}`.
+
 #### When `set` refuses
 
 `set` finds the property by the member's type at compile time and by its address at run
@@ -312,8 +324,8 @@ type, four mistakes compile and end in a `qFatal` naming the class:
 `setProperty<"volume">` cannot make them: a wrong name or a read-only property is a
 compile error.
 
-A class with a member function named `set` or `reset` hides the one here. Write
-`this->object::set(member, value)` there, and `resetProperty(member)`.
+A class with a member function named `set`, `reset` or `announce` hides the one here. Write
+`this->object::set(member, value)` there, and `resetProperty(member)` for a reset.
 
 #### Move-only types
 
@@ -420,7 +432,8 @@ public:
   otherwise. Any further argument has to be `qt::defaulted<>`.
 - `connect(&c, &canvas::zoom, ...)` follows it when it carries the value and serves that
   property alone. For `width`, connect to `&canvas::resized`.
-- `propertyChanged<"x">` does not exist for such a property.
+- `propertyChanged<"x">` does not exist for such a property. Emit the signal, or call
+  [`announce`](#announcing-a-change), which runs the listener too.
 
 A signal, slot or invocable named `<p>Changed` next to a property that generates its own
 is a compile error, since Qt would see two of one name. So is a signal named after the one
@@ -536,13 +549,9 @@ notify, once the value lands:
 void applied()
 {
   speed = requested;
-  propertyChanged<"speed">(speed);
+  announce(speed);
 }
 ```
-
-A property with [a signal of your own](#a-signal-of-your-own) emits that signal instead.
-In a derived class, name the class that declares the property:
-`motor::propertyChanged<"speed">`.
 
 ### Computed properties
 
@@ -587,11 +596,11 @@ s.ratioChanged(s.property<"ratio">());
   inputs: `s.set(s.width, 5)` does not announce `area`, and a QML binding on it goes stale.
   [`qt::depends`](#following-the-inputs) cures that.
 - An object has to say how a change is announced, with `qt::depends`, a notifier, a setter or a
-  resetter, or say that there is none, with `.notify = false` or `.constant = true`. Anything else is a compile error.
-  A gadget has no signals and needs nothing.
-- The function has to be `const` and callable with no argument, and returns by value or by
-  reference something Qt can copy, no array and no `std::unique_ptr`. It cannot be `static`, nor a slot or an invocable as well. A virtual one answers
-  the override.
+  resetter, or say that there is none, with `.notify = false` or `.constant = true`. Anything
+  else is a compile error. A gadget has no signals and needs nothing.
+- The function has to be `const` and callable with no argument. It returns something Qt can copy,
+  by value or by reference, so no array and no `std::unique_ptr`. It cannot be `static`, nor a
+  slot or an invocable as well. A virtual one answers the override.
 - It is no member, so `set(area, 12)` does not compile. Use `setProperty<"area">(12)`.
 - `connect(&s, &sheet::area, slot)` runs a slot that takes no argument. For the value, connect to
   `&sheet::propertyChanged<"area">`. On a virtual getter it fails at run time with Qt's *signal
@@ -671,16 +680,18 @@ struct recorder : qt::object<recorder>
 
 - By member it takes a data member, found as `set` finds it, with the same mistakes fatal at run
   time. By name it takes any property, a computed or an inherited one included.
-- It reads the value and does not compare: called twice, it announces twice. A listener that
-  announces its own property calls itself without end, where `set` stops at the same value. A setter that
-  announces its own property does so twice as well, since the write announces it after.
+- What [depends](#following-the-inputs) on the property is announced with it. With
+  `qt::depends<^^peak>` on `margin`, in place of the notifier, `announce(peak)` does for both.
+- It reads the value and does not compare: called twice, it announces twice. A setter that
+  announces its own property does so twice as well, since the write announces it after. A
+  listener that announces its own property calls itself without end, where `set` stops at the same
+  value.
 - The property needs a listener, a notify signal or a property that depends on it, and cannot be
   constant. On a gadget that means a listener.
-- It is no substitute for the notifier of a read-only computed property: declare the signal, as
-  above, and `announce` emits it.
 
-`propertyChanged<"x">` emits the generated signal alone, without the listener. A class with an
-`announce` of its own hides this one, `qt::gadget<recorder>::announce(peak)` still reaches it.
+`propertyChanged<"x">(value)` emits the generated signal and announces what depends on `x`, without
+the listener of `x`. In a derived class, name the class that declares the property,
+`recorder::propertyChanged<"peak">`. `announce` needs neither the value nor the class.
 
 ### Naming conventions
 
@@ -712,8 +723,7 @@ struct[[= qt::naming::qt_style]] conventional : qt::object<conventional>
 ```
 
 `resetP1` is the resetter and a signal `p1Changed` the notifier. For a property with a
-`.name`, these follow that name. An annotation still wins
-over a name.
+[`.name`](#a-name-of-its-own), these follow that name. An annotation still wins over a name.
 
 - Among overloads that can be called, one with exactly the property's type wins, then a
   `const` one. A listener taking the value wins over one that does not, so the usual Qt slot
@@ -833,13 +843,15 @@ p.setProperty<"y">(4);
 ```
 
 `point3` inherits the properties and the methods of `point`, in C++, in Qt and in QML. The
-base is a `qt::gadget`, a struct published [without a base](#without-a-base), or a class with
-moc's `Q_GADGET`. A plain struct over one of these works too, as long as it declares nothing
-for Qt itself. One that does has to be published, and the error says how.
+second argument is one of these:
 
-The properties of a moc class cannot be reflected, so `setProperty<"x">` on one does not
-compile, and `set` on its member does not compile or is fatal at run time, when the derived
-class has a writable property of the same type. `QMetaProperty` and QML reach them.
+- a `qt::gadget`
+- a struct published [without a base](#without-a-base)
+- a class with moc's `Q_GADGET`. Its properties cannot be reflected, so `setProperty<"x">` on one
+  does not compile, and `set` on its member does not compile, or is fatal at run time when the
+  derived class has a writable property of the same type. `QMetaProperty` and QML reach them.
+- a plain struct over one of these, as long as it declares nothing for Qt itself. One that does
+  has to be published, and the error says how.
 
 The struct stays an aggregate, and each base adds two levels of braces: `point3{{{{}, 3, 4}}, 5}`.
 A base without a default constructor is built through `gadget`:
@@ -862,21 +874,24 @@ In a class template, name the class in front of it: `large() : large::gadget{siz
 When the base has a virtual function, `gadget` takes its constructors as well,
 `large() : gadget{7} {}`, which also serves a base that cannot be moved.
 
-Qt hands a `point3` to the metaobject of `point` at the same address, so three shapes are a
-compile error: a virtual function in the derived class when the base has none, a virtual
-base, and another base with data in front of it. The error comes when something asks for the
-metaobject.
+#### Which bases are refused
 
-Only one published class can be linked. A second public one is a compile error, and so is a
-published class beside `qt::gadget<point3>`, which belongs in the second argument. An
-unpublished public base with annotations for Qt is refused as well.
+The error comes when something asks for the metaobject, and gives the base to write.
+
+- Qt hands a `point3` to the metaobject of `point` at the same address. A virtual function in the
+  derived class when the base has none, a virtual base, and another base with data in front of it
+  break that.
+- Only one published class can be linked. A second public one is refused, and so is a published
+  class beside `qt::gadget<point3>`, which belongs in the second argument.
+- An unpublished public base with annotations for Qt would lose them.
+- A second `qt::gadget` or `Q_GADGET`, private or not, brings a second `staticMetaObject`. Hold it
+  in a member.
 
 A private or protected struct published without a base is left out without an error. `set` on
 one of its members, called inside the class, does not compile, or is fatal at run time when
 the class has a writable property of the same type.
 
-A second `qt::gadget` or `Q_GADGET` cannot be a base at all, since both bring a
-`staticMetaObject`. Hold it in a member.
+#### Names and conversions
 
 `gadget` hides a function of the base named `set`, `reset`, `announce`, `property`,
 `setProperty` or `resetProperty`. Call it through the base, `d.base::reset()`.
@@ -933,19 +948,21 @@ What a base does depends on how `vec3` inherits it:
 |---|---|
 | one published class, public | `vec3` inherits its properties and methods in Qt and QML |
 | two published classes, public | compile error, a metaobject has one superclass |
-| public, not published, with a `prop{}`, a slot, a class info or anything else for Qt | compile error, publish it or drop the annotation |
+| public, not published, with anything annotated for Qt | compile error, publish it or drop the annotation |
+| public, nothing annotated | left out, and a published class behind it still counts |
 | private or protected | left out |
-| nothing annotated | left out, and a published class behind it still counts |
 
-The base has to share its address with the struct, as for [a gadget](#extending-a-gadget).
-Over a `qt::gadget` base, the struct inherits `set`, `reset`, `property<"x">()` and the other
-functions of `qt::gadget`, and they reach its own properties as well. The struct also inherits
-the name `staticMetaObject`, which is the one of the base. `QRangeModel` reads that name, so a
-model over `vec3` shows the columns of the base alone. Derive `qt::gadget<vec3, base>` to give
-the struct one of its own.
+The base has to share its address with the struct, as for [a gadget](#which-bases-are-refused).
 
-`QMetaType::fromType<vec3*>()` has a metaobject when the base is a `qt::gadget` or a
-`Q_GADGET`, the one of `vec3`. Over a published struct, or over nothing, it has none.
+Over a `qt::gadget` or a `Q_GADGET` base, the struct inherits what that base declares:
+
+- From a `qt::gadget`, `set`, `reset`, `announce`, `property<"x">()` and its other functions. They
+  reach the struct's own properties as well.
+- The name `staticMetaObject`, which is the one of the base. `QRangeModel` reads that name, so a
+  model over the struct shows the columns of the base alone. Derive `qt::gadget<vec3, base>` to
+  give the struct one of its own.
+- A metaobject for `QMetaType::fromType<vec3*>()`, the one of `vec3`. Over a published struct, or
+  over nothing, a pointer has none.
 
 A class deriving `QObject` cannot carry the annotation, and the error says what to write
 instead. These errors come when something asks about the class, such as `QVariant` or a
@@ -965,15 +982,11 @@ consteval
 {
   reflex::qt::make_gadget(^^generated);
 }
-static_assert(qt::adopted<generated>);
 ```
 
-Two rules, and breaking the second is a compile error:
-
 - The block sits at global scope. The type can live anywhere, `make_gadget(^^app::vec2)`.
-- It comes before anything asks whether the type is published, and looking at a published
-  struct that derives it asks. A later block is a compile error, so put it right under the
-  type.
+- Put it right under the type. It has to come before anything asks whether the type is published,
+  and looking at a published struct that derives it asks. A later block is a compile error.
 
 Such a type is published for its metatype, its class name and its public enumerations. A
 property still needs an annotation on the member.
@@ -1085,8 +1098,8 @@ QMetaObject::invokeMethod(&s, "push", Q_ARG(int, 7));
 s.metaObject()->className();  // "stack<int>"
 ```
 
-The base is dependent, so `signal` needs the `using` line, `set` needs `this->` and the
-named `setProperty` needs `this->template`.
+The base is dependent, so `signal` needs the `using` line, `set` and `announce` need `this->`, and
+the forms taking a name need `this->template`, `this->template announce<"depth">()`.
 
 Each instantiation is a class of its own to Qt, named as `QMetaType` names it:
 `fixed<double, 4>` answers `fixed<double,4>`. QML needs a name it can spell, so `qt::qml`
@@ -1494,4 +1507,5 @@ promise and have changed between minor versions before. Widen the window in
 ---
 
 > See [tests](tests) for more examples, [examples/widgets](examples/widgets) for a working
-> application, and [examples/clock](examples/clock) for a QML module.
+> application, and [examples/clock](examples/clock) for a QML module that binds a computed
+> property.
