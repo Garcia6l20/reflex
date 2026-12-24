@@ -1,6 +1,7 @@
 #include "moc-mirror.hpp"
 #include "moc-pair.hpp"
 
+#include <reflex/const_check.hpp>
 #include <reflex/qt/moc/export.hpp>
 
 #include <doctest/doctest.h>
@@ -567,6 +568,17 @@ TEST_CASE("a published struct and moc link the same bases")
   CHECK_EQ(sheet.propertyOffset(), mirror_sheet::staticMetaObject.propertyOffset());
   CHECK(property_rows(sheet) == property_rows(mirror_sheet::staticMetaObject));
   CHECK(method_rows(sheet) == method_rows(mirror_sheet::staticMetaObject));
+}
+
+/** @brief a moc gadget where nothing links it */
+struct beside_moc : reflex::qt::gadget<beside_moc, twin_published>, mirror_gadget
+{};
+
+consteval
+{
+  REFLEX_CONSTEVAL_THROWS_WITH(
+      "beside_moc inherits both twin_published and mirror_gadget",
+      reflex::qt::detail::published_signals<beside_moc>());
 }
 
 TEST_CASE("a gadget extends one moc wrote")

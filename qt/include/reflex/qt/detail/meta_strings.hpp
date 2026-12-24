@@ -253,6 +253,10 @@ consteval bool validate_gadget_base(meta::info Super)
   const auto     base = extended_base_of(Super);
   if(base == meta::null)
   {
+    if(derives_own_gadget(Super))
+    {
+      check_public_bases(Super);
+    }
     return true;
   }
   const std::string super_name{display_string_of(Super)};
@@ -279,6 +283,10 @@ consteval bool validate_gadget_base(meta::info Super)
                                           : ", whose base " + std::string{display_string_of(lost)})
                           + " is not published; " + publishing_advice(lost),
                       Super);
+  }
+  if(derives_own_gadget(Super))
+  {
+    check_public_bases(Super);
   }
   const std::string owner_name{display_string_of(owner)};
   REFLEX_META_CHECK(starts_with(Super, owner),
