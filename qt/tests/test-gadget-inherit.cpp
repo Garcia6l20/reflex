@@ -556,6 +556,8 @@ TEST_CASE("a private base and a base with nothing for Qt stay out of a gadget")
   private_only o;
   CHECK(private_only::staticMetaObject.superClass() == nullptr);
   CHECK(private_only::staticMetaObject.property(0).readOnGadget(&o).toInt() == 3);
+  o.set(o.own, 5);
+  CHECK(o.own == 5);
 }
 
 TEST_CASE("a public base Qt would lose is rejected by name")

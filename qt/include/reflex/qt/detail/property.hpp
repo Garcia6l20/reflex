@@ -1474,11 +1474,10 @@ enum class change : unsigned
   reset
 };
 
-/** @brief the properties of type @p type in @p Super and its reflex.qt bases that allow @p Change */
+/** @brief the properties of type @p type in @p Super and its public reflex.qt bases that allow @p Change */
 consteval auto changeable_properties_of(meta::info Super, meta::info type, change Change)
     -> std::vector<meta::info>
 {
-  constexpr auto          ctx = meta::access_context::unchecked();
   std::vector<meta::info> found;
   if(names_itself(Super))
   {
@@ -1491,7 +1490,7 @@ consteval auto changeable_properties_of(meta::info Super, meta::info type, chang
       }
     }
   }
-  for(auto b : bases_of(Super, ctx))
+  for(auto b : bases_of(Super, meta::access_context::unprivileged()))
   {
     found.append_range(changeable_properties_of(dealias(type_of(b)), type, Change));
   }
