@@ -143,8 +143,10 @@ private:
 
     if constexpr(detail::has_dependents_on(^^Super, declared))
     {
+      auto& self = static_cast<Super&>(*this);
       detail::announce_with_dependents<Super, declared>(
-          static_cast<Super&>(*this),
+          self,
+          detail::watch<Super>(self),
           [&] { detail::emit_generated<Super, declared>(*this, value...); });
     }
     else
@@ -310,6 +312,19 @@ struct FunctionPointer<reflex::qt::detail::signal_decl<ObjectT, Args...> ObjectT
       }(std::index_sequence_for<CallArgs...>());
     }(SignalArgs());
   }
+};
+
+/** @brief lets a slot returning nothing observe a getter returning a reference
+ *
+ * Qt has two specializations for the pair and neither is the better one, so any
+ * `connect` on it stops the build. No pair Qt accepts comes here.
+ */
+template <typename A> struct AreArgumentsCompatible<void, A&>
+{
+  enum
+  {
+    value = true
+  };
 };
 
 /** @brief lets `connect` take a property's data member, as signal and as slot

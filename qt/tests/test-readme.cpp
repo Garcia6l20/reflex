@@ -887,6 +887,66 @@ struct recorder : qt::object<recorder>
   }
 };
 
+struct announcing_parent : QObject
+{
+  void announce()
+  {
+    ++calls;
+  }
+
+  int calls = 0;
+};
+struct under_announcing : qt::object<under_announcing, announcing_parent>
+{
+  void both()
+  {
+    this->announcing_parent::announce();
+    announce(value);
+  }
+
+  [[= qt::prop{}]] int value = 0;
+};
+
+class ported_class : public qt::object<ported_class>
+{
+  friend qt::access<ported_class>;
+
+public:
+  [[= qt::prop{}]] int x() const
+  {
+    return m_x;
+  }
+  [[= qt::setter<^^x>]] void setX(int value)
+  {
+    m_x = value;
+  }
+
+private:
+  int m_x = 0;
+};
+
+TEST_CASE("README: a slot over a computed property, a parent's own announce, a ported class")
+{
+  sheet a;
+  sheet b;
+  QObject::connect(&a, &sheet::width, &b, [&b](int v) { b.setProperty<"area">(v); });
+  a.set(a.width, 7);
+  CHECK(b.property<"area">() == 7);
+
+  under_announcing u;
+  u.both();
+  CHECK(u.calls == 1);
+
+  ported_class p;
+  int    seen  = 0;
+  int    count = 0;
+  REQUIRE(QObject::connect(&p, &ported_class::x, [&] { ++count; }));
+  REQUIRE(QObject::connect(&p, &ported_class::propertyChanged<"x">, [&](int value) { seen = value; }));
+  p.setProperty<"x">(4);
+  CHECK(seen == 4);
+  CHECK(count == 1);
+}
+
 TEST_CASE("README: announcing a change")
 {
   recorder m;

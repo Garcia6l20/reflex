@@ -542,6 +542,49 @@ TEST_CASE("a function that cannot be read as a property is rejected by name")
   }
 }
 
+namespace by_reference
+{
+struct titled : qt::object<titled>
+{
+  [[= qt::prop{}]] QString text;
+
+  [[= qt::prop{}, = qt::depends<^^text>]] QString const& title() const
+  {
+    return text;
+  }
+  [[= qt::prop{}, = qt::depends<^^text>]] int length() const
+  {
+    return int(text.size());
+  }
+};
+struct listening : qt::object<listening>
+{
+  [[= qt::slot]] void hear()
+  {
+    ++heard;
+  }
+
+  int heard = 0;
+};
+static_assert(not QtPrivate::AreArgumentsCompatible<int, QString const&>::value);
+static_assert(QtPrivate::AreArgumentsCompatible<QString&, QString&>::value);
+static_assert(QtPrivate::AreArgumentsCompatible<void, QString>::value);
+}
+
+TEST_CASE("a getter returning a reference is observed like any other")
+{
+  using namespace by_reference;
+  titled    t;
+  listening l;
+  int       count = 0;
+  REQUIRE(QObject::connect(&t, &titled::title, [&] { ++count; }));
+  REQUIRE(QObject::connect(&t, &titled::title, &l, &listening::hear));
+  REQUIRE(QObject::connect(&t, &titled::length, &l, &listening::hear));
+  t.set(t.text, QString{"a"});
+  CHECK(count == 1);
+  CHECK(l.heard == 2);
+}
+
 namespace const_read
 {
 struct [[= qt::publish]] ground

@@ -1911,7 +1911,7 @@ TEST_CASE("a notifier that cannot be honoured is rejected by name")
     REFLEX_CONSTEVAL_NOTHROW(qtd::validate_properties(^^redeclaring));
     REFLEX_CONSTEVAL_NOTHROW(qtd::validate_properties(^^reusing_a_silent_name));
     REFLEX_CONSTEVAL_THROWS_WITH("the property value is notified by the declared signal told; "
-                                 "connect to it, or emit it, instead",
+                                 "connect to it, or call announce, instead",
                                  qtd::check_notifying(^^noted::value));
   }
 }

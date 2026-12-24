@@ -110,14 +110,12 @@ inline constexpr qt_style_t qt_style{};
  *
  * On a `const` member function the property is what the function returns. It is
  * read-only without a `qt::setter`, and on an object something has to announce a
- * change, a `qt::notifier` or a setter:
+ * change, a `qt::notifier`, a setter, a resetter or @ref depends:
  *
  * ```cpp
  * [[= prop{}]] int area() const { return width * height; }
  * [[= notifier<^^area>]] signal<int> areaChanged{this};
  * ```
- *
- * @ref depends announces it with the properties it is computed from.
  */
 struct prop
 {
@@ -171,7 +169,7 @@ template <meta::info Property> struct setter_t
  * and the listener and the notify signal run when the two differ. They run on
  * every write when there is nothing to compare: a property declared
  * `.read = false`, a type without `operator==`, or a view. A setter that applies the
- * value later notifies by itself, with `propertyChanged<"p1">(value)`.
+ * value later notifies by itself, with `announce(p1)`.
  *
  * ```cpp
  * [[= setter<^^p1>]] void setP1(int value) { p1 = value / 2; }
@@ -203,8 +201,8 @@ template <meta::info Property> struct listener_t
  *
  * Called after a write or a reset that changed the value, before the notify
  * signal if there is one. It may take the value, which is read after the
- * change. A property nothing can change refuses it: a constant one, and a
- * read-only one with no resetter.
+ * change. A constant property refuses it. A read-only one does not, since
+ * `announce` runs it.
  *
  * ```cpp
  * [[= listener<^^p1>]] void onP1Changed(int value) { std::println("p1 = {}", value); }
@@ -1870,7 +1868,7 @@ consteval bool check_notifying(meta::info Property)
   REFLEX_META_CHECK(declared == meta::null,
                     "the property " + std::string{published_name_of(Property)}
                         + " is notified by the declared signal "
-                        + std::string{identifier_of(declared)} + "; connect to it, or emit it, instead",
+                        + std::string{identifier_of(declared)} + "; connect to it, or call announce, instead",
                     Property);
   return true;
 }
@@ -2280,6 +2278,32 @@ template <typename Super, meta::info Property> void emit_notifier(auto& self)
   }
 }
 
+/** @brief whether an object still exists, a `QPointer` kept out of line
+ *
+ * Every property with an accessor has one, and Qt inlines the counting: that
+ * doubled the object code of a class of forty.
+ */
+class object_watch
+{
+public:
+  [[gnu::noinline]] explicit object_watch(QObject* object) : pointer_{object}
+  {}
+
+  [[gnu::noinline]] ~object_watch()
+  {}
+
+  object_watch(object_watch const&)            = delete;
+  object_watch& operator=(object_watch const&) = delete;
+
+  explicit operator bool() const noexcept
+  {
+    return not pointer_.isNull();
+  }
+
+private:
+  QPointer<QObject> pointer_;
+};
+
 /** @brief what @ref watch answers for a gadget, which nothing deletes through Qt */
 struct always_alive
 {
@@ -2298,7 +2322,7 @@ template <typename Super> auto watch(auto& self)
 {
   if constexpr(meta::is_subclass_of(^^Super, ^^qt::object, meta::access_context::unchecked()))
   {
-    return QPointer<QObject>{&self};
+    return object_watch{&self};
   }
   else
   {
@@ -2310,7 +2334,8 @@ template <typename Super> auto watch(auto& self)
  *
  * The listener may delete the object, and nothing is emitted then.
  */
-template <typename Super, meta::info Property, bool Emits> void announce_alone(auto& self)
+template <typename Super, meta::info Property, bool Emits>
+void announce_alone(auto& self, auto const& alive)
 {
   if constexpr(not Emits)
   {
@@ -2322,7 +2347,6 @@ template <typename Super, meta::info Property, bool Emits> void announce_alone(a
   }
   else
   {
-    const auto alive = watch<Super>(self);
     run_listener<Super, Property>(self);
     if(alive)
     {
@@ -2333,13 +2357,12 @@ template <typename Super, meta::info Property, bool Emits> void announce_alone(a
 
 /** @brief Runs @p announce_own, then announces what depends on @p Property.
  *
- * Any of the listeners and slots on the way may delete the object. The guard is
- * taken before the first of them, and asked before each step.
+ * Any of the listeners and slots on the way may delete the object. @p alive was
+ * taken before the first of them, and is asked before each step.
  */
 template <typename Super, meta::info Property>
-void announce_with_dependents(auto& self, auto&& announce_own)
+void announce_with_dependents(auto& self, auto const& alive, auto&& announce_own)
 {
-  const auto alive = watch<Super>(self);
   announce_own();
   template for(constexpr auto step : steps_of(^^Super, Property))
   {
@@ -2349,24 +2372,44 @@ void announce_with_dependents(auto& self, auto&& announce_own)
       {
         return;
       }
-      announce_alone<Super, step.property, step.emits>(self);
+      announce_alone<Super, step.property, step.emits>(self, alive);
     }
   }
 }
 
-/** @brief Runs the listener of @p Property, emits its notify signal, and announces its dependents. */
-template <typename Super, meta::info Property> void notify_change(auto& self)
+/** @brief Runs the listener of @p Property, emits its notify signal, and announces its dependents.
+ *
+ * @param alive the guard of a caller that ran user code already
+ */
+template <typename Super, meta::info Property>
+void notify_change(auto& self, auto const& alive)
 {
   if constexpr(not has_dependents_on(^^Super, Property))
   {
-    announce_alone<Super, Property, emits_for(^^Super, Property)>(self);
+    announce_alone<Super, Property, emits_for(^^Super, Property)>(self, alive);
   }
   else
   {
     announce_with_dependents<Super, Property>(
         self,
-        [&self]
-        { announce_alone<Super, Property, steps_of(^^Super, Property).begin()->emits>(self); });
+        alive,
+        [&]
+        { announce_alone<Super, Property, steps_of(^^Super, Property).begin()->emits>(self, alive); });
+  }
+}
+
+/** @brief The same for a caller with no guard, which takes one only when something follows user code. */
+template <typename Super, meta::info Property> void notify_change(auto& self)
+{
+  if constexpr(has_dependents_on(^^Super, Property)
+               or (emits_for(^^Super, Property)
+                   and accessor_for<^^listener_t>(^^Super, Property) != meta::null))
+  {
+    notify_change<Super, Property>(self, watch<Super>(self));
+  }
+  else
+  {
+    notify_change<Super, Property>(self, always_alive{});
   }
 }
 
@@ -2439,7 +2482,7 @@ template <typename Super, meta::info Property> void notify_after(auto& self, aut
     change();
     if(alive and not(before == read_property<Super, Property>(self)))
     {
-      notify_change<Super, Property>(self);
+      notify_change<Super, Property>(self, alive);
     }
   }
   else
@@ -2448,7 +2491,7 @@ template <typename Super, meta::info Property> void notify_after(auto& self, aut
     change();
     if(alive)
     {
-      notify_change<Super, Property>(self);
+      notify_change<Super, Property>(self, alive);
     }
   }
 }
