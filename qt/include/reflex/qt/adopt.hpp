@@ -23,7 +23,7 @@
  *
  * Its mark is a specialization of a template declared and never defined,
  * completed by `define_aggregate`, and read back through @ref adopted. Two
- * rules come with the block, and neither is diagnosed:
+ * rules come with the block:
  *
  * - the consteval block sits at global scope, because a specialization has to
  *   be declared in a namespace enclosing the template it specializes, and the
@@ -31,7 +31,7 @@
  * - the block precedes every query of `adopted<T>` for the same type, which a
  *   published struct deriving @p T makes when it is looked at, because
  *   the variable template's value is cached from its first instantiation, so a
- *   later mark is silently lost
+ *   later mark would be lost, and `make_gadget` refuses it
  *
  * An adopted struct publishes what a gadget publishes, minus what an
  * annotation carries: a property still needs `[[= qt::prop{}]]`, so a type
@@ -92,7 +92,8 @@ consteval bool is_adopted(meta::info T)
  *
  * @throws std::meta::exception when @p T is not a complete class type, names
  *         itself in a reflex.qt base, derives a `QObject`, inherits two published
- *         classes, or inherits an unpublished one that declares something for Qt.
+ *         classes, or inherits an unpublished one that declares something for Qt,
+ *         or when `adopted<T>` was asked for before.
  */
 consteval void make_gadget(meta::info T)
 {
@@ -103,6 +104,12 @@ consteval void make_gadget(meta::info T)
                     T);
   detail::check_adoptable(T, "make_gadget");
   detail::mark_adopted(T);
+  REFLEX_META_CHECK(is_adopted(T),
+                    std::string{meta::display_string_of(T)}
+                        + " was looked at before make_gadget, which then has no effect; move the "
+                          "consteval block right under the definition, before anything asks about "
+                          "it or about a struct deriving it",
+                    T);
 }
 
 /** @brief the `QMetaObject` of an adopted @p T, where a gadget carries its own */

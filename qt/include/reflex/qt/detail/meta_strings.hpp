@@ -281,7 +281,9 @@ consteval bool validate_gadget_base(meta::info Super)
     REFLEX_META_ERROR("the gadget " + super_name + " extends " + base_name
                           + (lost == base ? std::string{", which"}
                                           : ", whose base " + std::string{display_string_of(lost)})
-                          + " is not published; " + publishing_advice(lost),
+                          + " is not published; "
+                          + (declarer == meta::null ? publishing_advice(lost)
+                                                    : lost_base_advice(Super, base, lost)),
                       Super);
   }
   if(derives_own_gadget(Super))

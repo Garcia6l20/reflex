@@ -478,11 +478,17 @@ consteval bool has_own_metaobject(meta::info T)
                   != meta::null);
 }
 
+/** @brief whether @p M is a signal or a timer, which only a `QObject` can carry */
+consteval bool is_object_member(meta::info M)
+{
+  return meta::is_nonstatic_data_member(M) and (is_signal(M) or is_timer_member(M));
+}
+
 /** @brief the first thing @p T itself, bases left out, declares that only a metaobject carries
  *
- * A property, a method, a signal, a timer, or @p T for an annotation on the
- * class. An enumeration does not count: a public one needs no annotation, so it
- * says nothing about Qt.
+ * A property, a method, a signal, a timer, an enumeration carrying
+ * `qt::publish`, or @p T for an annotation on the class. A public enumeration
+ * needs no annotation, so one without says nothing about Qt.
  *
  * @return `meta::null` when @p T declares no such thing
  */
@@ -498,10 +504,12 @@ consteval auto first_declaration_of(meta::info T) -> meta::info
   }
   for(auto m : meta::members_of(T, meta::access_context::unchecked()))
   {
+    const bool is_enum = not is_foreign_template_alias(m) and enum_keys_of(m) != meta::null;
     const bool counts =
         meta::is_function(m)
             ? meta::has_annotation(m, ^^qt::slot_t) or meta::has_annotation(m, ^^qt::invocable_t)
-            : meta::is_nonstatic_data_member(m) and (is_signal(m) or is_timer_member(m));
+        : is_enum ? meta::has_annotation(m, ^^qt::publish_t)
+                  : is_object_member(m);
     if(counts)
     {
       return m;
@@ -633,24 +641,71 @@ consteval auto extended_base_of(meta::info Super) -> meta::info
   return meta::null;
 }
 
+/** @brief the direct base of @p T that is @p Target or leads to it */
+consteval auto direct_base_to(meta::info T, meta::info Target, meta::access_context ctx) -> meta::info
+{
+  for(auto b : bases_of(T, ctx))
+  {
+    const auto base = dealias(type_of(b));
+    if(base == Target or (not is_reflex_base(base) and meta::is_base_of_type(Target, base)))
+    {
+      return base;
+    }
+  }
+  return Target;
+}
+
 /** @brief what to write for @p T to get a metaobject, as the end of a message */
 consteval auto publishing_advice(meta::info T) -> std::string
 {
+  constexpr auto    ctx = meta::access_context::unchecked();
   const std::string name{display_string_of(T)};
-  const auto        bases = published_bases_of(T, meta::access_context::unchecked());
-  if(bases.empty())
-  {
-    return "derive " + name + " from reflex::qt::gadget<" + name
-         + ">, or annotate it with qt::publish";
-  }
-  const std::string first{display_string_of(extendable_class_of(bases.front()))};
+  const auto        bases = published_bases_of(T, ctx);
   if(bases.size() > 1)
   {
-    return name + " inherits both " + first + " and "
-         + std::string{display_string_of(extendable_class_of(bases[1]))}
+    return name + " inherits both " + std::string{display_string_of(extendable_class_of(bases[0]))}
+         + " and " + std::string{display_string_of(extendable_class_of(bases[1]))}
          + ", and a metaobject has one superclass; keep one of them";
   }
-  return "derive " + name + " from reflex::qt::gadget<" + name + ", " + first + ">";
+  std::string advice;
+  if(std::ranges::any_of(meta::nonstatic_data_members_of(T, ctx), is_object_member))
+  {
+    advice = "drop its signals and timers, which a gadget cannot hold, then ";
+  }
+  advice += "derive " + name + " from reflex::qt::gadget<" + name;
+  if(not bases.empty())
+  {
+    advice += ", ";
+    advice += display_string_of(extendable_class_of(direct_base_to(T, bases.front(), ctx)));
+  }
+  return advice + ">, annotate it with qt::publish, or mark it with make_gadget right under its "
+                  "definition";
+}
+
+/** @brief what to write when @p T inherits @p lost, which no metaobject describes
+ *
+ * @param base the direct base @p T reaches @p lost through
+ */
+consteval auto lost_base_advice(meta::info T, meta::info base, meta::info lost) -> std::string
+{
+  const std::string name{display_string_of(T)};
+  const auto        own       = own_gadget_of(T);
+  const auto        published = published_bases_of(T, meta::access_context::unprivileged());
+  if(own != meta::null and meta::is_base_of_type(own, lost))
+  {
+    return "move its declarations to " + name;
+  }
+  if(not published.empty() and not meta::is_base_of_type(published.front(), lost))
+  {
+    return name + " extends " + std::string{display_string_of(published.front())}
+         + " already, so drop the declarations or inherit " + std::string{display_string_of(lost)}
+         + " privately";
+  }
+  return publishing_advice(lost)
+       + (own == meta::null or gadget_base_of(T) != meta::null
+              ? std::string{}
+              : "; and derive reflex::qt::gadget<" + name + ", "
+                    + std::string{display_string_of(base)} + ">");
 }
 
 /** @brief @p Super's `qml` annotation, or the default one when it carries none */
@@ -724,7 +779,8 @@ consteval bool check_own_name(meta::info T)
   }
   else
   {
-    declared = (meta::is_function(first)   ? "the method "
+    declared = (meta::is_type(first)       ? "the enumeration "
+                : meta::is_function(first) ? "the method "
                 : is_signal(first)         ? "the signal "
                 : is_timer_member(first)   ? "the timer "
                                            : "the property ")
@@ -741,16 +797,7 @@ consteval bool check_own_name(meta::info T)
   }
   else
   {
-    auto base = named;
-    for(auto b : bases_of(lost, ctx))
-    {
-      const auto direct = dealias(type_of(b));
-      if(not is_reflex_base(direct) and meta::is_base_of_type(published, direct))
-      {
-        base = direct;
-        break;
-      }
-    }
+    const auto base = extendable_class_of(direct_base_to(lost, published, ctx));
     advice = std::string{"derive reflex::qt::"}
            + (meta::is_subclass_of(lost, ^^QObject, meta::access_context::unchecked()) ? "object<"
                                                                                        : "gadget<")
@@ -796,23 +843,49 @@ consteval void check_public_bases(meta::info T)
                           + " instead",
                       T);
   }
+  const auto own = own_gadget_of(T);
+  for(auto base : published)
+  {
+    REFLEX_META_CHECK(own == meta::null
+                          or (not meta::is_subclass_of(base, ^^QObject, ctx) and base != ^^QObject),
+                      name + " is a gadget and derives the QObject class "
+                          + std::string{display_string_of(base)} + "; derive reflex::qt::object<"
+                          + name
+                          + (base == ^^QObject ? std::string{}
+                                               : ", " + std::string{display_string_of(base)})
+                          + "> instead of both",
+                      T);
+  }
   if(published.size() > 1)
   {
+    const auto linked = own == meta::null ? own : linked_base_of(T);
+    const bool clash  = own != meta::null
+                   and std::ranges::any_of(published,
+                                           [linked](meta::info base)
+                                           {
+                                             return base != linked
+                                                and meta::member_named(
+                                                        base,
+                                                        "staticMetaObject",
+                                                        meta::access_context::unchecked(),
+                                                        true)
+                                                        != meta::null;
+                                           });
     REFLEX_META_ERROR(name + " inherits both " + std::string{display_string_of(published[0])}
                           + " and " + std::string{display_string_of(published[1])}
                           + ", and only one published base can be linked; keep one of them, or "
-                            "inherit one privately",
+                          + (clash ? "hold the other in a member" : "inherit one privately"),
                       T);
   }
 
-  const auto own = own_gadget_of(T);
   if(own != meta::null and gadget_base_of(T) == meta::null and not published.empty())
   {
-    const std::string base_name{display_string_of(published.front())};
-    REFLEX_META_ERROR(name + " inherits the published class " + base_name
+    const auto direct = direct_base_to(T, published.front(), ctx);
+    REFLEX_META_ERROR(name + " inherits the published class "
+                          + std::string{display_string_of(published.front())}
                           + " beside its gadget, and Qt would not see it; derive "
                             "reflex::qt::gadget<"
-                          + name + ", " + base_name + "> instead",
+                          + name + ", " + std::string{display_string_of(direct)} + "> instead",
                       T);
   }
 
@@ -820,31 +893,10 @@ consteval void check_public_bases(meta::info T)
   {
     const auto base = dealias(type_of(b));
     const auto lost = unpublished_declarer_of(base);
-    if(lost == meta::null)
-    {
-      continue;
-    }
-    const std::string lost_name{display_string_of(lost)};
-    std::string       advice;
-    if(own != meta::null and meta::is_base_of_type(own, lost))
-    {
-      advice = "move its declarations to " + name;
-    }
-    else if(not published.empty() and not meta::is_base_of_type(published.front(), lost))
-    {
-      advice = name + " extends " + std::string{display_string_of(published.front())}
-             + " already, so drop the declarations or inherit " + lost_name + " privately";
-    }
-    else
-    {
-      advice = publishing_advice(lost)
-             + (own == meta::null ? std::string{}
-                                  : ", and derive reflex::qt::gadget<" + name + ", "
-                                        + std::string{display_string_of(base)} + ">")
-             + "; or drop its declarations";
-    }
-    REFLEX_META_ERROR(name + " inherits " + lost_name
-                          + ", which declares something for Qt and is not published; " + advice,
+    REFLEX_META_CHECK(lost == meta::null,
+                      name + " inherits " + std::string{display_string_of(lost)}
+                          + ", which declares something for Qt and is not published; "
+                          + lost_base_advice(T, base, lost) + "; or drop its declarations",
                       T);
   }
 }

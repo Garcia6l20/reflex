@@ -230,7 +230,14 @@ struct made : made_base
 
 struct unannotated : base
 {};
+struct unannotated_too : base
+{};
 struct [[= qt::publish]] over_unannotated : unannotated
+{
+  [[= qt::prop{}]] int own = 2;
+};
+
+struct [[= qt::publish]] over_twice : unannotated, unannotated_too
 {
   [[= qt::prop{}]] int own = 2;
 };
@@ -306,6 +313,15 @@ struct [[= qt::publish]] over_info : with_info
 {};
 struct [[= qt::publish]] beside_slot : base, with_slot
 {};
+struct with_enum
+{
+  enum class [[= qt::publish]] Mode
+  {
+    Fast
+  };
+};
+struct [[= qt::publish]] over_enum : with_enum
+{};
 struct hides : unpublished
 {};
 struct [[= qt::publish]] over_hidden : hides
@@ -358,10 +374,10 @@ static_assert(not qt::adopted<marked_late>);
 
 consteval
 {
-  qt::make_gadget(^^adopt_test::marked_late);
+  REFLEX_CONSTEVAL_THROWS_WITH(
+      "adopt_test::marked_late was looked at before make_gadget, which then has no effect",
+      qt::make_gadget(^^adopt_test::marked_late));
 }
-
-static_assert(not qt::adopted<marked_late>, "a mark after the first query is lost");
 static_assert(qt::adopted<point>);
 
 TEST_CASE("an adopted struct and a CRTP twin publish the same tables")
@@ -752,6 +768,7 @@ TEST_CASE("a base Qt has nothing to learn from is looked through or left out")
   using namespace adopt_inherit;
   check_linked<over_unannotated, base>();
   check_linked<beside_nothing, base>();
+  check_linked<over_twice, base>();
   check_linked<one_private, base>();
   check_linked<over_polymorphic, polymorphic>();
   check_unlinked<over_nothing>();
@@ -777,14 +794,16 @@ TEST_CASE("a published struct that cannot extend its base is rejected by name")
     REFLEX_CONSTEVAL_THROWS_WITH(
         "adopt_inherit::bad::over_unpublished inherits adopt_inherit::bad::unpublished, which "
         "declares something for Qt and is not published; derive adopt_inherit::bad::unpublished "
-        "from reflex::qt::gadget<adopt_inherit::bad::unpublished>, or annotate it with "
-        "qt::publish; or drop its declarations",
+        "from reflex::qt::gadget<adopt_inherit::bad::unpublished>, annotate it with qt::publish, "
+        "or mark it with make_gadget right under its definition; or drop its declarations",
         qtd::is_annotated_gadget(^^bad::over_unpublished));
     REFLEX_CONSTEVAL_THROWS_WITH(
         "over_hidden inherits adopt_inherit::bad::unpublished, which declares something for Qt",
         qtd::is_annotated_gadget(^^bad::over_hidden));
     REFLEX_CONSTEVAL_THROWS_WITH("inherits adopt_inherit::bad::with_slot, which declares",
                                  qtd::is_annotated_gadget(^^bad::over_slot));
+    REFLEX_CONSTEVAL_THROWS_WITH("inherits adopt_inherit::bad::with_enum, which declares",
+                                 qtd::is_annotated_gadget(^^bad::over_enum));
     REFLEX_CONSTEVAL_THROWS_WITH("inherits adopt_inherit::bad::with_info, which declares",
                                  qtd::is_annotated_gadget(^^bad::over_info));
     REFLEX_CONSTEVAL_THROWS_WITH(

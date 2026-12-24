@@ -1545,7 +1545,7 @@ TEST_CASE("a property query the class cannot answer is rejected at compile time"
                                  qtd::required_property_named(^^driving, "open"));
     REFLEX_CONSTEVAL_THROWS_WITH("accessed declares no property named nope",
                                  qtd::required_property_named(^^accessed, "nope"));
-    REFLEX_CONSTEVAL_THROWS_WITH("accessed and its bases declare no member named nope",
+    REFLEX_CONSTEVAL_THROWS_WITH("accessed and its public bases declare no member named nope",
                                  qtd::required_member_named(^^accessed, "nope"));
   }
 }
