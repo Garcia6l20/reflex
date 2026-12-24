@@ -72,6 +72,7 @@ to know the class that emits it.
 | `Q_PROPERTY(int x MEMBER x NOTIFY xChanged)` and the signal | `[[= qt::prop{}]] int x = 0;` |
 | `Q_PROPERTY(int x MEMBER x)` | `[[= qt::prop{.notify = false}]] int x = 0;` |
 | `READ getX` | `[[= qt::getter<^^x>]]` on `getX` |
+| `READ getX` with no member `x` | `[[= qt::prop{.name = "x"}]]` on [`getX`](#computed-properties) |
 | `WRITE setX` | `[[= qt::setter<^^x>]]` on `setX` |
 | `RESET resetX` | `[[= qt::resetter<^^x>]]` on `resetX` |
 | `NOTIFY changed` | nothing, or `[[= qt::notifier<^^x>]]` on [a signal of your own](#a-signal-of-your-own) |
@@ -538,6 +539,58 @@ void applied()
 A property with [a signal of your own](#a-signal-of-your-own) emits that signal instead.
 In a derived class, name the class that declares the property:
 `motor::propertyChanged<"speed">`.
+
+### Computed properties
+
+`qt::prop` on a `const` member function publishes what it returns, with no member behind it:
+
+```cpp
+struct sheet : qt::object<sheet>
+{
+  [[= qt::prop{}]] int width  = 2;
+  [[= qt::prop{}]] int height = 3;
+
+  [[= qt::prop{}]] int area() const
+  {
+    return width * height;
+  }
+
+  [[= qt::setter<^^area>]] void setArea(int value)
+  {
+    set(width, value);
+    set(height, 1);
+  }
+
+  [[= qt::prop{.name = "ratio"}]] double getRatio() const
+  {
+    return double(width) / height;
+  }
+
+  [[= qt::notifier<^^getRatio>]] signal<double> ratioChanged{this};
+};
+```
+
+```cpp
+sheet s;
+s.property<"area">();         // 6
+s.setProperty<"area">(12);    // runs setArea, emits areaChanged(12)
+s.ratioChanged(s.property<"ratio">());
+```
+
+- Without a setter it is read-only. A setter, a resetter, a listener and a notifier name the
+  function as they name a member.
+- A write through the setter notifies when the value read after it differs. Nothing follows the
+  inputs: `s.set(s.width, 5)` does not announce `area`.
+- So an object has to say how a change is announced, with a notifier or a setter, or say that
+  there is none, with `.notify = false` or `.constant = true`. Anything else is a compile error.
+  A gadget has no signals and needs nothing.
+- The function has to be `const` and callable with no argument, and returns by value or by
+  reference. It cannot be `static`, nor a slot or an invocable as well. A virtual one answers
+  the override.
+- It is no member, so `set(area, 12)` does not compile, and `connect(&s, &sheet::area, ...)`
+  compiles and fails at run time with Qt's *signal not found*. Use `setProperty<"area">` and
+  `&sheet::propertyChanged<"area">`.
+- `^^area` does not compile when `area` is overloaded.
 
 ### Naming conventions
 
@@ -1197,6 +1250,11 @@ In another build system: `-std=gnu++26 -freflection -fimplicit-constexpr -fPIC`,
 `reflex/qt/moc/` also needs `reflex.serde` on the include path, and `reflex/qt/qml.hpp`
 needs `Qt6Qml`.
 
+With `-fsanitize=undefined`, a class that uses `prop{.name = ...}`, `qt::classinfo` or
+`qt::qml` does not compile: *is not a constant expression*, from a GCC 16 bug. Add
+`-fno-sanitize=null,nonnull-attribute,returns-nonnull-attribute`. `-fsanitize=address` is not
+concerned.
+
 The examples build with `pcons REFLEX_BUILD_PROGRAMS=true`:
 
 ```console
@@ -1289,8 +1347,6 @@ type as `methodSignature()` answers it.
 - **`QML_ATTACHED`, `QML_EXTENDED`, `QML_FOREIGN`, `QML_INTERFACE` and
   `QML_SEQUENTIAL_CONTAINER`.** Their class infos can be written with `qt::classinfo`,
   which is enough for the `.qmltypes` and not for the engine.
-- **Computed properties.** A property is a data member. A getter and a setter decorate one
-  and do not replace it.
 - **A class that does not name itself.** `struct derived : base` over a published class keeps
   `base`'s metaobject, so Qt cannot see a property, a slot or anything else `derived` declares
   for it. Write `qt::object<derived, base>` for an object and `qt::gadget<derived, base>` for a

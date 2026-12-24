@@ -551,3 +551,42 @@ struct twin_named : mocqt::object<twin_named>
     m_gear = value;
   }
 };
+
+/** @brief properties with no member behind them, matching `mirror_computed` */
+struct twin_computed : mocqt::object<twin_computed>
+{
+  [[= mocqt::prop{.constant = true}]] int sides() const
+  {
+    return 4;
+  }
+
+  [[= mocqt::prop{}]] int area() const
+  {
+    return width * width;
+  }
+  [[= mocqt::setter<^^area>]] void setArea(int value)
+  {
+    width = value;
+  }
+  [[= mocqt::resetter<^^area>]] void resetArea()
+  {
+    width = 0;
+  }
+
+  [[= mocqt::prop{.name = "label"}]] QString getLabel() const
+  {
+    return {};
+  }
+  [[= mocqt::notifier<^^getLabel>]] signal<> relabelled{this};
+
+  int width = 1;
+};
+
+/** @brief the same on a gadget, matching `mirror_computed_gadget` */
+struct twin_computed_gadget : mocqt::gadget<twin_computed_gadget>
+{
+  [[= mocqt::prop{}]] int area() const
+  {
+    return 1;
+  }
+};

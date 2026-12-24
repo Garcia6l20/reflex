@@ -93,6 +93,16 @@ public:
   /** @brief a property QML knows as `speed` */
   [[= qt::prop{.name = "speed"}]] int m_speed = 3;
 
+  /** @brief computed from @ref m_speed, with a setter that writes it */
+  [[= qt::prop{}]] int doubleSpeed() const
+  {
+    return 2 * m_speed;
+  }
+  [[= qt::setter<^^doubleSpeed>]] void setDoubleSpeed(int value)
+  {
+    set(m_speed, value / 2);
+  }
+
   /** @brief Raises @ref level by one from C++. */
   [[= qt::invocable]] void raise()
   {

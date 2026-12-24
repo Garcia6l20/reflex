@@ -44,7 +44,8 @@ consteval bool is_published(meta::info M)
   }
   if(meta::is_function(M))
   {
-    return meta::has_annotation(M, ^^qt::slot_t) or meta::has_annotation(M, ^^qt::invocable_t)
+    return meta::has_annotation(M, ^^qt::prop) or meta::has_annotation(M, ^^qt::slot_t)
+        or meta::has_annotation(M, ^^qt::invocable_t)
         or not meta::annotations_of_with(M, ^^qt::getter_t).empty()
         or not meta::annotations_of_with(M, ^^qt::setter_t).empty()
         or not meta::annotations_of_with(M, ^^qt::resetter_t).empty()

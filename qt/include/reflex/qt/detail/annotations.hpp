@@ -780,6 +780,7 @@ consteval bool check_own_name(meta::info T)
   else
   {
     declared = (meta::is_type(first)       ? "the enumeration "
+                : meta::has_annotation(first, ^^qt::prop) ? "the property "
                 : meta::is_function(first) ? "the method "
                 : is_signal(first)         ? "the signal "
                 : is_timer_member(first)   ? "the timer "

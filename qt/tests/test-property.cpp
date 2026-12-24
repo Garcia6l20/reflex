@@ -1299,11 +1299,11 @@ TEST_CASE("a property or accessor that cannot be honoured is rejected at compile
     REFLEX_CONSTEVAL_NOTHROW(qtd::validate_properties(^^conventional));
 
     REFLEX_CONSTEVAL_THROWS_WITH("the getter getP1 names bad::unknown_property::not_annotated, "
-                                 "which is not a data member of unknown_property annotated with "
+                                 "which is no property of unknown_property; annotate it with "
                                  "prop{}",
                                  qtd::validate_properties(^^bad::unknown_property));
-    REFLEX_CONSTEVAL_THROWS_WITH("the getter getP1 names bad::unknown_property::p1, which is not "
-                                 "a data member of foreign_property annotated with prop{}",
+    REFLEX_CONSTEVAL_THROWS_WITH("the getter getP1 names bad::unknown_property::p1, which is no "
+                                 "property of foreign_property; annotate it with prop{}",
                                  qtd::validate_properties(^^bad::foreign_property));
     REFLEX_CONSTEVAL_THROWS_WITH("the property p1 already has a getter, getP1; keep one",
                                  qtd::validate_properties(^^bad::duplicate_getter));
@@ -1335,7 +1335,7 @@ TEST_CASE("a bad accessor on a class template names the instance")
 {
   consteval
   {
-    REFLEX_CONSTEVAL_THROWS_WITH("which is not a data member of templated<int> annotated with prop{}",
+    REFLEX_CONSTEVAL_THROWS_WITH("which is no property of templated<int>; annotate it with prop{}",
                                  qtd::validate_properties(^^bad::templated<int>));
     REFLEX_CONSTEVAL_THROWS_WITH("the property p1 of templated_style<int> has no usable setter",
                                  qtd::validate_properties(^^bad::templated_style<int>));
@@ -1864,10 +1864,10 @@ TEST_CASE("a notifier that cannot be honoured is rejected by name")
     REFLEX_CONSTEVAL_NOTHROW(qtd::validate_properties(^^styled_notifier));
 
     REFLEX_CONSTEVAL_THROWS_WITH("the notifier told names bad::notifier_of_nothing::p1, which is "
-                                 "not a data member of notifier_of_nothing annotated with prop{}",
+                                 "no property of notifier_of_nothing; annotate it with prop{}",
                                  qtd::validate_properties(^^bad::notifier_of_nothing));
-    REFLEX_CONSTEVAL_THROWS_WITH("the notifier told names locked::open, which is not a data member "
-                                 "of inherited_target annotated with prop{}",
+    REFLEX_CONSTEVAL_THROWS_WITH("the notifier told names locked::open, which is no property "
+                                 "of inherited_target; annotate it with prop{}",
                                  qtd::validate_properties(^^bad::inherited_target));
     REFLEX_CONSTEVAL_THROWS_WITH("the property p1 already has a notifier; keep one",
                                  qtd::validate_properties(^^bad::two_notifiers));
