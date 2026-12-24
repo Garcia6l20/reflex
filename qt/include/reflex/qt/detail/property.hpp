@@ -2184,6 +2184,18 @@ consteval bool check_connectable(meta::info Super, meta::info type)
 /** @brief rejects a read of @p Property from a `const` object through a getter that is not `const` */
 consteval bool check_const_read(meta::info Property, meta::info Getter)
 {
+  const auto object = Getter == meta::null ? meta::null : meta::explicit_object_type_of(Getter);
+  if(object != meta::null)
+  {
+    REFLEX_META_CHECK(not meta::is_reference_type(object)
+                          or meta::is_const_type(meta::remove_reference(object)),
+                      "the property " + std::string{published_name_of(Property)}
+                          + " is read from a const object, and its getter "
+                          + meta::spelling_of(Getter)
+                          + " takes its object by non-const reference; take it by const reference",
+                      Property);
+    return true;
+  }
   REFLEX_META_CHECK(Getter == meta::null or meta::is_const(Getter) or meta::is_static_member(Getter),
                     "the property " + std::string{published_name_of(Property)}
                         + " is read from a const object, and its getter "

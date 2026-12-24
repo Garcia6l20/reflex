@@ -647,6 +647,29 @@ struct over_ground : qt::gadget<over_ground, ground>
   }
 };
 
+struct explicit_getter : qt::object<explicit_getter>
+{
+  [[= qt::prop{}]] int raw = 2;
+  [[= qt::getter<^^raw>]] int getRaw(this explicit_getter const& self)
+  {
+    return self.raw + 1;
+  }
+
+  [[= qt::prop{}]] int open = 0;
+  [[= qt::getter<^^open>]] int getOpen(this explicit_getter& self)
+  {
+    return self.open;
+  }
+};
+struct explicit_copy : qt::gadget<explicit_copy>
+{
+  [[= qt::prop{}]] int raw = 2;
+  [[= qt::getter<^^raw>]] int getRaw(this explicit_copy self)
+  {
+    return self.raw + 1;
+  }
+};
+
 struct loose_getter : qt::object<loose_getter>
 {
   [[= qt::prop{}]] int raw = 0;
@@ -677,6 +700,11 @@ TEST_CASE("a const object reads its properties by name and by reflection")
   published const p;
   CHECK(p.property<"all">() == 14);
   CHECK(p.property<^^published::own>() == 4);
+  explicit_getter const e;
+  CHECK(e.property<"raw">() == 3);
+  CHECK(e.property<^^explicit_getter::raw>() == 3);
+  explicit_copy const v;
+  CHECK(v.property<"raw">() == 3);
   over_ground const o;
   CHECK(o.property<"all">() == 1);
 
@@ -686,5 +714,10 @@ TEST_CASE("a const object reads its properties by name and by reflection")
     REFLEX_CONSTEVAL_THROWS_WITH("the property raw is read from a const object, and its getter "
                                  "getRaw is not const; add const to it",
                                  qtd::check_const_read(^^loose_getter::raw, ^^loose_getter::getRaw));
+    REFLEX_CONSTEVAL_THROWS_WITH("the property open is read from a const object, and its getter "
+                                 "getOpen takes its object by non-const reference; take it by "
+                                 "const reference",
+                                 qtd::check_const_read(^^explicit_getter::open,
+                                                       ^^explicit_getter::getOpen));
   }
 }
