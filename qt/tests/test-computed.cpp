@@ -8,6 +8,7 @@
 #include <QtCore/QString>
 #include <QtCore/QVariant>
 
+#include <memory>
 #include <string_view>
 
 namespace qt  = reflex::qt;
@@ -214,6 +215,42 @@ struct on_rvalue : qt::gadget<on_rvalue>
   {
     return 0;
   }
+};
+struct returns_array : qt::gadget<returns_array>
+{
+  [[= qt::prop{}]] const int (&area() const)[3]
+  {
+    return stored;
+  }
+
+  int stored[3] = {};
+};
+struct returns_unique : qt::gadget<returns_unique>
+{
+  [[= qt::prop{}]] std::unique_ptr<int> area() const
+  {
+    return {};
+  }
+};
+struct explicit_object : qt::gadget<explicit_object>
+{
+  [[= qt::prop{}]] int area(this explicit_object const&)
+  {
+    return 0;
+  }
+};
+struct constant_setter : qt::gadget<constant_setter>
+{
+  [[= qt::prop{.constant = true}]] int area() const
+  {
+    return 0;
+  }
+  [[= qt::setter<^^area>]] void setArea(int) {}
+};
+struct constant_member_setter : qt::gadget<constant_member_setter>
+{
+  [[= qt::prop{.constant = true}]] int area = 0;
+  [[= qt::setter<^^area>]] void setArea(int) {}
 };
 struct also_slot : qt::gadget<also_slot>
 {
@@ -434,6 +471,22 @@ TEST_CASE("a function that cannot be read as a property is rejected by name")
         qtd::validate_properties(^^computed::bad::needs_argument));
     REFLEX_CONSTEVAL_THROWS_WITH("computed and returns void",
                                  qtd::validate_properties(^^computed::bad::returns_nothing));
+    REFLEX_CONSTEVAL_THROWS_WITH("computed and returns an array, which Qt has no value for",
+                                 qtd::validate_properties(^^computed::bad::returns_array));
+    REFLEX_CONSTEVAL_THROWS_WITH(
+        "the result of area of returns_unique, cannot be copied, and Qt reads a property into a "
+        "copy; return a std::shared_ptr",
+        qtd::validate_properties(^^computed::bad::returns_unique));
+    REFLEX_CONSTEVAL_THROWS_WITH("takes an explicit object parameter, which is not supported",
+                                 qtd::validate_properties(^^computed::bad::explicit_object));
+    REFLEX_CONSTEVAL_THROWS_WITH(
+        "the setter setArea can never run: area is declared .constant = true; drop one of the two",
+        qtd::validate_properties(^^computed::bad::constant_setter));
+    REFLEX_CONSTEVAL_THROWS_WITH(
+        "the setter setArea can never run",
+        qtd::validate_properties(^^computed::bad::constant_member_setter));
+    REFLEX_CONSTEVAL_THROWS_WITH("has no property of type int to connect; annotate the member",
+                                 qtd::check_connectable(^^computed::hidden, ^^int));
     REFLEX_CONSTEVAL_THROWS_WITH("computed and not const",
                                  qtd::validate_properties(^^computed::bad::not_const));
     REFLEX_CONSTEVAL_THROWS_WITH("computed and static",

@@ -471,6 +471,13 @@ struct [[= qt::qml{}]] with_qml : base
 {};
 struct over_property : with_property
 {};
+struct with_computed : base
+{
+  [[= qt::prop{.constant = true}]] int area() const
+  {
+    return 0;
+  }
+};
 struct with_enum : base
 {
   enum class [[= qt::publish]] Mode
@@ -592,6 +599,8 @@ TEST_CASE("a class declaring something for Qt without naming itself is rejected 
         "unnamed::with_property declares the property speed and Qt will not see it; derive "
         "reflex::qt::object<unnamed::with_property, unnamed::base>",
         detail::check_own_name(^^with_property));
+    REFLEX_CONSTEVAL_THROWS_WITH("declares the property area and",
+                                 detail::check_own_name(^^with_computed));
     REFLEX_CONSTEVAL_THROWS_WITH("declares the method run and",
                                  detail::check_own_name(^^with_private_slot));
     REFLEX_CONSTEVAL_THROWS_WITH("declares the method twice and",
