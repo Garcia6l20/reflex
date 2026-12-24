@@ -2183,6 +2183,17 @@ consteval bool check_connectable(meta::info Super, meta::info type)
                     Super);
 }
 
+/** @brief rejects a read of @p Property from a `const` object through a getter that is not `const` */
+consteval bool check_const_read(meta::info Property, meta::info Getter)
+{
+  REFLEX_META_CHECK(Getter == meta::null or meta::is_const(Getter) or meta::is_static_member(Getter),
+                    "the property " + std::string{published_name_of(Property)}
+                        + " is read from a const object, and its getter "
+                        + meta::spelling_of(Getter) + " is not const; add const to it",
+                    Property);
+  return true;
+}
+
 /** @brief Reads the property @p Property of @p Super out of @p self.
  *
  * The result has the property's type whatever the getter returns, so every read
@@ -2198,6 +2209,10 @@ auto read_property(auto& self) -> typename[:property_type_of(Property):]
       check_readable(^^Super, Property) and valid_properties<Super>;
 
   static constexpr auto reader = accessor_for<^^getter_t>(^^Super, Property);
+  if constexpr(std::is_const_v<std::remove_reference_t<decltype(self)>>)
+  {
+    [[maybe_unused]] static constexpr bool readable = check_const_read(Property, reader);
+  }
   if constexpr(reader != meta::null)
   {
     return qt::access<Super>::template call<reader>(self);

@@ -541,3 +541,107 @@ TEST_CASE("a function that cannot be read as a property is rejected by name")
         qtd::check_writable(^^computed::box, ^^computed::box::getRatio));
   }
 }
+
+namespace const_read
+{
+struct [[= qt::publish]] ground
+{
+  [[= qt::prop{}]] int depth = 1;
+};
+struct source : qt::object<source>
+{
+  [[= qt::prop{}]] int raw = 2;
+  [[= qt::getter<^^raw>]] int getRaw() const
+  {
+    return raw + 1;
+  }
+
+  [[= qt::prop{}, = qt::depends<^^raw>]] int next() const
+  {
+    return property<"raw">() + property<^^raw>();
+  }
+};
+struct derived : qt::object<derived, source>
+{
+  [[= qt::prop{.constant = true}]] int all() const
+  {
+    return property<"raw">() + property<"next">();
+  }
+};
+
+struct cell : qt::gadget<cell>
+{
+  [[= qt::prop{}]] int raw = 2;
+  [[= qt::getter<^^raw>]] int getRaw() const
+  {
+    return raw + 1;
+  }
+  [[= qt::prop{}]] int next() const
+  {
+    return property<"raw">() + property<^^raw>();
+  }
+};
+struct wide : qt::gadget<wide, cell>
+{
+  [[= qt::prop{}]] int all() const
+  {
+    return property<"raw">() + property<"next">();
+  }
+};
+struct [[= qt::publish]] published : cell
+{
+  [[= qt::prop{}]] int own = 4;
+  [[= qt::prop{}]] int all() const
+  {
+    return property<"raw">() + property<"own">() + property<^^own>() + property<^^cell::raw>();
+  }
+};
+struct over_ground : qt::gadget<over_ground, ground>
+{
+  [[= qt::prop{}]] int all() const
+  {
+    return property<"depth">();
+  }
+};
+
+struct loose_getter : qt::object<loose_getter>
+{
+  [[= qt::prop{}]] int raw = 0;
+  [[= qt::getter<^^raw>]] int getRaw()
+  {
+    return raw;
+  }
+};
+}
+
+TEST_CASE("a const object reads its properties by name and by reflection")
+{
+  using namespace const_read;
+  source const s;
+  CHECK(s.property<"raw">() == 3);
+  CHECK(s.property<^^source::raw>() == 3);
+  CHECK(s.property<"next">() == 6);
+  derived const d;
+  CHECK(d.property<"raw">() == 3);
+  CHECK(d.property<"all">() == 9);
+
+  cell const c;
+  CHECK(c.property<"next">() == 6);
+  CHECK(c.property<^^cell::next>() == 6);
+  wide const w;
+  CHECK(w.property<"all">() == 9);
+  CHECK(w.property<"raw">() == 3);
+  published const p;
+  CHECK(p.property<"all">() == 14);
+  CHECK(p.property<^^published::own>() == 4);
+  over_ground const o;
+  CHECK(o.property<"all">() == 1);
+
+  consteval
+  {
+    REFLEX_CONSTEVAL_NOTHROW(qtd::check_const_read(^^source::raw, ^^source::getRaw));
+    REFLEX_CONSTEVAL_THROWS_WITH("the property raw is read from a const object, and its getter "
+                                 "getRaw is not const; add const to it",
+                                 qtd::check_const_read(^^loose_getter::raw, ^^loose_getter::getRaw));
+  }
+}
