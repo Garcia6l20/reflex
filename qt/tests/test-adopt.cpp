@@ -185,6 +185,35 @@ struct over_over_gadget : qt::gadget<over_over_gadget, over_gadget>
   [[= qt::prop{}]] int z = 3;
 };
 
+struct [[= qt::publish]] settable : shape
+{
+  [[= qt::prop{}]] int own = 2;
+
+  [[= qt::resetter<^^own>]] void clear()
+  {
+    own = -1;
+  }
+  [[= qt::listener<^^own>]] void onOwn()
+  {
+    ++heard;
+  }
+
+  void write_inside(int value)
+  {
+    set(own, value);
+    set(x, value + 1);
+  }
+
+  int heard = 0;
+};
+/** @brief declares nothing for Qt, so @ref settable speaks for it */
+struct over_settable : settable
+{};
+struct gadget_over_settable : qt::gadget<gadget_over_settable, settable>
+{
+  [[= qt::prop{}]] int z = 3;
+};
+
 template <typename T> struct [[= qt::publish]] cell : shape
 {
   [[= qt::prop{}]] T held{};
@@ -653,6 +682,64 @@ TEST_CASE("a published struct extends a gadget, and Qt sees the struct")
   CHECK(o.radius == 5);
   o.set(o.x, 6);
   CHECK(mo.property(0).readOnGadget(&o).toInt() == 6);
+}
+
+TEST_CASE("a published struct over a gadget writes its own properties too")
+{
+  using namespace adopt_inherit;
+  settable s;
+  s.set(s.x, 5);
+  s.set(s.own, 6);
+  CHECK(s.x == 5);
+  CHECK(s.own == 6);
+  CHECK(s.heard == 1);
+  s.set(s.own, 6);
+  CHECK(s.heard == 1);
+
+  s.setProperty<"own">(7);
+  s.setProperty<"x">(s.property<"own">() + 1);
+  CHECK(s.x == 8);
+  CHECK(s.property<"x">() == 8);
+  s.setProperty<^^settable::own>(9);
+  s.setProperty<^^shape::x>(10);
+  CHECK(s.property<^^settable::own>() == 9);
+  CHECK(s.property<^^shape::x>() == 10);
+
+  s.reset(s.own);
+  CHECK(s.own == -1);
+  s.setProperty<"own">(1);
+  s.resetProperty<"own">();
+  CHECK(s.own == -1);
+  s.setProperty<"own">(1);
+  s.resetProperty<^^settable::own>();
+  CHECK(s.own == -1);
+  s.setProperty<"own">(1);
+  s.resetProperty(s.own);
+  CHECK(s.own == -1);
+
+  s.write_inside(12);
+  CHECK(s.own == 12);
+  CHECK(s.x == 13);
+
+  over_settable o;
+  o.set(o.own, 3);
+  o.set(o.x, 4);
+  CHECK(o.own == 3);
+  CHECK(o.x == 4);
+  o.setProperty<"own">(5);
+  CHECK(o.property<"own">() == 5);
+
+  settable const fixed;
+  CHECK(fixed.property<^^settable::own>() == 2);
+
+  gadget_over_settable g;
+  g.set(g.own, 3);
+  g.set(g.z, 4);
+  g.set(g.x, 5);
+  g.settable::set(g.own, 6);
+  CHECK(g.own == 6);
+  CHECK(g.z == 4);
+  CHECK(g.x == 5);
 }
 
 TEST_CASE("make_gadget links a base the way the annotation does")

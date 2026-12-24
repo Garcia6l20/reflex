@@ -764,10 +764,8 @@ What a base does depends on how `vec3` inherits it:
 | nothing annotated | left out, and a published class behind it still counts |
 
 The base has to share its address with the struct, as for [a gadget](#extending-a-gadget).
-Over a `qt::gadget` base, `set` and `setProperty<"x">` are the base's and reach its
-properties only. `set` on a member of the struct itself does not compile, or is fatal at run
-time when the base has a writable property of the same type. Derive `qt::gadget<vec3, base>`
-to have both for every property.
+Over a `qt::gadget` base, the struct inherits `set`, `reset`, `property<"x">()` and the other
+functions of `qt::gadget`, and they reach its own properties as well.
 
 `QMetaType::fromType<vec3*>()` has a metaobject when the base is a `qt::gadget` or a
 `Q_GADGET`, the one of `vec3`. Over a published struct, or over nothing, it has none.
