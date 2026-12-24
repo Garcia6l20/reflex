@@ -538,6 +538,14 @@ struct over_published : published
 {
   [[= qt::prop{}]] int y = 2;
 };
+struct after_struct : published, base
+{
+  [[= qt::prop{}]] int speed = 0;
+};
+struct over_two : published, lost_struct
+{
+  [[= qt::prop{}]] int speed = 0;
+};
 struct privately : private lost_struct
 {
   [[= qt::prop{}]] int y = 2;
@@ -604,6 +612,12 @@ TEST_CASE("a class declaring something for Qt without naming itself is rejected 
     REFLEX_CONSTEVAL_THROWS_WITH(
         "derive reflex::qt::gadget<unnamed::over_published, unnamed::published>",
         detail::check_own_name(^^over_published));
+    REFLEX_CONSTEVAL_THROWS_WITH("derive reflex::qt::object<unnamed::after_struct, unnamed::base>",
+                                 detail::check_own_name(^^after_struct));
+    REFLEX_CONSTEVAL_THROWS_WITH(
+        "derive reflex::qt::gadget<unnamed::over_two, unnamed::published>, and drop "
+        "unnamed::lost_struct, since a metaobject has one superclass",
+        detail::check_own_name(^^over_two));
   }
   static_assert(detail::loses_declarations<with_property>);
   static_assert(detail::loses_declarations<with_property*>);
@@ -633,6 +647,14 @@ struct over_published : qt::gadget<over_published, unnamed::published>
 {
   [[= qt::prop{}]] int y = 2;
 };
+struct before_struct : qt::object<before_struct, unnamed::base>, unnamed::published
+{
+  [[= qt::prop{}]] int speed = 0;
+};
+struct over_one : qt::gadget<over_one, unnamed::published>
+{
+  [[= qt::prop{}]] int speed = 0;
+};
 struct through_common : unnamed::quiet_common<through_common>
 {
   [[= qt::prop{}]] int shared = 0;
@@ -655,6 +677,8 @@ TEST_CASE("the class each message tells to write compiles")
   CHECK(over_quiet().metaObject()->superClass() == &unnamed::base::staticMetaObject);
   CHECK(over_struct::staticMetaObject.superClass() == &unnamed::lost_struct::staticMetaObject);
   CHECK(over_published::staticMetaObject.propertyCount() == 2);
+  CHECK(over_one::staticMetaObject.propertyCount() == 2);
+  CHECK(before_struct().metaObject()->superClass() == &unnamed::base::staticMetaObject);
   CHECK(through_common().metaObject()->indexOfProperty("shared") >= 0);
   CHECK(under_over_qt().metaObject()->indexOfProperty("speed") >= 0);
   CHECK(over_counter().QObject::property("value").toInt() == 1);
@@ -702,7 +726,11 @@ TEST_CASE("a class that names itself or declares nothing for Qt is left alone")
   q.raise_twice();
   q.set(q.level, q.level + 1);
   CHECK(q.level == 5);
-  CHECK(qobject_cast<quiet*>(static_cast<QObject*>(&q)) == &q);
+  static_assert(not QtPrivate::HasQ_OBJECT_Macro<quiet>::Value);
+  static_assert(QtPrivate::HasQ_OBJECT_Macro<under_quiet>::Value);
+  static_assert(QtPrivate::HasQ_OBJECT_Macro<cell<int>>::Value);
+  static_assert(QtPrivate::HasQ_OBJECT_Macro<reflex::qt::object<base>>::Value);
+  CHECK(qobject_cast<base*>(static_cast<QObject*>(&q)) == &q);
   CHECK(QVariant::fromValue(&q).metaType().metaObject() == &base::staticMetaObject);
 
   under_quiet u;

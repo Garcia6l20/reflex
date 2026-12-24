@@ -252,6 +252,11 @@ void deliver_to_property(QObject* receiver, T Super::* member, std::type_identit
 QT_BEGIN_NAMESPACE
 namespace QtPrivate
 {
+/** @brief the answer `Q_OBJECT` gives for a class that names itself
+ *
+ * `qobject_cast` and `findChild` ask it. A class that does not name itself has the
+ * metaobject of its base, and a cast to it would accept any object of the base.
+ */
 template <typename Super>
   requires(reflex::meta::is_complete_type(^^Super)
            and reflex::meta::is_subclass_of(^^Super,
@@ -263,7 +268,8 @@ struct HasQ_OBJECT_Macro<Super>
 
   enum
   {
-    Value = 1
+    Value = reflex::qt::detail::is_reflex_base(dealias(^^Super))
+            or reflex::qt::detail::has_own_metaobject(dealias(^^Super))
   };
 };
 
