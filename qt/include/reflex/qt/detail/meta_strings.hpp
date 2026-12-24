@@ -224,6 +224,61 @@ consteval bool validate_gadget_members(meta::info Super)
   return true;
 }
 
+/** @brief whether @p Super starts with its non-virtual base @p Base */
+consteval bool starts_with(meta::info Super, meta::info Base)
+{
+  for(auto b : bases_of(Super, meta::access_context::unchecked()))
+  {
+    if(is_virtual(b) or offset_of(b).total_bits() != 0)
+    {
+      continue;
+    }
+    const auto base = dealias(type_of(b));
+    if(base == Base or starts_with(base, Base))
+    {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** @brief rejects a second argument of `gadget` that @p Super cannot extend
+ *
+ * Qt hands a pointer to @p Super to the metaobject of the base unchanged, so the
+ * two have to share an address.
+ */
+consteval bool validate_gadget_base(meta::info Super)
+{
+  constexpr auto ctx  = meta::access_context::unchecked();
+  const auto     base = gadget_base_of(Super);
+  if(base == meta::null)
+  {
+    return true;
+  }
+  const std::string super_name{display_string_of(Super)};
+  const std::string base_name{display_string_of(base)};
+  REFLEX_META_CHECK(not meta::is_subclass_of(base, ^^QObject, ctx) and base != ^^QObject,
+                    "the gadget " + super_name + " extends the QObject class " + base_name
+                        + "; derive reflex::qt::object<" + super_name + ", " + base_name
+                        + "> instead",
+                    Super);
+  REFLEX_META_CHECK(names_itself(base)
+                        or meta::member_named(base, "staticMetaObject", ctx) != meta::null,
+                    "the gadget " + super_name + " extends " + base_name
+                        + ", which is not published; derive " + base_name
+                        + " from reflex::qt::gadget<" + base_name
+                        + ">, or annotate it with qt::publish",
+                    Super);
+  REFLEX_META_CHECK(starts_with(Super, base),
+                    "the gadget " + super_name + " does not start with its base " + base_name
+                        + ", and Qt would read the properties of " + base_name
+                        + " at the wrong address; drop the virtual base, put " + base_name
+                        + " first, or move a virtual function of " + super_name + " to "
+                        + base_name,
+                    Super);
+  return true;
+}
+
 /** @brief rejects a published method whose return value cannot cross a metacall
  *
  * A metacall hands the dispatcher one `void*` of caller storage and the return
@@ -275,6 +330,7 @@ template <typename Tag, typename Super> struct meta_strings
     else
     {
       validate_gadget_members(^^Super);
+      validate_gadget_base(^^Super);
       return std::span<const meta::info>{};
     }
   }();

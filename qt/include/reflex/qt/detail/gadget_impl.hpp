@@ -38,6 +38,9 @@ template <typename Notifier> inline bool index_of_notifier(void** a, Notifier no
   return true;
 }
 
+/** @brief links the metaobject of the published class @p T, wherever it is kept */
+template <typename T> constexpr QMetaObject::SuperData super_data_of();
+
 /** @brief the `QMetaObject` of @p Super and the dispatcher it points at */
 template <typename Super> struct gadget_impl
 {
@@ -72,6 +75,10 @@ template <typename Super> struct gadget_impl
     if constexpr(strings::is_object)
     {
       return QMetaObject::SuperData::link<Super::parent_type::staticMetaObject>();
+    }
+    else if constexpr(constexpr auto base = gadget_base_of(^^Super); base != meta::null)
+    {
+      return super_data_of<typename[:base:]>();
     }
     else
     {

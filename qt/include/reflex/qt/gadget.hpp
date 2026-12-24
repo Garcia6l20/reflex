@@ -17,6 +17,21 @@
 
 namespace reflex::qt
 {
+namespace detail
+{
+/** @brief the empty base of a gadget extending none
+ *
+ * One per class: two empty subobjects of one type cannot share an address, so a
+ * common one would make every level of an inheritance grow.
+ */
+template <typename Super> struct __attribute__((visibility("default"))) no_gadget_base
+{
+};
+
+template <typename Super, typename BaseT>
+using gadget_parent_t = std::conditional_t<std::is_void_v<BaseT>, no_gadget_base<Super>, BaseT>;
+}
+
 /** @brief CRTP base publishing @p Super to Qt as a `Q_GADGET`
  *
  * ```cpp
@@ -26,6 +41,16 @@ namespace reflex::qt
  * {
  *   [[= qt::prop{}]] int x = 0;
  *   [[= qt::invocable]] int twice() const { return 2 * x; }
+ * };
+ * ```
+ *
+ * @p BaseT is a published class to extend, with a reflex.qt base, `qt::publish`
+ * or moc's `Q_GADGET`. Its properties and methods are inherited:
+ *
+ * ```cpp
+ * struct point3 : qt::gadget<point3, point>
+ * {
+ *   [[= qt::prop{}]] int z = 0;
  * };
  * ```
  *
@@ -40,7 +65,8 @@ namespace reflex::qt
  * more visible than its argument, so `staticMetaObject` leaves a shared library
  * built with `-fvisibility=hidden` only when @p Super does.
  */
-template <typename Super> class __attribute__((visibility("default"))) gadget
+template <typename Super, typename BaseT>
+class __attribute__((visibility("default"))) gadget : public detail::gadget_parent_t<Super, BaseT>
 {
 public:
   static inline const QMetaObject staticMetaObject = detail::gadget_impl<Super>::metaObject();
@@ -60,7 +86,7 @@ public:
   {
     static constexpr auto p = detail::required_member_named(^^Super, *name);
     using owner             = [:meta::parent_of(p):];
-    return static_cast<owner&>(self).template property<p>();
+    return detail::read_property<owner, p>(static_cast<owner&>(self));
   }
 
   /** @brief Writes @p value to the property stored in the data member @p member.
@@ -124,7 +150,7 @@ public:
   {
     static constexpr auto p = detail::required_member_named(^^Super, *name);
     using owner             = [:meta::parent_of(p):];
-    static_cast<owner&>(self).template resetProperty<p>();
+    detail::reset_property<owner, p>(static_cast<owner&>(self));
   }
 
   template <detail::property_ref Property, typename T> void setProperty(this auto& self, T&& value)
@@ -143,10 +169,17 @@ public:
   {
     static constexpr auto p = detail::required_member_named(^^Super, *name);
     using owner             = [:meta::parent_of(p):];
-    static_cast<owner&>(self).template setProperty<p>(std::forward<T>(value));
+    detail::write_property<owner, p>(static_cast<owner&>(self), std::forward<T>(value));
   }
 
 private:
+  /** @brief hides the type of this name a moc `Q_GADGET` base declares
+   *
+   * Qt recognizes a gadget by that type, and its specialization of
+   * `IsGadgetHelper` would be ambiguous with the one below.
+   */
+  static constexpr bool QtGadgetHelper = false;
+
   static void reset_at(auto& self, auto& member)
   {
     change_at<detail::change::reset>(self,

@@ -3,6 +3,7 @@
 #include <reflex/const_check.hpp>
 #include <reflex/meta.hpp>
 #include <reflex/qt/access.hpp>
+#include <reflex/qt/detail/property.hpp>
 
 #include <QtCore/qlogging.h>
 #include <QtCore/qmetaobject.h>
@@ -19,7 +20,6 @@
 
 namespace reflex::qt
 {
-template <typename Super> class gadget;
 template <typename Super, typename ParentT> class object;
 
 namespace detail
@@ -277,7 +277,7 @@ consteval bool check_timer_owner(meta::info Owner, meta::info handler)
   {
     const auto base = dealias(type_of(b));
     REFLEX_META_CHECK(
-        meta::is_subclass_of(declaring, substitute(^^qt::gadget, {declaring}), ctx)
+        derives_own_gadget(declaring)
             or (not meta::is_subclass_of(base, ^^QObject, ctx) and base != ^^QObject),
         "the timer " + std::string{identifier_of(member)} + " of " + class_name_of(declaring)
             + " would never fire, since " + class_name_of(declaring)

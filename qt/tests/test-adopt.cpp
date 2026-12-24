@@ -261,8 +261,8 @@ TEST_CASE("the annotation on a class a base already decides for is rejected")
         qtd::published_enums<over_object>());
     REFLEX_CONSTEVAL_THROWS_WITH(
         "adopt_test::over_gadget derives the gadget adopt_test::twin, which qt::publish cannot "
-        "publish it over, since a gadget does not extend another; hold the adopt_test::twin in a "
-        "property instead",
+        "publish it over; derive reflex::qt::gadget<adopt_test::over_gadget, adopt_test::twin> "
+        "instead",
         qtd::is_annotated_gadget(^^over_gadget));
     REFLEX_CONSTEVAL_THROWS_WITH(
         "adopt_test::over_qobject derives the QObject class QObject, which qt::publish cannot "

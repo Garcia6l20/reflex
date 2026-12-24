@@ -179,6 +179,23 @@ public Q_SLOTS:
   }
 };
 
+/** @brief a gadget extending a gadget, mirroring `twin_solid` */
+class mirror_solid : public mirror_gadget
+{
+  Q_GADGET
+  QML_VALUE_TYPE(solid)
+
+  Q_PROPERTY(int height MEMBER height)
+
+public:
+  Q_INVOKABLE int volume() const
+  {
+    return height * length;
+  }
+
+  int height = 0;
+};
+
 /** @brief the base of the inheritance chain, mirroring `twin_base` */
 class mirror_base : public QObject
 {
@@ -326,6 +343,18 @@ public:
   }
 
   int width = 0;
+};
+
+/** @brief a gadget extending a published struct, mirroring `twin_crate` */
+class mirror_crate : public mirror_published
+{
+  Q_GADGET
+  QML_VALUE_TYPE(crate)
+
+  Q_PROPERTY(int depth MEMBER depth)
+
+public:
+  int depth = 0;
 };
 
 /** @brief enumerations with and without `Q_ENUM`, mirroring `twin_policy`

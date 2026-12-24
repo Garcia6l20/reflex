@@ -441,6 +441,18 @@ TEST_CASE("the metaobject reflex builds is the one moc builds for the mirror")
   CHECK(property_rows(twin_gadget::staticMetaObject)
         == property_rows(mirror_gadget::staticMetaObject));
 
+  CHECK(property_rows(twin_solid::staticMetaObject)
+        == property_rows(mirror_solid::staticMetaObject));
+  CHECK(method_rows(twin_solid::staticMetaObject) == method_rows(mirror_solid::staticMetaObject));
+  CHECK_EQ(twin_solid::staticMetaObject.propertyOffset(),
+           mirror_solid::staticMetaObject.propertyOffset());
+  CHECK_EQ(twin_solid::staticMetaObject.methodOffset(),
+           mirror_solid::staticMetaObject.methodOffset());
+  CHECK(twin_solid::staticMetaObject.superClass() == &twin_gadget::staticMetaObject);
+  CHECK(mirror_solid::staticMetaObject.superClass() == &mirror_gadget::staticMetaObject);
+  CHECK_EQ(twin_crate::staticMetaObject.propertyOffset(),
+           mirror_crate::staticMetaObject.propertyOffset());
+
   CHECK(property_rows(twin_base::staticMetaObject) == property_rows(mirror_base::staticMetaObject));
   CHECK(method_rows(twin_base::staticMetaObject) == method_rows(mirror_base::staticMetaObject));
 
@@ -484,4 +496,29 @@ TEST_CASE("the metaobject reflex builds is the one moc builds for the mirror")
         == property_rows(mirror_spelling::staticMetaObject));
   CHECK(method_rows(twin_spelling::staticMetaObject)
         == method_rows(mirror_spelling::staticMetaObject));
+}
+
+/** @brief a gadget extending one moc wrote */
+struct over_moc : reflex::qt::gadget<over_moc, mirror_gadget>
+{
+  [[= reflex::qt::prop{}]] int height = 2;
+};
+
+TEST_CASE("a gadget extends one moc wrote")
+{
+  const QMetaObject& mo = over_moc::staticMetaObject;
+  CHECK(mo.superClass() == &mirror_gadget::staticMetaObject);
+  CHECK(QMetaType::fromType<over_moc>().metaObject() == &mo);
+  CHECK(QMetaType::fromType<over_moc*>().metaObject() == &mo);
+
+  over_moc o;
+  CHECK(mo.property(mo.indexOfProperty("length")).writeOnGadget(&o, 5));
+  CHECK(mo.property(mo.indexOfProperty("height")).writeOnGadget(&o, 6));
+  CHECK_EQ(o.length, 5);
+  CHECK_EQ(o.height, 6);
+  CHECK_EQ(QVariant::fromValue(o).value<mirror_gadget>().length, 5);
+
+  const auto described = reflex::qt::moc::describe<over_moc>();
+  REQUIRE_EQ(described.superClasses.size(), 1u);
+  CHECK_EQ(described.superClasses.front().name, "mirror_gadget");
 }

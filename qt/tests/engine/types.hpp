@@ -37,6 +37,12 @@ struct [[= qt::publish]] [[= qt::qml{.name = "extent"}]] extent
     return width * width;
   }
 };
+
+/** @brief a QML value type extending another */
+struct [[= qt::qml{.name = "crate"}]] crate : qt::gadget<crate, extent>
+{
+  [[= qt::prop{}]] int depth = 0;
+};
 }
 
 consteval
@@ -62,6 +68,9 @@ public:
 
   /** @brief an annotated struct reached as a QML value type */
   [[= qt::prop{}]] extent size{6};
+
+  /** @brief a gadget whose QML reads go through its base as well */
+  [[= qt::prop{}]] crate box{{{6}}, 7};
 
   /** @brief Raises @ref level by one from C++. */
   [[= qt::invocable]] void raise()

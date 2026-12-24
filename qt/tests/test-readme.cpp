@@ -761,6 +761,42 @@ TEST_CASE("README: gadgets")
   CHECK(QMetaType::fromType<point*>().flags().testFlag(QMetaType::PointerToGadget));
 }
 
+struct point3 : qt::gadget<point3, point>
+{
+  [[= qt::prop{}]] int z = 0;
+};
+
+struct size : qt::gadget<size>
+{
+  explicit size(int v) : value(v)
+  {}
+
+  [[= qt::prop{}]] int value;
+};
+
+struct large : qt::gadget<large, size>
+{
+  large() : gadget{size(7)}
+  {}
+};
+
+TEST_CASE("README: extending a gadget")
+{
+  point3 p;
+  p.set(p.x, 3);
+  p.setProperty<"y">(4);
+  CHECK(p.x == 3);
+  CHECK(p.y == 4);
+  CHECK(point3::staticMetaObject.superClass() == &point::staticMetaObject);
+
+  const point3 braced{{{{}, 3, 4}}, 5};
+  CHECK(braced.manhattan() == 7);
+  CHECK(braced.z == 5);
+  CHECK(QVariant::fromValue(braced).value<point>().y == 4);
+
+  CHECK(large().value == 7);
+}
+
 TEST_CASE("README: adopted gadgets")
 {
   const QMetaObject& mo = qt::meta_object_of<vec2>();

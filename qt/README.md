@@ -68,6 +68,7 @@ to know the class that emits it.
 | `class C : public QObject { Q_OBJECT` | `struct C : qt::object<C>` |
 | `class C : public QWidget { Q_OBJECT` | `struct C : qt::object<C, QWidget>` |
 | `Q_GADGET` | `struct G : qt::gadget<G>`, or [`[[= qt::publish]]`](#without-a-base) on a plain struct |
+| `class D : public G { Q_GADGET` | [`struct D : qt::gadget<D, G>`](#extending-a-gadget) |
 | `Q_PROPERTY(int x MEMBER x NOTIFY xChanged)` and the signal | `[[= qt::prop{}]] int x = 0;` |
 | `Q_PROPERTY(int x MEMBER x)` | `[[= qt::prop{.notify = false}]] int x = 0;` |
 | `READ getX` | `[[= qt::getter<^^x>]]` on `getX` |
@@ -644,6 +645,53 @@ const QVariant boxed = QVariant::fromValue(p);
 // boxed.metaType().flags() carries QMetaType::IsGadget
 ```
 
+### Extending a gadget
+
+The second argument names the class to extend:
+
+```cpp
+struct point3 : qt::gadget<point3, point>
+{
+  [[= qt::prop{}]] int z = 0;
+};
+```
+
+```cpp
+point3 p;
+p.set(p.x, 3);
+p.setProperty<"y">(4);
+// point3::staticMetaObject.superClass() == &point::staticMetaObject
+```
+
+`point3` inherits the properties and the methods of `point`, in C++, in Qt and in QML. The
+base is a `qt::gadget`, a struct published [without a base](#without-a-base), or a class with
+moc's `Q_GADGET`. The properties of a moc class cannot be reflected, so `set` and
+`setProperty<"x">` do not reach them. `QMetaProperty` and QML do.
+
+The struct stays an aggregate, and each base adds two levels of braces: `point3{{{{}, 3, 4}}, 5}`.
+A base without a default constructor is built through `gadget`:
+
+```cpp
+struct size : qt::gadget<size>
+{
+  explicit size(int v) : value(v) {}
+
+  [[= qt::prop{}]] int value;
+};
+
+struct large : qt::gadget<large, size>
+{
+  large() : gadget{size(7)} {}
+};
+```
+
+Qt hands a `point3` to the metaobject of `point` at the same address, so three shapes are a
+compile error: a virtual function in the derived class when the base has none, a virtual
+base, and another base with data in front of it. The error comes when something asks for the
+metaobject.
+
+A `QVariant` holding a `point3` converts to `point` and slices it.
+
 ### Without a base
 
 `[[= qt::publish]]` publishes a struct as it is:
@@ -1166,8 +1214,8 @@ type as `methodSignature()` answers it.
   and do not replace it.
 - **A class that does not name itself.** `struct derived : base` over a published class
   compiles and keeps `base`'s metaobject, so the properties `derived` declares are
-  invisible, and nothing says so. For an object, write `qt::object<derived, base>`. A
-  gadget cannot extend a gadget: hold the base in a property.
+  invisible, and nothing says so. Write `qt::object<derived, base>` for an object and
+  `qt::gadget<derived, base>` for a gadget.
 - **Disconnecting by naming a target signal or property, and `Qt::UniqueConnection` onto
   one.** Qt compares slots that are member functions only. A unique connection aborts in a
   debug build and connects nothing in a release one. To disconnect, keep the connection:
