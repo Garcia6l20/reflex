@@ -257,7 +257,8 @@ c.setProperty<"speed">(4);
 ```
 
 The generated signal is `speedChanged`, and [`qt_style`](#naming-conventions) looks for
-`setSpeed`. By name only `speed` works, and `setProperty<"m_speed">` is a compile error naming
+`setSpeed`. A signal still named `m_speedChanged` is a compile error unless it carries
+`qt::notifier`, since nothing would emit it. By name only `speed` works, and `setProperty<"m_speed">` is a compile error naming
 it. The name has to be an identifier, and two properties of one class cannot share one. A C++
 keyword such as `union` is accepted, as in moc. One that QML reserves as well, such as `class`,
 can be read and assigned in a script, and `Car { class: 5 }` is a syntax error.
@@ -581,8 +582,8 @@ s.ratioChanged(s.property<"ratio">());
   function as they name a member.
 - A write through the setter notifies when the value read after it differs. Nothing follows the
   inputs: `s.set(s.width, 5)` does not announce `area`.
-- So an object has to say how a change is announced, with a notifier or a setter, or say that
-  there is none, with `.notify = false` or `.constant = true`. Anything else is a compile error.
+- So an object has to say how a change is announced, with a notifier, a setter or a resetter, or
+  say that there is none, with `.notify = false` or `.constant = true`. Anything else is a compile error.
   A gadget has no signals and needs nothing.
 - The function has to be `const` and callable with no argument, and returns by value or by
   reference. It cannot be `static`, nor a slot or an invocable as well. A virtual one answers

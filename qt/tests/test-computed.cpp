@@ -152,6 +152,20 @@ template <typename T> struct doubled : qt::object<doubled<T>>
   }
 };
 
+struct only_resets : qt::object<only_resets>
+{
+  [[= qt::prop{}]] int area() const
+  {
+    return stored;
+  }
+  [[= qt::resetter<^^area>]] void clear()
+  {
+    stored = 0;
+  }
+
+  int stored = 5;
+};
+
 namespace bad
 {
 struct silent : qt::object<silent>
@@ -167,15 +181,6 @@ struct silent_named : qt::object<silent_named>
   {
     return 0;
   }
-};
-struct only_resets : qt::object<only_resets>
-{
-  [[= qt::prop{}]] int area() const
-  {
-    return 0;
-  }
-  [[= qt::resetter<^^area>]] void clear()
-  {}
 };
 struct needs_argument : qt::gadget<needs_argument>
 {
@@ -330,6 +335,17 @@ TEST_CASE("a write goes through the setter and announces a difference")
   CHECK(ratio == doctest::Approx(1));
 }
 
+TEST_CASE("a resetter alone announces a computed property")
+{
+  computed::only_resets r;
+  int                   seen = -1;
+  REQUIRE(QObject::connect(&r, &computed::only_resets::propertyChanged<"area">, [&](int value) {
+    seen = value;
+  }));
+  r.resetProperty<"area">();
+  CHECK(seen == 0);
+}
+
 TEST_CASE("connect on a getter does not turn into its notify signal")
 {
   computed::box b;
@@ -400,13 +416,11 @@ TEST_CASE("a computed property nothing announces is rejected on an object alone"
   {
     REFLEX_CONSTEVAL_THROWS_WITH(
         "the property area of silent is computed and nothing announces a change; annotate a signal "
-        "with qt::notifier<^^area>, give it a qt::setter<^^area>, or declare it .constant = true or "
-        ".notify = false",
+        "with qt::notifier<^^area>, give it a qt::setter<^^area> or a qt::resetter<^^area>, or "
+        "declare it .constant = true or .notify = false",
         qtd::validate_properties(^^computed::bad::silent));
     REFLEX_CONSTEVAL_THROWS_WITH("annotate a signal with qt::notifier<^^getArea>",
                                  qtd::validate_properties(^^computed::bad::silent_named));
-    REFLEX_CONSTEVAL_THROWS_WITH("nothing announces a change",
-                                 qtd::validate_properties(^^computed::bad::only_resets));
     REFLEX_CONSTEVAL_NOTHROW(qtd::validate_properties(^^tile));
   }
 }
