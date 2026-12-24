@@ -34,6 +34,34 @@ using gadget_parent_t = std::conditional_t<std::is_void_v<BaseT>, no_gadget_base
 /** @brief a gadget base no aggregate can start with, a class with a virtual function */
 template <typename BaseT>
 concept polymorphic_gadget = std::is_polymorphic_v<BaseT> and not std::is_base_of_v<QObject, BaseT>;
+
+/** @brief the class a call through `gadget<Super>` on a @p Self searches for its properties
+ *
+ * @p Super, unless a published struct derives it on the way from @p Self. Such a
+ * struct inherits these functions from its gadget base and has properties of
+ * its own.
+ */
+consteval auto subject_of(meta::info Super, meta::info Self) -> meta::info
+{
+  const auto owner = metaobject_owner_of(Self);
+  if(owner == meta::null or owner == Super)
+  {
+    return Super;
+  }
+  if(is_adopted(owner))
+  {
+    return owner;
+  }
+  const auto base = gadget_base_of(owner);
+  return base == meta::null ? Super : subject_of(Super, base);
+}
+
+template <typename Super, typename Self>
+constexpr meta::info subject = subject_of(dealias(^^Super), dealias(meta::remove_cvref(^^Self)));
+
+/** @brief @ref subject for a reflection, which may also name a property of @p Super */
+template <typename Super, typename Self, meta::info Property>
+using holder_t = [:declares_property(^^Super, Property) ? dealias(^^Super) : subject<Super, Self>:];
 }
 
 /** @brief CRTP base publishing @p Super to Qt as a `Q_GADGET`
@@ -75,20 +103,21 @@ class __attribute__((visibility("default"))) gadget : public detail::gadget_pare
 public:
   static inline const QMetaObject staticMetaObject = detail::gadget_impl<Super>::metaObject();
 
-  template <detail::property_ref Property> auto property(this auto& self)
+  template <detail::property_ref Property, typename Self> auto property(this Self& self)
   {
-    return detail::read_property<Super, Property.value>(self);
+    return detail::read_property<detail::holder_t<Super, Self, Property.value>, Property.value>(self);
   }
 
   /** @brief Reads the property named @p name, including one a base declares.
    *
    * The lookup searches @p Super and its bases, so a property inherited from
    * another reflex class is reachable from the derived type. A property
-   * declared in @p Super shadows one of the same name in a base.
+   * declared in @p Super shadows one of the same name in a base. On a published
+   * struct deriving @p Super, it searches the struct.
    */
-  template <constant_string name> auto property(this auto& self)
+  template <constant_string name, typename Self> auto property(this Self& self)
   {
-    static constexpr auto p = detail::required_member_named(^^Super, *name);
+    static constexpr auto p = detail::required_member_named(detail::subject<Super, Self>, *name);
     using owner             = [:meta::parent_of(p):];
     return detail::read_property<owner, p>(static_cast<owner&>(self));
   }
@@ -100,9 +129,9 @@ public:
    * ```
    *
    * The same write as `setProperty<"count">`, setter, listener and notify
-   * signal included, for a property of @p Super or of a reflex.qt base. The
-   * property is found by the member's type at compile time and by its address
-   * at run time.
+   * signal included, for a property of @p Super, of a reflex.qt base or of a
+   * published struct deriving @p Super. The property is found by the member's
+   * type at compile time and by its address at run time.
    *
    * A member whose type no writable property has is a compile error. Next to a
    * property of the same type, three mistakes are fatal at run time instead: a
@@ -144,22 +173,24 @@ public:
     reset_at(self, member);
   }
 
-  template <detail::property_ref Property> void resetProperty(this auto& self)
+  template <detail::property_ref Property, typename Self> void resetProperty(this Self& self)
   {
-    detail::reset_property<Super, Property.value>(self);
+    detail::reset_property<detail::holder_t<Super, Self, Property.value>, Property.value>(self);
   }
 
   /** @brief Resets the property named @p name, one a base declares included. */
-  template <constant_string name> void resetProperty(this auto& self)
+  template <constant_string name, typename Self> void resetProperty(this Self& self)
   {
-    static constexpr auto p = detail::required_member_named(^^Super, *name);
+    static constexpr auto p = detail::required_member_named(detail::subject<Super, Self>, *name);
     using owner             = [:meta::parent_of(p):];
     detail::reset_property<owner, p>(static_cast<owner&>(self));
   }
 
-  template <detail::property_ref Property, typename T> void setProperty(this auto& self, T&& value)
+  template <detail::property_ref Property, typename T, typename Self>
+  void setProperty(this Self& self, T&& value)
   {
-    detail::write_property<Super, Property.value>(self, std::forward<T>(value));
+    detail::write_property<detail::holder_t<Super, Self, Property.value>, Property.value>(
+        self, std::forward<T>(value));
   }
 
   /** @brief Writes @p value to the property named @p name, notifying once.
@@ -169,9 +200,10 @@ public:
    * signal carries that class's own method index. A write of the value the
    * property already holds notifies nothing.
    */
-  template <constant_string name, typename T> void setProperty(this auto& self, T&& value)
+  template <constant_string name, typename T, typename Self>
+  void setProperty(this Self& self, T&& value)
   {
-    static constexpr auto p = detail::required_member_named(^^Super, *name);
+    static constexpr auto p = detail::required_member_named(detail::subject<Super, Self>, *name);
     using owner             = [:meta::parent_of(p):];
     detail::write_property<owner, p>(static_cast<owner&>(self), std::forward<T>(value));
   }
@@ -196,20 +228,22 @@ private:
   template <detail::change Change, typename Self, typename T, typename F>
   static void change_at(Self& self, T& member, F apply)
   {
+    static constexpr auto subject = detail::subject<Super, Self>;
+
     static constexpr bool is_const = std::is_const_v<Self>;
     if constexpr(is_const)
     {
       [[maybe_unused]] static constexpr bool checked =
-          detail::check_mutable(^^Super, is_const, Change);
+          detail::check_mutable(subject, is_const, Change);
     }
     else
     {
       [[maybe_unused]] static constexpr bool checked =
-          detail::check_changeable(^^Super, ^^T, Change);
+          detail::check_changeable(subject, ^^T, Change);
 
-      auto& object = static_cast<Super&>(self);
+      auto& object = static_cast<typename[:subject:]&>(self);
       template for(constexpr auto p :
-                   define_static_array(detail::changeable_properties_of(^^Super, ^^T, Change)))
+                   define_static_array(detail::changeable_properties_of(subject, ^^T, Change)))
       {
         using owner  = [:meta::parent_of(p):];
         auto& holder = static_cast<owner&>(object);
@@ -220,7 +254,7 @@ private:
         }
       }
 
-      static constexpr auto name = std::define_static_string(detail::spelled_type_name(^^Super));
+      static constexpr auto name = std::define_static_string(detail::spelled_type_name(subject));
       static constexpr bool writes = Change == detail::change::write;
       qFatal("reflex.qt: %s() on %s was given a member that is not a %s property of this object",
              writes ? "set" : "reset",
