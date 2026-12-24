@@ -28,10 +28,15 @@ QtObject {
         onPinged: value => root.heard = value
         onLevelChanged: level => root.levels.push(level)
         onLimitedChanged: value => root.limits.push(value)
+        onSpeedChanged: value => root.speeds.push(value)
         onGaugeChanged: value => root.gauges.push(value)
     }
 
     property var levels: []
+
+    property int boundSpeed: probe.speed
+
+    property var speeds: []
 
     property int boundLevel: probe.level
 
@@ -59,6 +64,7 @@ QtObject {
         probe.raise()
         probe.level = 50
         probe.gauge = 9
+        probe.speed = 12
         probe.limited = 40
         probe.limited = 50
         probe.limited = undefined

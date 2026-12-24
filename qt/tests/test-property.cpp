@@ -2745,3 +2745,209 @@ TEST_CASE("constant implies neither writable nor notifying")
   CHECK(not o.setProperty("fixed", 9));
   CHECK(o.fixed == 3);
 }
+
+namespace published_name
+{
+namespace qt = reflex::qt;
+
+struct car : qt::object<car>
+{
+  [[= qt::prop{.name = "speed"}]] int         m_speed = 1;
+  [[= qt::prop{.name = "default"}]] int       m_default = 2;
+  [[= qt::prop{.write = false, .name = "id"}]] int m_id = 3;
+
+  [[= qt::resetter<^^m_speed>]] void stop()
+  {
+    m_speed = 0;
+  }
+  [[= qt::listener<^^m_speed>]] void heard(int value)
+  {
+    last = value;
+  }
+
+  int last = 0;
+};
+struct racer : qt::object<racer, car>
+{
+  [[= qt::prop{.name = "boost"}]] int m_boost = 4;
+};
+struct shadowing : qt::object<shadowing, car>
+{
+  [[= qt::prop{.name = "speed"}]] int m_own_speed = 5;
+};
+
+struct wheel : qt::gadget<wheel>
+{
+  [[= qt::prop{.name = "size"}]] int m_size = 6;
+};
+struct [[= qt::publish]] tyre : wheel
+{
+  [[= qt::prop{.name = "grip"}]] int m_grip = 7;
+};
+
+struct [[= qt::naming::qt_style]] styled : qt::object<styled>
+{
+  [[= qt::prop{.name = "speed"}]] int m_speed = 1;
+
+  int getSpeed() const
+  {
+    return m_speed;
+  }
+  void setSpeed(int value)
+  {
+    m_speed = value * 2;
+  }
+  void resetSpeed()
+  {
+    m_speed = 0;
+  }
+  void onSpeedChanged(int value)
+  {
+    last = value;
+  }
+  signal<int> speedChanged{this};
+
+  int last = 0;
+};
+
+namespace bad
+{
+struct spaced : qt::object<spaced>
+{
+  [[= qt::prop{.name = "my speed"}]] int m_speed = 0;
+};
+struct digit_first : qt::object<digit_first>
+{
+  [[= qt::prop{.name = "2nd"}]] int m_second = 0;
+};
+struct twice : qt::object<twice>
+{
+  [[= qt::prop{}]] int                 speed   = 0;
+  [[= qt::prop{.name = "speed"}]] int m_speed = 0;
+};
+struct taken_signal : qt::object<taken_signal>
+{
+  [[= qt::prop{.name = "speed"}]] int m_speed = 0;
+
+  signal<int> speedChanged{this};
+};
+}
+}
+
+TEST_CASE("a property is published under the name its annotation gives")
+{
+  using namespace published_name;
+  const QMetaObject& mo = car::staticMetaObject;
+  CHECK(mo.indexOfProperty("m_speed") == -1);
+  CHECK(mo.indexOfSignal("speedChanged(int)") >= 0);
+  CHECK(mo.indexOfSignal("m_speedChanged(int)") == -1);
+  CHECK(mo.indexOfProperty("default") >= 0);
+  CHECK(not mo.property(mo.indexOfProperty("id")).isWritable());
+
+  car c;
+  int by_member = 0;
+  int by_name   = 0;
+  REQUIRE(QObject::connect(&c, &car::m_speed, [&](int value) { by_member = value; }));
+  REQUIRE(QObject::connect(
+      &c, &car::propertyChanged<"speed">, [&](int value) { by_name = value; }));
+  const QMetaObject::Connection chained = QObject::connect(&c, &car::m_speed, &c, &car::m_default);
+  REQUIRE(chained);
+
+  c.set(c.m_speed, 30);
+  CHECK(by_member == 30);
+  CHECK(by_name == 30);
+  CHECK(c.last == 30);
+  CHECK(c.m_default == 30);
+
+  c.setProperty<"speed">(40);
+  CHECK(c.property<"speed">() == 40);
+  CHECK(by_member == 40);
+  CHECK(c.QObject::setProperty("speed", 50));
+  CHECK(c.QObject::property("speed").toInt() == 50);
+  CHECK(by_name == 50);
+  c.setProperty<^^car::m_speed>(60);
+  CHECK(c.property<^^car::m_speed>() == 60);
+
+  c.resetProperty<"speed">();
+  CHECK(c.m_speed == 0);
+  CHECK(by_member == 0);
+}
+
+TEST_CASE("a derived class reaches the published name, and can take it over")
+{
+  using namespace published_name;
+  racer r;
+  int   seen = 0;
+  REQUIRE(QObject::connect(&r, &racer::m_speed, [&](int value) { seen = value; }));
+  r.set(r.m_speed, 8);
+  r.setProperty<"boost">(9);
+  CHECK(seen == 8);
+  CHECK(r.property<"speed">() == 8);
+  CHECK(r.m_boost == 9);
+  r.car::propertyChanged<"speed">(11);
+  CHECK(seen == 11);
+
+  shadowing s;
+  s.setProperty<"speed">(12);
+  CHECK(s.m_own_speed == 12);
+  CHECK(s.m_speed == 1);
+  CHECK(s.QObject::property("speed").toInt() == 12);
+}
+
+TEST_CASE("a gadget and a published struct publish a name of their own")
+{
+  using namespace published_name;
+  tyre t;
+  t.set(t.m_grip, 8);
+  t.setProperty<"size">(9);
+  t.setProperty<"grip">(t.property<"grip">() + 1);
+  CHECK(t.m_size == 9);
+  CHECK(t.m_grip == 9);
+
+  const QMetaObject& mo = qt::meta_object_of<tyre>();
+  CHECK(mo.property(mo.indexOfProperty("size")).readOnGadget(&t).toInt() == 9);
+  CHECK(mo.property(mo.indexOfProperty("grip")).writeOnGadget(&t, 10));
+  CHECK(t.m_grip == 10);
+}
+
+TEST_CASE("qt_style looks for accessors of the published name")
+{
+  using namespace published_name;
+  styled s;
+  int    seen = 0;
+  REQUIRE(QObject::connect(&s, &styled::speedChanged, [&](int value) { seen = value; }));
+  s.set(s.m_speed, 5);
+  CHECK(s.m_speed == 10);
+  CHECK(s.last == 10);
+  CHECK(seen == 10);
+  s.reset(s.m_speed);
+  CHECK(s.m_speed == 0);
+}
+
+TEST_CASE("a published name that cannot be used is rejected")
+{
+  using namespace published_name;
+  namespace detail = reflex::qt::detail;
+  consteval
+  {
+    REFLEX_CONSTEVAL_THROWS_WITH(
+        "m_speed is published as \"my speed\", which is no identifier; use letters, digits and "
+        "underscores",
+        detail::validate_properties(^^published_name::bad::spaced));
+    REFLEX_CONSTEVAL_THROWS_WITH("published as \"2nd\", which is no identifier",
+                                 detail::validate_properties(^^published_name::bad::digit_first));
+    REFLEX_CONSTEVAL_THROWS_WITH(
+        "speed and m_speed of twice are both published as speed; give one of them another name",
+        detail::validate_properties(^^published_name::bad::twice));
+    REFLEX_CONSTEVAL_THROWS_WITH("speedChanged", detail::validate_properties(^^published_name::bad::taken_signal));
+    REFLEX_CONSTEVAL_THROWS_WITH("m_speed of car is published as speed; write <\"speed\">",
+                                 detail::required_member_named(^^car, "m_speed"));
+    REFLEX_CONSTEVAL_THROWS_WITH("m_speed of racer is published as speed; write <\"speed\">",
+                                 detail::required_member_named(^^racer, "m_speed"));
+    REFLEX_CONSTEVAL_THROWS_WITH("m_speed of car is published as speed; write <\"speed\">",
+                                 detail::required_property_named(^^car, "m_speed"));
+    REFLEX_CONSTEVAL_THROWS_WITH("car::propertyChanged<\"speed\">",
+                                 detail::required_property_named(^^racer, "speed"));
+  }
+  static_assert(reflex::qt::prop{true, false}.write == false);
+}

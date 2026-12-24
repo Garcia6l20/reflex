@@ -534,3 +534,20 @@ struct twin_reset : mocqt::object<twin_reset>
     count = 0;
   }
 };
+
+/** @brief properties published under a name of their own, matching `mirror_named` */
+struct twin_named : mocqt::object<twin_named>
+{
+  [[= mocqt::prop{.name = "speed"}]] int m_speed = 0;
+  [[= mocqt::prop{.name = "gear"}]] int  m_gear  = 0;
+
+  [[= mocqt::getter<^^m_gear>]] int gear() const
+  {
+    return m_gear;
+  }
+
+  [[= mocqt::setter<^^m_gear>]] void setGear(int value)
+  {
+    m_gear = value;
+  }
+};

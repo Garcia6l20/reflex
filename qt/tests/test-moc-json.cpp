@@ -485,6 +485,9 @@ TEST_CASE("the metaobject reflex builds is the one moc builds for the mirror")
   CHECK(property_rows(twin_reset::staticMetaObject)
         == property_rows(mirror_reset::staticMetaObject));
   CHECK(method_rows(twin_reset::staticMetaObject) == method_rows(mirror_reset::staticMetaObject));
+  CHECK(property_rows(twin_named::staticMetaObject)
+        == property_rows(mirror_named::staticMetaObject));
+  CHECK(method_rows(twin_named::staticMetaObject) == method_rows(mirror_named::staticMetaObject));
   CHECK(twin_reset::staticMetaObject.property(twin_reset::staticMetaObject.propertyOffset())
             .isResettable());
 

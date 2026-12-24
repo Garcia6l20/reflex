@@ -816,6 +816,22 @@ TEST_CASE("README: building the base of a gadget")
   CHECK(square::staticMetaObject.superClass() == &abstract_size::staticMetaObject);
 }
 
+struct car : qt::object<car>
+{
+  [[= qt::prop{.name = "speed"}]] int m_speed = 0;
+};
+
+TEST_CASE("README: a published name")
+{
+  car c;
+  int seen = 0;
+  REQUIRE(QObject::connect(&c, &car::propertyChanged<"speed">, [&](int value) { seen = value; }));
+  c.set(c.m_speed, 3);
+  CHECK(seen == 3);
+  c.setProperty<"speed">(4);
+  CHECK(c.m_speed == 4);
+}
+
 TEST_CASE("README: extending a gadget")
 {
   point3 p;

@@ -90,6 +90,9 @@ public:
   /** @brief a published struct whose QML reads go through two bases */
   [[= qt::prop{}]] chest trunk{{{{2}}, 3}, 4};
 
+  /** @brief a property QML knows as `speed` */
+  [[= qt::prop{.name = "speed"}]] int m_speed = 3;
+
   /** @brief Raises @ref level by one from C++. */
   [[= qt::invocable]] void raise()
   {
