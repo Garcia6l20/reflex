@@ -657,12 +657,6 @@ template <typename Tag, typename Super> struct meta_strings
     return methods.size();
   }
 
-  /** @brief the method index of @p name's generated notify signal, or `method_count` */
-  static consteval std::size_t notifier_index_of(std::string_view name)
-  {
-    return generated_index_of(property_named(^^Super, name));
-  }
-
   /** @brief the method index of @p Property's generated notify signal, or `method_count` */
   static consteval std::size_t generated_index_of(meta::info Property)
   {

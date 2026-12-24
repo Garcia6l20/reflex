@@ -111,8 +111,7 @@ public:
   void propertyChanged(
       typename[:detail::property_type_of(detail::required_property_named(^^Super, *name)):] value)
   {
-    void* args[] = {nullptr, std::addressof(value)};
-    notify<name>(args);
+    notify<name>(value);
   }
 
   /** @brief emits the notify signal of the write-only property named @p name */
@@ -120,7 +119,7 @@ public:
     requires(not detail::notifier_carries_value(detail::required_property_named(^^Super, *name)))
   void propertyChanged()
   {
-    notify<name>(nullptr);
+    notify<name>();
   }
 
 protected:
@@ -135,15 +134,13 @@ protected:
   void timerEvent(QTimerEvent* event) override;
 
 private:
-  template <constant_string name> void notify(void** args)
+  template <constant_string name> void notify(auto&... value)
   {
-    using strings                  = typename detail::gadget_impl<Super>::strings;
     static constexpr auto declared = detail::required_property_named(^^Super, *name);
 
     [[maybe_unused]] static constexpr bool checked = detail::check_notifying(declared);
 
-    constexpr auto index = strings::notifier_index_of(*name);
-    QMetaObject::activate(this, &staticMetaObject, int(index), args);
+    detail::emit_generated<Super, declared>(*this, value...);
   }
 
   template <typename... Args, typename... CallArgs>
