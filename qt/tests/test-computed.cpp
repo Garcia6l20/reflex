@@ -85,6 +85,14 @@ struct shape : qt::object<shape>
     return 0;
   }
 };
+struct growing : qt::object<growing>
+{
+  [[= qt::prop{}]] virtual int size() const
+  {
+    return 0;
+  }
+  [[= qt::notifier<^^size>]] signal<int> sizeChanged{this};
+};
 struct square : qt::object<square, shape>
 {
   int corners() const override
@@ -383,16 +391,37 @@ TEST_CASE("a resetter alone announces a computed property")
   CHECK(seen == 0);
 }
 
-TEST_CASE("connect on a getter does not turn into its notify signal")
+TEST_CASE("connect on a getter observes the property, without its value")
 {
   computed::box b;
-  void*         args[] = {nullptr, nullptr};
-  int           index  = -1;
-  auto          getter = &computed::box::area;
-  args[0]              = &index;
-  args[1]              = &getter;
-  computed::box::staticMetaObject.static_metacall(QMetaObject::IndexOfMethod, 0, args);
-  CHECK(index == -1);
+  int           areas  = 0;
+  int           ratios = 0;
+  REQUIRE(QObject::connect(&b, &computed::box::area, [&] { ++areas; }));
+  REQUIRE(QObject::connect(&b, &computed::box::getRatio, &b, [&] { ++ratios; }));
+  b.setProperty<"area">(12);
+  CHECK(areas == 1);
+  b.ratioChanged(2);
+  CHECK(ratios == 1);
+
+  computed::crate c;
+  REQUIRE(QObject::connect(&c, &computed::crate::area, [&] { ++areas; }));
+  c.setProperty<"area">(12);
+  CHECK(areas == 2);
+}
+
+TEST_CASE("connect on a virtual getter, or on one that never notifies, finds no signal")
+{
+  const auto index_of = [](QMetaObject const& mo, auto getter)
+  {
+    int   index  = -1;
+    void* args[] = {&index, &getter};
+    mo.static_metacall(QMetaObject::IndexOfMethod, 0, args);
+    return index;
+  };
+  using namespace computed;
+  CHECK(index_of(box::staticMetaObject, &box::area) >= 0);
+  CHECK(index_of(box::staticMetaObject, &box::sides) == -1);
+  CHECK(index_of(growing::staticMetaObject, &growing::size) == -1);
 }
 
 TEST_CASE("a computed property is inherited, private, virtual and templated")

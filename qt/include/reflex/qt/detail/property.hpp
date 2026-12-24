@@ -793,6 +793,19 @@ consteval bool observed_through_member(meta::info Property)
   return recall<bool>(^^found_observed, {Property});
 }
 
+/** @brief whether `connect` on the getter of the computed @p Property observes it
+ *
+ * The slot takes no argument, since the type of a getter promises none, and a
+ * signal shared with other properties serves as well. A pointer to a virtual function
+ * starts with an offset, as one to a data member does, and cannot be told from
+ * it.
+ */
+consteval bool observed_through_getter(meta::info Property)
+{
+  return not is_backed(Property) and not meta::is_virtual(Property)
+     and property_spec_of(Property).notifying();
+}
+
 /** @brief the property @p Super itself publishes as @p name, `meta::null` with none */
 consteval auto property_named(meta::info Super, std::string_view name) -> meta::info
 {

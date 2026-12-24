@@ -180,7 +180,7 @@ template <typename Super> struct gadget_impl
             template for(constexpr auto p : strings::properties)
             {
               if constexpr(notifier_for(p) == strings::methods[i].member
-                           and observed_through_member(p))
+                           and (observed_through_member(p) or observed_through_getter(p)))
               {
                 if(index_of_notifier(a, qt::access<Super>::template pointer<p>(), int(i)))
                 {
@@ -198,8 +198,9 @@ template <typename Super> struct gadget_impl
             {
               return;
             }
-            if constexpr(strings::methods[i].arity == 1
-                         and is_backed(strings::methods[i].member))
+            if constexpr(is_backed(strings::methods[i].member)
+                             ? strings::methods[i].arity == 1
+                             : observed_through_getter(strings::methods[i].member))
             {
               if(index_of_notifier(
                      a, qt::access<Super>::template pointer<strings::methods[i].member>(), int(i)))
