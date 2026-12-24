@@ -584,9 +584,10 @@ s.ratioChanged(s.property<"ratio">());
 - Without a setter it is read-only. A setter, a resetter, a listener and a notifier name the
   function as they name a member.
 - A write through the setter notifies when the value read after it differs. Nothing follows the
-  inputs: `s.set(s.width, 5)` does not announce `area`.
-- So an object has to say how a change is announced, with a notifier, a setter or a resetter, or
-  say that there is none, with `.notify = false` or `.constant = true`. Anything else is a compile error.
+  inputs: `s.set(s.width, 5)` does not announce `area`, and a QML binding on it goes stale.
+  [`qt::depends`](#following-the-inputs) cures that.
+- An object has to say how a change is announced, with `qt::depends`, a notifier, a setter or a
+  resetter, or say that there is none, with `.notify = false` or `.constant = true`. Anything else is a compile error.
   A gadget has no signals and needs nothing.
 - The function has to be `const` and callable with no argument, and returns by value or by
   reference something Qt can copy, no array and no `std::unique_ptr`. It cannot be `static`, nor a slot or an invocable as well. A virtual one answers
@@ -595,6 +596,49 @@ s.ratioChanged(s.property<"ratio">());
   compiles and fails at run time with Qt's *signal not found*. Use `setProperty<"area">` and
   `&sheet::propertyChanged<"area">`.
 - `^^area` does not compile when `area` is overloaded.
+
+#### Following the inputs
+
+`qt::depends` names the properties a computed one is computed from, and a change of any of them
+announces it:
+
+```cpp
+struct panel : qt::object<panel>
+{
+  [[= qt::prop{}]] int width  = 2;
+  [[= qt::prop{}]] int height = 3;
+
+  [[= qt::prop{}, = qt::depends<^^width, ^^height>]] int area() const
+  {
+    return width * height;
+  }
+
+  [[= qt::prop{}, = qt::depends<^^area>]] int cost() const
+  {
+    return 10 * area();
+  }
+};
+```
+
+```cpp
+panel p;
+p.set(p.width, 5);    // widthChanged(5), areaChanged(15), costChanged(150)
+```
+
+- Each dependent property is announced once per change, after its inputs, listener and signal,
+  through any number of steps. Its value is not compared with the one before.
+- `set`, a reset, `announce` and `propertyChanged<"width">` on an input all announce what
+  depends on it. Emitting a [signal of your own](#a-signal-of-your-own) by hand does not, nor
+  does `QMetaObject::invokeMethod` on a signal.
+- Two inputs written one after the other announce it twice.
+- A setter or a resetter of a dependent property announces nothing by itself. What it writes
+  with `set` does.
+- A signal without an argument shared by an input and its dependent is emitted once per change,
+  after the listeners of both. One that carries the value is emitted for each.
+- The inputs are properties of the same class, declared above. For one of a base, declare a
+  notifier and connect the base's property to `announce<"area">()`. The compile error writes the
+  line.
+- A listener or a slot on the way may delete the object. The rest is not announced then.
 
 ### Announcing a change
 
@@ -629,8 +673,8 @@ struct recorder : qt::object<recorder>
 - It reads the value and does not compare: called twice, it announces twice. A listener that
   announces its own property calls itself without end, where `set` stops at the same value. A setter that
   announces its own property does so twice as well, since the write announces it after.
-- The property needs a listener or a notify signal, and cannot be constant. On a gadget that
-  means a listener.
+- The property needs a listener, a notify signal or a property that depends on it, and cannot be
+  constant. On a gadget that means a listener.
 - It is no substitute for the notifier of a read-only computed property: declare the signal, as
   above, and `announce` emits it.
 

@@ -579,6 +579,12 @@ struct twin_computed : mocqt::object<twin_computed>
   }
   [[= mocqt::notifier<^^getLabel>]] signal<> relabelled{this};
 
+  [[= mocqt::prop{}]] int edge = 0;
+  [[= mocqt::prop{}, = mocqt::depends<^^edge>]] int perimeter() const
+  {
+    return 4 * edge;
+  }
+
   int width = 1;
 };
 

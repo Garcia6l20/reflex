@@ -103,6 +103,12 @@ public:
     set(m_speed, value / 2);
   }
 
+  /** @brief follows @ref m_speed and @ref level, with no write of its own */
+  [[= qt::prop{}, = qt::depends<^^m_speed, ^^level>]] int reachable() const
+  {
+    return m_speed * 100 + level;
+  }
+
   /** @brief Raises @ref level by one from C++. */
   [[= qt::invocable]] void raise()
   {

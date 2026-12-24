@@ -452,8 +452,8 @@ TEST_CASE("a computed property nothing announces is rejected on an object alone"
   consteval
   {
     REFLEX_CONSTEVAL_THROWS_WITH(
-        "the property area of silent is computed and nothing announces a change; annotate a signal "
-        "with qt::notifier<^^area>, give it a qt::setter<^^area> or a qt::resetter<^^area>, or "
+        "the property area of silent is computed and nothing announces a change; name what it is "
+        "computed from in qt::depends<...>, annotate a signal with qt::notifier<^^area>, give it a qt::setter<^^area> or a qt::resetter<^^area>, or "
         "declare it .constant = true or .notify = false",
         qtd::validate_properties(^^computed::bad::silent));
     REFLEX_CONSTEVAL_THROWS_WITH("annotate a signal with qt::notifier<^^getArea>",
