@@ -455,6 +455,7 @@ struct property_ref
       if(p == raw)
       {
         value = p;
+        return;
       }
     }
   }
@@ -1195,6 +1196,7 @@ consteval void check_notifier_of(meta::info Super, meta::info Property)
 consteval void check_shadowed_notifiers(meta::info Super, meta::info Base)
 {
   constexpr auto ctx = meta::access_context::unchecked();
+  const auto     own = properties_of(Super);
   for(auto b : bases_of(Base, ctx))
   {
     const auto base = dealias(type_of(b));
@@ -1213,7 +1215,6 @@ consteval void check_shadowed_notifiers(meta::info Super, meta::info Base)
       for(auto m : meta::nonstatic_data_members_of(Super, ctx))
       {
         const bool same = is_signal(m) and has_identifier(m) and identifier_of(m) == name;
-        const auto own  = properties_of(Super);
         REFLEX_META_CHECK(
             not same
                 or std::ranges::any_of(own.begin(),
