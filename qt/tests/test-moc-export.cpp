@@ -225,7 +225,7 @@ TEST_CASE("a -C that does not complete the recorded path is an error naming the 
   const auto result = run({"exporter", (box.dir / "out.json").string(), "-C", box.dir.string()});
 
   CHECK_EQ(result.status, EXIT_FAILURE);
-  CHECK(result.err.contains((box.dir / "../qt/tests/moc-pair.hpp").generic_string()));
+  CHECK(result.err.contains((box.dir / source_location_of(^^twin).file_name()).generic_string()));
   CHECK(result.err.contains("no such file"));
   CHECK_FALSE(std::filesystem::exists(box.dir / "out.json"));
 }
