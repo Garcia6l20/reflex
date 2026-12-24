@@ -7,12 +7,14 @@ REFLEX_QT_MODULE(pair_types, m)
   m.expose<twin>();
   m.expose<twin_qml>();
   m.expose<twin_gadget>();
+  m.expose<twin_solid>();
   m.expose<twin_base>();
   m.expose<twin_derived>();
   m.expose<twin_flags>();
   m.expose<twin_styled>();
   m.expose<twin_adopted>();
   m.expose<twin_published>();
+  m.expose<twin_crate>();
   m.expose<twin_policy>();
   m.expose<twin_const>();
   m.expose<twin_spelling>();

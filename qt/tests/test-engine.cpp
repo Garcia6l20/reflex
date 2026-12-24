@@ -117,6 +117,7 @@ TEST_CASE("the engine reads adopted gadgets as QML value types")
   CHECK(root->property("reach").toInt() == 7);
   CHECK(root->property("offsetNorm2").toInt() == 25);
   CHECK(root->property("sizeArea").toInt() == 42);
+  CHECK(root->property("boxVolume").toInt() == 8 * 8 * 9 + 8);
 }
 
 TEST_CASE("the engine drives a class template through a named subclass")

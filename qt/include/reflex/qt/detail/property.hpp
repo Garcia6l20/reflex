@@ -26,12 +26,14 @@
 
 namespace reflex::qt
 {
-template <typename Super> class gadget;
+template <typename Super, typename BaseT = void> class gadget;
 template <typename Super, typename ParentT> class object;
 template <typename T> struct defaulted;
 
 struct slot_t;
 struct invocable_t;
+
+consteval bool is_adopted(meta::info T);
 
 namespace detail
 {
@@ -209,6 +211,56 @@ template <meta::info Property> inline constexpr notifier_t<Property> notifier{};
 
 namespace detail
 {
+/** @brief the `gadget` @p Super derives with itself as first argument, `meta::null` with none */
+consteval auto own_gadget_of(meta::info Super) -> meta::info
+{
+  const auto find = [Super = dealias(Super)](this auto const& self, meta::info from) -> meta::info
+  {
+    for(auto b : bases_of(from, meta::access_context::unchecked()))
+    {
+      const auto base = dealias(type_of(b));
+      if(meta::is_template_instance_of(base, ^^qt::gadget)
+         and dealias(template_arguments_of(base)[0]) == Super)
+      {
+        return base;
+      }
+      if(const auto found = self(base); found != meta::null)
+      {
+        return found;
+      }
+    }
+    return meta::null;
+  };
+  return find(Super);
+}
+
+/** @brief whether @p Super derives a `gadget` naming @p Super, through `object` included
+ *
+ * A class deriving `gadget<other>` alone is published as `other`.
+ */
+consteval bool derives_own_gadget(meta::info Super)
+{
+  return own_gadget_of(Super) != meta::null;
+}
+
+/** @brief the published class the gadget @p Super extends, `meta::null` with none */
+consteval auto gadget_base_of(meta::info Super) -> meta::info
+{
+  const auto own = own_gadget_of(Super);
+  if(own == meta::null)
+  {
+    return meta::null;
+  }
+  const auto base = dealias(template_arguments_of(own)[1]);
+  return base == ^^void ? meta::null : base;
+}
+
+/** @brief whether reflex.qt publishes @p Super under its own name, with a base or without one */
+consteval bool names_itself(meta::info Super)
+{
+  return derives_own_gadget(Super) or is_adopted(Super);
+}
+
 /** @brief whether a data member holds the value of @p Property */
 consteval bool is_backed(meta::info Property)
 {
@@ -1201,7 +1253,7 @@ consteval void check_shadowed_notifiers(meta::info Super, meta::info Base)
   {
     const auto base = dealias(type_of(b));
     check_shadowed_notifiers(Super, base);
-    if(not meta::is_subclass_of(base, substitute(^^qt::gadget, {base}), ctx))
+    if(not derives_own_gadget(base))
     {
       continue;
     }
@@ -1410,7 +1462,7 @@ consteval auto changeable_properties_of(meta::info Super, meta::info type, chang
 {
   constexpr auto          ctx = meta::access_context::unchecked();
   std::vector<meta::info> found;
-  if(meta::is_subclass_of(Super, substitute(^^qt::gadget, {Super}), ctx))
+  if(names_itself(Super))
   {
     for(auto p : properties_of(Super))
     {

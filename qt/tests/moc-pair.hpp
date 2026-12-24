@@ -155,6 +155,17 @@ struct [[= mocqt::qml{.name = "span"}]] twin_gadget : mocqt::gadget<twin_gadget>
   }
 };
 
+/** @brief a gadget extending a gadget, matching `mirror_solid` */
+struct [[= mocqt::qml{.name = "solid"}]] twin_solid : mocqt::gadget<twin_solid, twin_gadget>
+{
+  [[= mocqt::prop{}]] int height = 0;
+
+  [[= mocqt::invocable]] int volume() const
+  {
+    return height * length;
+  }
+};
+
 /** @brief the base of the inheritance chain, matching `mirror_base` */
 struct twin_base : mocqt::object<twin_base>
 {
@@ -251,6 +262,12 @@ struct [[= mocqt::publish]] [[= mocqt::qml{.name = "extent"}]] twin_published
   {
     return width * width;
   }
+};
+
+/** @brief a gadget extending a published struct, matching `mirror_crate` */
+struct [[= mocqt::qml{.name = "crate"}]] twin_crate : mocqt::gadget<twin_crate, twin_published>
+{
+  [[= mocqt::prop{}]] int depth = 0;
 };
 
 /** @brief enumerations kept out, let in and used unpublished, matching `mirror_policy` */

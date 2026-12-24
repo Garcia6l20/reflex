@@ -105,6 +105,18 @@ template <typename T>
   requires adopted<T>
 inline const QMetaObject adopted_meta_object = detail::gadget_impl<T>::metaObject();
 
+template <typename T> constexpr QMetaObject::SuperData detail::super_data_of()
+{
+  if constexpr(adopted<T>)
+  {
+    return QMetaObject::SuperData::link<adopted_meta_object<T>>();
+  }
+  else
+  {
+    return QMetaObject::SuperData::link<T::staticMetaObject>();
+  }
+}
+
 /** @brief the `QMetaObject` of @p T, adopted or deriving a reflex.qt base */
 template <typename T> const QMetaObject& meta_object_of()
 {

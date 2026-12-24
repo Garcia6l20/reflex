@@ -217,6 +217,12 @@ template <typename T> auto describe() -> class_meta
   else
   {
     described.gadget = true;
+    if constexpr(constexpr auto base = qt::detail::gadget_base_of(^^T); base != meta::null)
+    {
+      constexpr auto base_text = std::define_static_string(qt::detail::spelled_type_name(base));
+
+      described.superClasses.push_back({"public", std::string{base_text}});
+    }
   }
 
   for(std::size_t i = 0; i + 1 < strings::classinfo_strings.size(); i += 2)

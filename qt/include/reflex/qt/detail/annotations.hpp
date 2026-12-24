@@ -19,7 +19,6 @@
 
 namespace reflex::qt
 {
-template <typename Super> class gadget;
 template <typename Super, typename ParentT = QObject> class object;
 
 struct invocable_t
@@ -364,7 +363,7 @@ consteval void check_adoptable(meta::info T, std::string const& by)
   constexpr auto    ctx = meta::access_context::unchecked();
   const std::string name{display_string_of(T)};
 
-  REFLEX_META_CHECK(not meta::is_subclass_of(T, substitute(^^qt::gadget, {T}), ctx),
+  REFLEX_META_CHECK(not derives_own_gadget(T),
                     name + " derives reflex::qt::gadget or reflex::qt::object and is published "
                         + "already; drop " + by,
                     T);
@@ -380,9 +379,8 @@ consteval void check_adoptable(meta::info T, std::string const& by)
     REFLEX_META_CHECK(not meta::is_template_instance_of(base, ^^qt::gadget)
                           and not meta::is_subclass_of(base, ^^qt::gadget, ctx),
                       name + " derives the gadget " + base_name + ", which " + by
-                          + " cannot publish it over, since a gadget does not extend another; "
-                            "hold the "
-                          + base_name + " in a property instead",
+                          + " cannot publish it over; derive reflex::qt::gadget<" + name + ", "
+                          + base_name + "> instead",
                       T);
   }
 }
