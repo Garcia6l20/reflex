@@ -383,7 +383,7 @@ static auto property_rows(QMetaObject const& meta) -> std::vector<std::string>
   {
     const QMetaProperty property = meta.property(i);
     rows.push_back(std::format(
-        "{} : {} r{} w{} c{} f{} q{} n{} s{} d{} u{} b{}",
+        "{} : {} r{} w{} c{} f{} q{} n{} s{} d{} u{} b{} x{}",
         property.name(),
         folded(property.typeName()),
         property.isReadable(),
@@ -397,7 +397,8 @@ static auto property_rows(QMetaObject const& meta) -> std::vector<std::string>
         property.isStored(),
         property.isDesignable(),
         property.isUser(),
-        property.isBindable()));
+        property.isBindable(),
+        property.hasStdCppSet()));
   }
   return rows;
 }

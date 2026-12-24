@@ -224,7 +224,7 @@ struct meter : qt::object<meter>
   void measure(int level)
   {
     peak = level;
-    propertyChanged<"peak">(peak);
+    announce(peak);
   }
 };
 

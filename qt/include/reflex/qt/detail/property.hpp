@@ -1499,7 +1499,8 @@ consteval void check_spec_of(meta::info Property)
   {
     check_computed(Property);
   }
-  REFLEX_META_CHECK(is_identifier(published_name_of(Property)),
+  const auto given = find_given_name(Property);
+  REFLEX_META_CHECK(given.length == 0 or is_identifier({given.name, given.length}),
                     std::string{display_string_of(Property)} + " is published as \""
                         + std::string{published_name_of(Property)}
                         + "\", which is no identifier; use letters, digits and underscores",
@@ -1717,6 +1718,14 @@ consteval auto required_member_named(meta::info Super, std::string_view name) ->
     check_not_renamed(Super, name);
     p = reachable_member_named(Super, name);
   }
+  const auto hidden = p != meta::null
+                        ? meta::null
+                        : meta::member_named(Super, name, meta::access_context::unchecked(), true);
+  REFLEX_META_CHECK(hidden == meta::null,
+                    "the member " + std::string{name} + " of " + class_name_of(Super)
+                        + " belongs to " + class_name_of(parent_of(hidden))
+                        + ", a private or protected base, which Qt and access by name leave out",
+                    Super);
   REFLEX_META_CHECK(p != meta::null,
                     class_name_of(Super) + " and its public bases declare no member named "
                         + std::string{name},
