@@ -126,7 +126,8 @@ public:
   {
     static constexpr auto p = detail::required_member_named(detail::subject<Super, Self>, *name);
     using owner             = [:meta::parent_of(p):];
-    return detail::read_property<owner, p>(static_cast<owner&>(self));
+    using holder            = std::conditional_t<std::is_const_v<Self>, owner const, owner>;
+    return detail::read_property<owner, p>(static_cast<holder&>(self));
   }
 
   /** @brief Writes @p value to the property stored in the data member @p member.
