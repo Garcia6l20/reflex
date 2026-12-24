@@ -689,3 +689,30 @@ Q_SIGNALS:
   void levelChanged(int level);
   void countChanged(int count);
 };
+
+/** @brief properties whose name is not the member's, mirroring `twin_named` */
+class mirror_named : public QObject
+{
+  Q_OBJECT
+
+  Q_PROPERTY(int speed MEMBER m_speed NOTIFY speedChanged)
+  Q_PROPERTY(int gear READ gear WRITE setGear NOTIFY gearChanged)
+
+public:
+  int gear() const
+  {
+    return m_gear;
+  }
+
+  void setGear(int value)
+  {
+    m_gear = value;
+  }
+
+  int m_speed = 0;
+  int m_gear  = 0;
+
+Q_SIGNALS:
+  void speedChanged(int speed);
+  void gearChanged(int gear);
+};

@@ -645,7 +645,7 @@ template <typename Tag, typename Super> struct meta_strings
     const auto declared = notifier_for(Property);
     if(declared == meta::null)
     {
-      return notifier_index_of(published_name_of(Property));
+      return generated_index_of(Property);
     }
     for(std::size_t i = 0; i < methods.size(); ++i)
     {
@@ -660,9 +660,15 @@ template <typename Tag, typename Super> struct meta_strings
   /** @brief the method index of @p name's generated notify signal, or `method_count` */
   static consteval std::size_t notifier_index_of(std::string_view name)
   {
+    return generated_index_of(property_named(^^Super, name));
+  }
+
+  /** @brief the method index of @p Property's generated notify signal, or `method_count` */
+  static consteval std::size_t generated_index_of(meta::info Property)
+  {
     for(std::size_t i = 0; i < methods.size(); ++i)
     {
-      if(methods[i].kind == method_kind::notifier and published_name_of(methods[i].member) == name)
+      if(methods[i].kind == method_kind::notifier and methods[i].member == Property)
       {
         return i;
       }

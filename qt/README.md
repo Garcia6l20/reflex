@@ -236,8 +236,29 @@ struct settings : qt::object<settings>
 | `.constant` | `false` | setting it implies neither writable nor notifying |
 | `.final` | `false` | setting it adds `FINAL` |
 | `.required` | `false` | setting it adds `REQUIRED` |
+| `.name` | the C++ name | the name Qt, QML and `setProperty<"x">` know the property by |
 
 A `const` member is always `.constant`, spelled or not.
+
+`.name` serves a code base whose members carry a prefix:
+
+```cpp
+struct car : qt::object<car>
+{
+  [[= qt::prop{.name = "speed"}]] int m_speed = 0;
+};
+```
+
+```cpp
+car c;
+c.set(c.m_speed, 3);         // emits speedChanged
+c.setProperty<"speed">(4);
+```
+
+The generated signal is `speedChanged`, and [`qt_style`](#naming-conventions) looks for
+`setSpeed`. By name only `speed` works, and `setProperty<"m_speed">` is a compile error naming
+it. The name has to be an identifier, a keyword such as `default` included, and two properties
+of one class cannot share one.
 
 `set` writes a property through its member, from inside the class and from outside,
 inherited properties included:
@@ -547,7 +568,8 @@ struct[[= qt::naming::qt_style]] conventional : qt::object<conventional>
 };
 ```
 
-`resetP1` is the resetter and a signal `p1Changed` the notifier. An annotation still wins
+`resetP1` is the resetter and a signal `p1Changed` the notifier. For a property with a
+`.name`, these follow that name. An annotation still wins
 over a name.
 
 - Among overloads that can be called, one with exactly the property's type wins, then a

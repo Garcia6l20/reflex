@@ -101,6 +101,23 @@ TEST_CASE("the engine follows a property written from C++ and from QML")
   CHECK(root->property("boundLimit").toInt() == 3);
 }
 
+TEST_CASE("the engine knows a property by its published name")
+{
+  application();
+
+  QQmlApplicationEngine engine;
+  const auto            errors = load_errors(engine);
+  INFO("QQmlComponent::errors(): " << errors);
+  CHECK(errors.empty());
+
+  engine.loadFromModule("Reflex.EngineTest", "Main");
+  REQUIRE_FALSE(engine.rootObjects().isEmpty());
+
+  auto* const root = engine.rootObjects().constFirst();
+  CHECK(root->property("boundSpeed").toInt() == 12);
+  CHECK(root->property("speeds").value<QJSValue>().toVariant().toList() == QVariantList{12});
+}
+
 TEST_CASE("the engine reads adopted gadgets as QML value types")
 {
   application();

@@ -98,6 +98,12 @@ inline constexpr qt_style_t qt_style{};
  * apart from the default, so the implication is silent rather than diagnosed.
  * A `const` data member is `constant` whether the annotation says so or not.
  * Read the effective values through @ref writable and @ref notifying.
+ *
+ * @ref name publishes the member under another name than its C++ one:
+ *
+ * ```cpp
+ * [[= prop{.name = "speed"}]] int m_speed = 0;   // speedChanged, setProperty<"speed">
+ * ```
  */
 struct prop
 {
@@ -107,6 +113,9 @@ struct prop
   bool constant = false;
   bool final    = false;
   bool required = false;
+
+  /** @brief The name Qt and the by-name functions know the property by, empty for the C++ one. */
+  constant_string name{""};
 
   /** @brief Whether the property accepts a write, `constant` taken into account. */
   constexpr bool writable() const noexcept
@@ -349,10 +358,7 @@ consteval bool is_member_of_type(meta::info Property, meta::info type)
 }
 
 /** @brief the name Qt knows @p Property by, where `identifier_of` is the C++ one */
-consteval auto published_name_of(meta::info Property) -> std::string_view
-{
-  return identifier_of(Property);
-}
+consteval auto published_name_of(meta::info Property) -> std::string_view;
 
 /** @brief @p Property's `prop` annotation, `constant` on a `const` member */
 consteval auto property_spec_of(meta::info Property) -> prop
@@ -457,6 +463,24 @@ consteval auto notifier_targets_of(meta::info Member) -> std::vector<meta::info>
   return targets;
 }
 
+/** @brief the `.name` the annotation of @p Property gives, empty for the C++ name */
+consteval auto find_given_name(meta::info Property) -> named_member
+{
+  for(auto a : meta::annotations_of_with(Property, ^^prop))
+  {
+    return name_member(Property, *extract<prop const&>(constant_of(a)).name);
+  }
+  return {Property, nullptr, 0};
+}
+
+template <meta::info Property> constexpr named_member found_given_name = find_given_name(Property);
+
+consteval auto published_name_of(meta::info Property) -> std::string_view
+{
+  const auto given = recall<named_member>(^^found_given_name, {Property});
+  return given.length == 0 ? identifier_of(Property) : std::string_view{given.name, given.length};
+}
+
 consteval auto scan_functions(meta::info Super) -> std::vector<named_member>
 {
   std::vector<named_member> found;
@@ -506,10 +530,23 @@ consteval auto scan_properties(meta::info Super) -> std::vector<meta::info>
        | std::ranges::to<std::vector>();
 }
 
+consteval auto scan_published_names(meta::info Super) -> std::vector<named_member>
+{
+  std::vector<named_member> found;
+  for(auto p : scan_properties(Super))
+  {
+    const auto given = find_given_name(p);
+    found.push_back(given.length == 0 ? name_member(p, identifier_of(p)) : given);
+  }
+  return found;
+}
+
 template <meta::info Super> constexpr auto kept_functions  = keep(scan_functions(Super));
 template <meta::info Super> constexpr auto kept_signals    = keep(scan_signals(Super));
 template <meta::info Super> constexpr auto kept_notifiers  = keep(scan_notifiers(Super));
 template <meta::info Super> constexpr auto kept_properties = keep(scan_properties(Super));
+template <meta::info Super>
+constexpr auto kept_published_names = keep(scan_published_names(Super));
 
 /** @brief every member function of @p Super, with its name */
 consteval auto functions_of(meta::info Super) -> constant_list<named_member>
@@ -527,6 +564,12 @@ consteval auto signals_of(meta::info Super) -> constant_list<named_member>
 consteval auto properties_of(meta::info Super) -> constant_list<meta::info>
 {
   return recall<constant_list<meta::info>>(^^kept_properties, {Super});
+}
+
+/** @brief every property of @p Super, with the name it is published under */
+consteval auto published_names_of(meta::info Super) -> constant_list<named_member>
+{
+  return recall<constant_list<named_member>>(^^kept_published_names, {Super});
 }
 
 /** @brief whether @p Super itself publishes @p Property */
@@ -692,11 +735,11 @@ consteval bool observed_through_member(meta::info Property)
 /** @brief the property @p Super itself publishes as @p name, `meta::null` with none */
 consteval auto property_named(meta::info Super, std::string_view name) -> meta::info
 {
-  for(auto p : properties_of(Super))
+  for(auto const& p : published_names_of(Super))
   {
-    if(published_name_of(p) == name)
+    if(p.is_named(name))
     {
-      return p;
+      return p.member;
     }
   }
   return meta::null;
@@ -1340,9 +1383,44 @@ consteval void check_shadowed_notifiers(meta::info Super, meta::info Base)
   }
 }
 
+/** @brief whether @p name is spelled like an identifier
+ *
+ * A keyword is one here: moc publishes a property named `default` as well.
+ */
+consteval bool is_identifier(std::string_view name)
+{
+  const auto letter = [](char c)
+  { return (c >= 'a' and c <= 'z') or (c >= 'A' and c <= 'Z') or c == '_' or (c & 0x80) != 0; };
+  const auto digit = [](char c) { return c >= '0' and c <= '9'; };
+  return not name.empty() and letter(name.front())
+     and std::ranges::all_of(name, [&](char c) { return letter(c) or digit(c); });
+}
+
+/** @brief rejects two properties of @p Super published under one name */
+consteval void check_published_names(meta::info Super)
+{
+  std::vector<std::string_view> seen;
+  for(auto const& p : published_names_of(Super))
+  {
+    const auto name = published_name_of(p.member);
+    REFLEX_META_CHECK(not std::ranges::contains(seen, name),
+                      std::string{identifier_of(property_named(Super, name))} + " and "
+                          + std::string{identifier_of(p.member)} + " of " + class_name_of(Super)
+                          + " are both published as " + std::string{name}
+                          + "; give one of them another name",
+                      p.member);
+    seen.push_back(name);
+  }
+}
+
 /** @brief rejects what @p Property's own annotation asks for and cannot have */
 consteval void check_spec_of(meta::info Property)
 {
+  REFLEX_META_CHECK(is_identifier(published_name_of(Property)),
+                    std::string{display_string_of(Property)} + " is published as \""
+                        + std::string{published_name_of(Property)}
+                        + "\", which is no identifier; use letters, digits and underscores",
+                    Property);
   const auto spec = property_spec_of(Property);
   REFLEX_META_CHECK(spec.read or spec.write,
                     "the property " + std::string{published_name_of(Property)}
@@ -1362,6 +1440,7 @@ consteval bool validate_annotations(meta::info Super)
   {
     check_spec_of(p);
   }
+  check_published_names(Super);
   check_accessors_of<^^getter_t>(Super);
   check_accessors_of<^^setter_t>(Super);
   check_accessors_of<^^resetter_t>(Super);
@@ -1483,19 +1562,50 @@ consteval bool check_notifying(meta::info Property)
   return true;
 }
 
+/** @brief the property published as @p name by @p Super, or by the first public base with one */
+consteval auto reachable_property_named(meta::info Super, std::string_view name) -> meta::info
+{
+  if(const auto own = property_named(Super, name); own != meta::null)
+  {
+    return own;
+  }
+  for(auto b : bases_of(Super, meta::access_context::unprivileged()))
+  {
+    const auto found = reachable_property_named(dealias(type_of(b)), name);
+    if(found != meta::null)
+    {
+      return found;
+    }
+  }
+  return meta::null;
+}
+
+/** @brief rejects @p name when it is the C++ name of a property published under another one */
+consteval void check_not_renamed(meta::info Super, std::string_view name)
+{
+  const auto found = reachable_member_named(Super, name);
+  REFLEX_META_CHECK(found == meta::null or not meta::has_annotation(found, ^^prop)
+                        or published_name_of(found) == name,
+                    std::string{name} + " of " + class_name_of(Super) + " is published as "
+                        + std::string{published_name_of(found)} + "; write <\""
+                        + std::string{published_name_of(found)} + "\">",
+                    Super);
+}
+
 /** @brief the property named @p name in @p Super, rejecting a name it does not declare */
 consteval auto required_property_named(meta::info Super, std::string_view name) -> meta::info
 {
   const auto p = property_named(Super, name);
   if(p == meta::null)
   {
-    const auto found = reachable_member_named(Super, name);
-    REFLEX_META_CHECK(found == meta::null or not meta::has_annotation(found, ^^prop),
+    const auto found = reachable_property_named(Super, name);
+    REFLEX_META_CHECK(found == meta::null,
                       "the property " + std::string{name} + " of " + class_name_of(Super)
                           + " is declared by " + class_name_of(parent_of(found)) + "; write "
                           + std::string{display_string_of(parent_of(found))}
                           + "::propertyChanged<\"" + std::string{name} + "\">",
                       Super);
+    check_not_renamed(Super, name);
   }
   REFLEX_META_CHECK(p != meta::null,
                     class_name_of(Super) + " declares no property named "
@@ -1504,10 +1614,18 @@ consteval auto required_property_named(meta::info Super, std::string_view name) 
   return p;
 }
 
-/** @brief the member named @p name in @p Super or a base, rejecting an unknown name */
+/** @brief the property published as @p name in @p Super or a base, rejecting an unknown name
+ *
+ * A member that is no property is returned as well, for the caller to name.
+ */
 consteval auto required_member_named(meta::info Super, std::string_view name) -> meta::info
 {
-  const auto p = reachable_member_named(Super, name);
+  auto p = reachable_property_named(Super, name);
+  if(p == meta::null)
+  {
+    check_not_renamed(Super, name);
+    p = reachable_member_named(Super, name);
+  }
   REFLEX_META_CHECK(p != meta::null,
                     class_name_of(Super) + " and its public bases declare no member named "
                         + std::string{name},
