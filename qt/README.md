@@ -258,8 +258,9 @@ c.setProperty<"speed">(4);
 
 The generated signal is `speedChanged`, and [`qt_style`](#naming-conventions) looks for
 `setSpeed`. By name only `speed` works, and `setProperty<"m_speed">` is a compile error naming
-it. The name has to be an identifier, and two properties of one class cannot share one. As in
-moc a keyword is accepted, but QML can only read a property named `default`, not bind it.
+it. The name has to be an identifier, and two properties of one class cannot share one. A C++
+keyword such as `union` is accepted, as in moc. One that QML reserves as well, such as `class`,
+can be read and assigned in a script, and `Car { class: 5 }` is a syntax error.
 
 `set` writes a property through its member, from inside the class and from outside,
 inherited properties included:
