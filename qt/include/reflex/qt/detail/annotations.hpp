@@ -478,27 +478,42 @@ consteval bool has_own_metaobject(meta::info T)
                   != meta::null);
 }
 
-/** @brief whether @p T itself, bases left out, declares something only a metaobject carries
+/** @brief the first thing @p T itself, bases left out, declares that only a metaobject carries
  *
- * An enumeration does not count: a public one needs no annotation, so it says
- * nothing about Qt.
+ * A property, a method, a signal, a timer, or @p T for an annotation on the
+ * class. An enumeration does not count: a public one needs no annotation, so it
+ * says nothing about Qt.
+ *
+ * @return `meta::null` when @p T declares no such thing
  */
+consteval auto first_declaration_of(meta::info T) -> meta::info
+{
+  if(const auto list = properties_of(T); list.count > 0)
+  {
+    return *list.first;
+  }
+  if(meta::has_annotation(T, ^^qt::classinfo) or meta::has_annotation(T, ^^qt::qml))
+  {
+    return T;
+  }
+  for(auto m : meta::members_of(T, meta::access_context::unchecked()))
+  {
+    const bool counts =
+        meta::is_function(m)
+            ? meta::has_annotation(m, ^^qt::slot_t) or meta::has_annotation(m, ^^qt::invocable_t)
+            : meta::is_nonstatic_data_member(m) and (is_signal(m) or is_timer_member(m));
+    if(counts)
+    {
+      return m;
+    }
+  }
+  return meta::null;
+}
+
+/** @brief whether @p T itself, bases left out, declares something only a metaobject carries */
 consteval bool declares_for_qt(meta::info T)
 {
-  constexpr auto ctx = meta::access_context::unchecked();
-  return properties_of(T).count > 0 or meta::has_annotation(T, ^^qt::classinfo)
-      or meta::has_annotation(T, ^^qt::qml)
-      or std::ranges::any_of(meta::members_of(T, ctx),
-                             [](meta::info m)
-                             {
-                               if(meta::is_function(m))
-                               {
-                                 return meta::has_annotation(m, ^^qt::slot_t)
-                                     or meta::has_annotation(m, ^^qt::invocable_t);
-                               }
-                               return meta::is_nonstatic_data_member(m)
-                                  and (is_signal(m) or is_timer_member(m));
-                             });
+  return first_declaration_of(T) != meta::null;
 }
 
 /** @brief the nearest classes under @p T with a metaobject of their own, each once
@@ -647,6 +662,118 @@ consteval auto qml_spec_of(meta::info Super) -> qml
   }
   return qml{};
 }
+
+/** @brief the class @p T derives publicly, or @p T, whose declarations no metaobject carries
+ *
+ * Such a class inherits a metaobject without having its own, so it looks
+ * published and is not. Only the path to the metaobject counts: a struct beside
+ * an object stays in C++ and is no mistake.
+ *
+ * @return `meta::null` when nothing is lost
+ */
+consteval auto unnamed_declarer_of(meta::info T) -> meta::info
+{
+  constexpr auto unchecked = meta::access_context::unchecked();
+  constexpr auto ctx       = meta::access_context::unprivileged();
+  const bool     is_object = meta::is_subclass_of(T, ^^QObject, unchecked);
+  const auto     loses     = [ctx](meta::info R)
+  { return declares_for_qt(R) and not published_bases_of(R, ctx).empty(); };
+
+  const auto walk = [&, T = dealias(T)](this auto const& self, meta::info from) -> meta::info
+  {
+    for(auto b : bases_of(from, ctx))
+    {
+      const auto base    = dealias(type_of(b));
+      const bool carries = not is_object or meta::is_subclass_of(base, ^^QObject, unchecked);
+      const bool ends    = is_reflex_base(base) ? extendable_class_of(base) != T
+                                                : has_own_metaobject(base);
+      if(not carries or ends)
+      {
+        continue;
+      }
+      if(not is_reflex_base(base) and loses(base))
+      {
+        return base;
+      }
+      if(const auto found = self(base); found != meta::null)
+      {
+        return found;
+      }
+    }
+    return meta::null;
+  };
+  return not is_reflex_base(T) and not has_own_metaobject(T) and loses(T) ? T : walk(T);
+}
+
+/** @brief rejects what @ref unnamed_declarer_of finds in @p T, with the base to write */
+consteval bool check_own_name(meta::info T)
+{
+  const auto lost = unnamed_declarer_of(T);
+  if(lost == meta::null)
+  {
+    return true;
+  }
+  constexpr auto    ctx = meta::access_context::unprivileged();
+  const std::string name{display_string_of(lost)};
+
+  const auto  first = first_declaration_of(lost);
+  std::string declared;
+  if(first == lost)
+  {
+    declared = meta::has_annotation(lost, ^^qt::qml) ? "a qt::qml annotation" : "a qt::classinfo";
+  }
+  else
+  {
+    declared = (meta::is_function(first)   ? "the method "
+                : is_signal(first)         ? "the signal "
+                : is_timer_member(first)   ? "the timer "
+                                           : "the property ")
+             + std::string{identifier_of(first)};
+  }
+
+  const auto  published = published_bases_of(lost, ctx).front();
+  const auto  named     = extendable_class_of(published);
+  std::string advice;
+  if(is_reflex_base(published) and meta::is_complete_type(named)
+     and meta::is_base_of_type(lost, named))
+  {
+    advice = "move it to " + std::string{display_string_of(named)};
+  }
+  else
+  {
+    auto base = named;
+    for(auto b : bases_of(lost, ctx))
+    {
+      const auto direct = dealias(type_of(b));
+      if(not is_reflex_base(direct) and meta::is_base_of_type(published, direct))
+      {
+        base = direct;
+        break;
+      }
+    }
+    advice = std::string{"derive reflex::qt::"}
+           + (meta::is_subclass_of(lost, ^^QObject, meta::access_context::unchecked()) ? "object<"
+                                                                                       : "gadget<")
+           + name + ", " + std::string{display_string_of(base)} + ">";
+  }
+  REFLEX_META_ERROR(name + " declares " + declared + " and Qt will not see it; " + advice, lost);
+}
+
+/** @brief whether Qt sees all @p T declares, checked once per type and an error when not */
+template <typename T>
+constexpr bool declarations_seen =
+    not meta::is_class_type(^^T) or not meta::is_complete_type(^^T)
+    or has_own_metaobject(dealias(meta::remove_cv(^^T)))
+    or check_own_name(dealias(meta::remove_cv(^^T)));
+
+/** @brief whether @p T, or the class it points to, declares something Qt will not see */
+template <typename T>
+constexpr bool loses_declarations = [] consteval
+{
+  const auto R = dealias(meta::remove_cv(meta::remove_pointer(^^T)));
+  return meta::is_class_type(R) and meta::is_complete_type(R) and not has_own_metaobject(R)
+     and unnamed_declarer_of(R) != meta::null;
+}();
 
 /** @brief rejects a public base of @p T that Qt would lose without a word
  *

@@ -259,6 +259,8 @@ template <typename Super>
                                             reflex::meta::access_context::unchecked()))
 struct HasQ_OBJECT_Macro<Super>
 {
+  static_assert(reflex::qt::detail::declarations_seen<Super>);
+
   enum
   {
     Value = 1
@@ -322,7 +324,10 @@ struct FunctionPointer<T ObjectT::*>
 
   enum
   {
-    ArgumentCount             = reflex::qt::detail::check_connectable(^^ObjectT, ^^T) ? 1 : 0,
+    ArgumentCount             = reflex::qt::detail::declarations_seen<ObjectT>
+                                        and reflex::qt::detail::check_connectable(^^ObjectT, ^^T)
+                                    ? 1
+                                    : 0,
     IsPointerToMemberFunction = true
   };
 

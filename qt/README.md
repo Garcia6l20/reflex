@@ -1257,10 +1257,13 @@ type as `methodSignature()` answers it.
   which is enough for the `.qmltypes` and not for the engine.
 - **Computed properties.** A property is a data member. A getter and a setter decorate one
   and do not replace it.
-- **A class that does not name itself.** `struct derived : base` over a published class
-  compiles and keeps `base`'s metaobject, so the properties `derived` declares are
-  invisible, and nothing says so. Write `qt::object<derived, base>` for an object and
-  `qt::gadget<derived, base>` for a gadget.
+- **A class that does not name itself.** `struct derived : base` over a published class keeps
+  `base`'s metaobject, so Qt cannot see a property, a slot or anything else `derived` declares
+  for it. Write `qt::object<derived, base>` for an object and `qt::gadget<derived, base>` for a
+  gadget. Forgetting it is a compile error where reflex.qt meets the real type: `set` and its
+  siblings called on or inside `derived`, `connect` on one of its properties, `qobject_cast`,
+  `QVariant`, `meta_object_of`, the QML exporter, and a class that extends `derived`. Code that
+  only goes through a `base&` reports nothing. A `derived` that declares nothing for Qt is fine.
 - **Disconnecting by naming a target signal or property, and `Qt::UniqueConnection` onto
   one.** Qt compares slots that are member functions only. A unique connection aborts in a
   debug build and connects nothing in a release one. To disconnect, keep the connection:
