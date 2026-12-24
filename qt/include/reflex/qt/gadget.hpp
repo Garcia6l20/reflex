@@ -45,9 +45,9 @@ template <typename Super> class __attribute__((visibility("default"))) gadget
 public:
   static inline const QMetaObject staticMetaObject = detail::gadget_impl<Super>::metaObject();
 
-  template <meta::info Property> auto property(this auto& self)
+  template <detail::property_ref Property> auto property(this auto& self)
   {
-    return detail::read_property<Super, Property>(self);
+    return detail::read_property<Super, Property.value>(self);
   }
 
   /** @brief Reads the property named @p name, including one a base declares.
@@ -114,9 +114,9 @@ public:
     reset_at(self, member);
   }
 
-  template <meta::info Property> void resetProperty(this auto& self)
+  template <detail::property_ref Property> void resetProperty(this auto& self)
   {
-    detail::reset_property<Super, Property>(self);
+    detail::reset_property<Super, Property.value>(self);
   }
 
   /** @brief Resets the property named @p name, one a base declares included. */
@@ -127,9 +127,9 @@ public:
     static_cast<owner&>(self).template resetProperty<p>();
   }
 
-  template <meta::info Property, typename T> void setProperty(this auto& self, T&& value)
+  template <detail::property_ref Property, typename T> void setProperty(this auto& self, T&& value)
   {
-    detail::write_property<Super, Property>(self, std::forward<T>(value));
+    detail::write_property<Super, Property.value>(self, std::forward<T>(value));
   }
 
   /** @brief Writes @p value to the property named @p name, notifying once.
