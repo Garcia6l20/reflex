@@ -24,6 +24,16 @@ const QMetaObject* reading_metaobject()
   return &qt::meta_object_of<reading>();
 }
 
+const QMetaObject* mark_metaobject()
+{
+  return &mark::staticMetaObject;
+}
+
+int place_seen_by_library(QVariant const& boxed)
+{
+  return boxed.value<mark>().place;
+}
+
 QObject* make_counter()
 {
   return new counter;

@@ -833,6 +833,23 @@ TEST_CASE("README: extending a gadget")
   CHECK(large().value == 7);
 }
 
+struct [[= qt::publish]] vec3 : vec2
+{
+  [[= qt::prop{}]] int z = 0;
+};
+
+TEST_CASE("README: a published struct extends the one it derives")
+{
+  const QMetaObject& mo = qt::meta_object_of<vec3>();
+  CHECK(mo.superClass() == &qt::meta_object_of<vec2>());
+
+  vec3 v;
+  CHECK(mo.property(mo.indexOfProperty("y")).writeOnGadget(&v, 4));
+  CHECK(mo.property(mo.indexOfProperty("z")).writeOnGadget(&v, 5));
+  CHECK(v.norm2() == 16);
+  CHECK(v.z == 5);
+}
+
 TEST_CASE("README: adopted gadgets")
 {
   const QMetaObject& mo = qt::meta_object_of<vec2>();

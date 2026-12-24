@@ -14,6 +14,10 @@ QtObject {
 
     property int boxVolume: probe.box.area() * probe.box.depth + probe.box.width
 
+    property int coverSum: probe.cover.area() + probe.cover.width + probe.cover.height
+
+    property int trunkSum: probe.trunk.area() + probe.trunk.depth * 10 + probe.trunk.height
+
     property int following: probe.next(5)
 
     property Probe probe: Probe {
@@ -61,5 +65,10 @@ QtObject {
         holder.twice()
         probe.box.width = 8
         probe.box.depth = 9
+        probe.cover.width = 5
+        probe.cover.height = 6
+        probe.trunk.width = 7
+        probe.trunk.depth = 8
+        probe.trunk.height = 9
     }
 }

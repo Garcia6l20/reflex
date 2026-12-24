@@ -11,6 +11,49 @@
 
 using dso_test::counter;
 
+namespace
+{
+struct [[= qt::publish]] stamped : dso_test::reading
+{
+  [[= qt::prop{}]] int stamp = 2;
+};
+struct gadget_stamped : qt::gadget<gadget_stamped, dso_test::reading>
+{
+  [[= qt::prop{}]] int stamp = 2;
+};
+struct [[= qt::publish]] placed : dso_test::mark
+{
+  [[= qt::prop{}]] int stamp = 2;
+};
+struct gadget_placed : qt::gadget<gadget_placed, dso_test::mark>
+{
+  [[= qt::prop{}]] int stamp = 2;
+};
+
+template <typename T> void check_inherited(const QMetaObject* base, const char* name)
+{
+  const QMetaObject& mo = qt::meta_object_of<T>();
+  CHECK(mo.superClass() == base);
+  CHECK(QMetaType::fromType<T>().metaObject() == &mo);
+  T value;
+  CHECK(mo.property(mo.indexOfProperty(name)).writeOnGadget(&value, 9));
+  CHECK(mo.property(mo.indexOfProperty(name)).readOnGadget(&value).toInt() == 9);
+  CHECK(mo.property(mo.indexOfProperty("stamp")).readOnGadget(&value).toInt() == 2);
+}
+}
+
+TEST_CASE("a published class of a shared library serves as a base in the program")
+{
+  check_inherited<stamped>(dso_test::reading_metaobject(), "level");
+  check_inherited<gadget_stamped>(dso_test::reading_metaobject(), "level");
+  check_inherited<placed>(dso_test::mark_metaobject(), "place");
+  check_inherited<gadget_placed>(dso_test::mark_metaobject(), "place");
+
+  placed p;
+  p.place = 6;
+  CHECK(dso_test::place_seen_by_library(QVariant::fromValue(p)) == 6);
+}
+
 TEST_CASE("an object crosses a shared library boundary and keeps its class")
 {
   const std::unique_ptr<QObject> made{dso_test::make_counter()};

@@ -733,10 +733,39 @@ const QMetaObject& mo = qt::meta_object_of<vec2>();
 published this way. It is read from the definition: asking about a type that is only
 forward-declared answers `false` for the rest of the file.
 
-A struct deriving a published one is not published by it, and with an annotation of its
-own it publishes its own members only. A class deriving `QObject` or a gadget cannot carry
-the annotation, and the error says what to write instead. The error comes when something
-asks about the class, such as `QVariant` or a `REFLEX_QT_MODULE`.
+A struct deriving a published one is not published by it. With an annotation of its own it
+extends that base for Qt as well. The base can also be a `qt::gadget` or a `Q_GADGET`:
+
+```cpp
+struct [[= qt::publish]] vec3 : vec2
+{
+  [[= qt::prop{}]] int z = 0;
+};
+// qt::meta_object_of<vec3>().superClass() == &qt::meta_object_of<vec2>()
+```
+
+What a base does depends on how `vec3` inherits it:
+
+| base | result |
+|---|---|
+| one published class, public | `vec3` inherits its properties and methods in Qt and QML |
+| two published classes, public | compile error, a metaobject has one superclass |
+| public, not published, with a `prop{}` member | compile error, publish it or drop the annotation |
+| private or protected | left out |
+| nothing annotated | left out, and a published class behind it still counts |
+
+The base has to share its address with the struct, as for [a gadget](#extending-a-gadget).
+Over a `qt::gadget` base, `set` and `setProperty<"x">` are the base's and reach its
+properties only. `set` on a member of the struct itself does not compile, or is fatal at run
+time when the base has a writable property of the same type. Derive `qt::gadget<vec3, base>`
+to have both for every property.
+
+`QMetaType::fromType<vec3*>()` has a metaobject when the base is a `qt::gadget` or a
+`Q_GADGET`, the one of `vec3`. Over a published struct, or over nothing, it has none.
+
+A class deriving `QObject` cannot carry the annotation, and the error says what to write
+instead. These errors come when something asks about the class, such as `QVariant` or a
+`REFLEX_QT_MODULE`.
 
 ### A type you do not own
 
@@ -758,8 +787,9 @@ static_assert(qt::adopted<generated>);
 Two rules, and the `static_assert` catches a slip in the second:
 
 - The block sits at global scope. The type can live anywhere, `make_gadget(^^app::vec2)`.
-- It comes before anything asks whether the type is published. A later block is lost without
-  a word, so put it right under the type.
+- It comes before anything asks whether the type is published, and looking at a published
+  struct that derives it asks. A later block is lost without a word, so put it right under
+  the type.
 
 Such a type is published for its metatype, its class name and its public enumerations. A
 property still needs an annotation on the member.

@@ -115,15 +115,6 @@ struct [[= qt::publish]] over_object : inherited_object
   [[= qt::prop{}]] int b = 0;
 };
 
-struct [[= qt::publish]] over_gadget : twin
-{
-  [[= qt::prop{}]] int b = 0;
-};
-
-struct unmarked_over_gadget : twin
-{
-};
-
 struct [[= qt::publish]] over_wrapper : qt::gadget<twin>
 {
 };
@@ -141,6 +132,167 @@ struct signalling
 {
   qtd::signal_decl<signalling, int> beeped{nullptr};
 };
+}
+
+namespace adopt_inherit
+{
+struct [[= qt::publish]] base
+{
+  enum class Fill
+  {
+    Empty,
+    Full
+  };
+
+  [[= qt::prop{}]] int  x    = 1;
+  [[= qt::prop{}]] Fill fill = Fill::Empty;
+
+  [[= qt::resetter<^^x>]] void clear()
+  {
+    x = 0;
+  }
+  [[= qt::listener<^^x>]] void onX()
+  {
+    ++heard;
+  }
+  [[= qt::invocable]] int twice() const
+  {
+    return 2 * x;
+  }
+
+  int heard = 0;
+};
+
+struct [[= qt::publish]] middle : base
+{
+  [[= qt::prop{}]] int y = 2;
+};
+struct [[= qt::publish]] top : middle
+{
+  [[= qt::prop{}]] int z = 3;
+};
+
+struct shape : qt::gadget<shape>
+{
+  [[= qt::prop{}]] int x = 1;
+};
+struct [[= qt::publish]] over_gadget : shape
+{
+  [[= qt::prop{}]] int radius = 2;
+};
+struct over_over_gadget : qt::gadget<over_over_gadget, over_gadget>
+{
+  [[= qt::prop{}]] int z = 3;
+};
+
+template <typename T> struct [[= qt::publish]] cell : shape
+{
+  [[= qt::prop{}]] T held{};
+};
+
+struct made_base
+{
+  [[= qt::prop{}]] int x = 1;
+};
+struct made : made_base
+{
+  [[= qt::prop{}]] int own = 2;
+};
+
+struct unannotated : base
+{};
+struct [[= qt::publish]] over_unannotated : unannotated
+{
+  [[= qt::prop{}]] int own = 2;
+};
+
+struct nothing
+{
+  int payload = 5;
+};
+struct [[= qt::publish]] over_nothing : nothing
+{
+  [[= qt::prop{}]] int own = 2;
+};
+struct [[= qt::publish]] beside_nothing : base, nothing
+{
+  [[= qt::prop{}]] int own = 2;
+};
+
+struct [[= qt::publish]] over_private_struct : private base
+{
+  [[= qt::prop{}]] int own = 2;
+};
+struct [[= qt::publish]] over_private_gadget : private shape
+{
+  [[= qt::prop{}]] int own = 2;
+};
+struct [[= qt::publish]] over_protected_gadget : protected shape
+{
+  [[= qt::prop{}]] int own = 2;
+};
+struct [[= qt::publish]] one_private : base, private shape
+{
+  [[= qt::prop{}]] int own = 2;
+};
+
+struct [[= qt::publish]] polymorphic
+{
+  virtual ~polymorphic() = default;
+
+  [[= qt::prop{}]] int x = 1;
+};
+struct [[= qt::publish]] over_polymorphic : polymorphic
+{
+  [[= qt::prop{}]] int own = 2;
+
+  virtual int area() const
+  {
+    return own;
+  }
+};
+
+namespace bad
+{
+struct [[= qt::publish]] two : base, shape
+{};
+struct [[= qt::publish]] two_below : unannotated, shape
+{};
+struct unpublished
+{
+  [[= qt::prop{}]] int lost = 0;
+};
+struct [[= qt::publish]] over_unpublished : unpublished
+{};
+struct hides : unpublished
+{};
+struct [[= qt::publish]] over_hidden : hides
+{};
+struct unpublished_over_base : base
+{
+  [[= qt::prop{}]] int lost = 0;
+};
+struct [[= qt::publish]] over_unpublished_over_base : unpublished_over_base
+{};
+
+struct [[= qt::publish]] with_virtual final : base
+{
+  virtual int area() const
+  {
+    return 0;
+  }
+};
+struct [[= qt::publish]] virtual_base : virtual base
+{};
+struct [[= qt::publish]] second : nothing, base
+{};
+}
+}
+
+consteval
+{
+  qt::make_gadget(^^adopt_inherit::made_base);
+  qt::make_gadget(^^adopt_inherit::made);
 }
 
 consteval
@@ -268,12 +420,8 @@ TEST_CASE("the annotation on a class a base already decides for is rejected")
         "derive reflex::qt::object<adopt_test::over_object, adopt_test::inherited_object> instead",
         qtd::published_enums<over_object>());
     REFLEX_CONSTEVAL_THROWS_WITH(
-        "adopt_test::over_gadget derives the gadget adopt_test::twin, which qt::publish cannot "
-        "publish it over; derive reflex::qt::gadget<adopt_test::over_gadget, adopt_test::twin> "
-        "instead",
-        qtd::is_annotated_gadget(^^over_gadget));
-    REFLEX_CONSTEVAL_THROWS_WITH(
-        "derive reflex::qt::gadget<adopt_test::over_wrapper, adopt_test::twin> instead",
+        "adopt_test::over_wrapper derives reflex::qt::gadget<adopt_test::twin>, which holds no "
+        "member of adopt_test::twin; derive adopt_test::twin instead",
         qtd::is_annotated_gadget(^^over_wrapper));
     REFLEX_CONSTEVAL_THROWS_WITH(
         "derive reflex::qt::object<adopt_test::over_object_wrapper, "
@@ -379,8 +527,8 @@ TEST_CASE("adopting something that is already a reflex.qt class is rejected")
   {
     REFLEX_CONSTEVAL_THROWS_WITH("is published already; drop make_gadget",
                                  qt::make_gadget(^^twin));
-    REFLEX_CONSTEVAL_THROWS_WITH("derives the gadget adopt_test::twin, which make_gadget cannot",
-                                 qt::make_gadget(^^unmarked_over_gadget));
+    REFLEX_CONSTEVAL_THROWS_WITH("which make_gadget cannot publish it over",
+                                 qt::make_gadget(^^over_qobject));
     REFLEX_CONSTEVAL_THROWS_WITH("is not a complete class type", qt::make_gadget(^^int));
   }
 }
@@ -402,4 +550,148 @@ TEST_CASE("describe reads an adopted struct the way it reads a gadget")
   CHECK(text.contains("property    x : int"));
   CHECK(text.contains("method      norm2()"));
   CHECK(text.contains("slot        scale(int)"));
+}
+
+namespace
+{
+template <typename T, typename Base> void check_linked()
+{
+  const QMetaObject& mo = qt::meta_object_of<T>();
+  CHECK(mo.superClass() == &qt::meta_object_of<Base>());
+  CHECK(mo.propertyOffset() == qt::meta_object_of<Base>().propertyCount());
+
+  const QMetaType type = QMetaType::fromType<T>();
+  CHECK(type.metaObject() == &mo);
+  CHECK(type.flags().testFlag(QMetaType::IsGadget));
+  CHECK(QVariant::fromValue(T{}).metaType().metaObject() == &mo);
+}
+
+template <typename T> void check_unlinked()
+{
+  const QMetaObject& mo = qt::meta_object_of<T>();
+  CHECK(mo.superClass() == nullptr);
+  CHECK(mo.propertyCount() == 1);
+  CHECK(QMetaType::fromType<T>().metaObject() == &mo);
+
+  T value;
+  CHECK(mo.property(0).writeOnGadget(&value, 8));
+  CHECK(value.own == 8);
+}
+}
+
+TEST_CASE("a published struct extends the published struct it inherits")
+{
+  using namespace adopt_inherit;
+  check_linked<middle, base>();
+  check_linked<top, middle>();
+  static_assert(sizeof(top) == sizeof(base) + 2 * sizeof(int));
+  static_assert(std::is_aggregate_v<top>);
+
+  const QMetaObject& mo = qt::meta_object_of<top>();
+  CHECK(mo.indexOfProperty("x") == 0);
+  CHECK(mo.indexOfProperty("y") == 2);
+  CHECK(mo.indexOfProperty("z") == 3);
+  CHECK(mo.inherits(&qt::meta_object_of<base>()));
+
+  top        t;
+  const auto x = mo.property(0);
+  CHECK(x.writeOnGadget(&t, 11));
+  CHECK(t.x == 11);
+  CHECK(t.heard == 1);
+  CHECK(x.readOnGadget(&t).toInt() == 11);
+  CHECK(mo.property(1).isEnumType());
+  CHECK(mo.property(1).writeOnGadget(&t, "Full"));
+  CHECK(t.fill == base::Fill::Full);
+  CHECK(mo.property(3).writeOnGadget(&t, 13));
+  CHECK(t.z == 13);
+
+  int result = 0;
+  CHECK(mo.method(mo.indexOfMethod("twice()")).invokeOnGadget(&t, qReturnArg(result)));
+  CHECK(result == 22);
+  CHECK(x.resetOnGadget(&t));
+  CHECK(t.x == 0);
+
+  t.y              = 6;
+  const QVariant v = QVariant::fromValue(t);
+  REQUIRE(v.canConvert<middle>());
+  CHECK(v.value<middle>().y == 6);
+  CHECK(v.value<base>().fill == base::Fill::Full);
+
+  CHECK(QMetaType::fromType<top*>().metaObject() == nullptr);
+}
+
+TEST_CASE("a published struct extends a gadget, and Qt sees the struct")
+{
+  using namespace adopt_inherit;
+  check_linked<over_gadget, shape>();
+  check_linked<over_over_gadget, over_gadget>();
+  check_linked<cell<int>, shape>();
+
+  const QMetaObject& mo = qt::meta_object_of<over_gadget>();
+  CHECK(QMetaType::fromType<over_gadget*>().metaObject() == &mo);
+  CHECK(QMetaType::fromType<over_gadget const*>().metaObject() == &mo);
+  CHECK(std::string{QMetaType::fromType<over_gadget*>().name()} == "adopt_inherit::over_gadget*");
+  CHECK(QMetaType::fromType<shape*>().metaObject() == &shape::staticMetaObject);
+
+  over_gadget o;
+  CHECK(mo.property(0).writeOnGadget(&o, 4));
+  CHECK(mo.property(1).writeOnGadget(&o, 5));
+  CHECK(o.x == 4);
+  CHECK(o.radius == 5);
+  o.set(o.x, 6);
+  CHECK(mo.property(0).readOnGadget(&o).toInt() == 6);
+}
+
+TEST_CASE("make_gadget links a base the way the annotation does")
+{
+  check_linked<adopt_inherit::made, adopt_inherit::made_base>();
+}
+
+TEST_CASE("a base Qt has nothing to learn from is looked through or left out")
+{
+  using namespace adopt_inherit;
+  check_linked<over_unannotated, base>();
+  check_linked<beside_nothing, base>();
+  check_linked<one_private, base>();
+  check_linked<over_polymorphic, polymorphic>();
+  check_unlinked<over_nothing>();
+  check_unlinked<over_private_struct>();
+  check_unlinked<over_private_gadget>();
+  check_unlinked<over_protected_gadget>();
+
+  over_polymorphic p;
+  CHECK(qt::meta_object_of<over_polymorphic>().property(0).readOnGadget(&p).toInt() == 1);
+}
+
+TEST_CASE("a published struct that cannot extend its base is rejected by name")
+{
+  using namespace adopt_inherit;
+  consteval
+  {
+    REFLEX_CONSTEVAL_THROWS_WITH(
+        "adopt_inherit::bad::two inherits both adopt_inherit::base and adopt_inherit::shape, and a "
+        "metaobject has one superclass",
+        qtd::is_annotated_gadget(^^bad::two));
+    REFLEX_CONSTEVAL_THROWS_WITH("inherits both adopt_inherit::base and adopt_inherit::shape",
+                                 qtd::is_annotated_gadget(^^bad::two_below));
+    REFLEX_CONSTEVAL_THROWS_WITH(
+        "adopt_inherit::bad::over_unpublished inherits adopt_inherit::bad::unpublished, which "
+        "declares properties and is not published; derive adopt_inherit::bad::unpublished from "
+        "reflex::qt::gadget<adopt_inherit::bad::unpublished>, or annotate it with qt::publish, or "
+        "drop its annotations",
+        qtd::is_annotated_gadget(^^bad::over_unpublished));
+    REFLEX_CONSTEVAL_THROWS_WITH(
+        "over_hidden inherits adopt_inherit::bad::unpublished, which declares properties",
+        qtd::is_annotated_gadget(^^bad::over_hidden));
+    REFLEX_CONSTEVAL_THROWS_WITH(
+        "from reflex::qt::gadget<adopt_inherit::bad::unpublished_over_base, adopt_inherit::base>",
+        qtd::is_annotated_gadget(^^bad::over_unpublished_over_base));
+    REFLEX_CONSTEVAL_THROWS_WITH(
+        "bad::with_virtual does not start with its base adopt_inherit::base",
+        qtd::published_signals<bad::with_virtual>());
+    REFLEX_CONSTEVAL_THROWS_WITH("does not start with its base",
+                                 qtd::published_signals<bad::virtual_base>());
+    REFLEX_CONSTEVAL_THROWS_WITH("does not start with its base",
+                                 qtd::published_signals<bad::second>());
+  }
 }

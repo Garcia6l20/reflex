@@ -270,6 +270,18 @@ struct [[= mocqt::qml{.name = "crate"}]] twin_crate : mocqt::gadget<twin_crate, 
   [[= mocqt::prop{}]] int depth = 0;
 };
 
+/** @brief a published struct extending another, matching `mirror_lid` */
+struct [[= mocqt::publish]] [[= mocqt::qml{.name = "lid"}]] twin_lid : twin_published
+{
+  [[= mocqt::prop{}]] int height = 0;
+};
+
+/** @brief a published struct extending a gadget, matching `mirror_sheet` */
+struct [[= mocqt::publish]] [[= mocqt::qml{.name = "sheet"}]] twin_sheet : twin_gadget
+{
+  [[= mocqt::prop{}]] int height = 0;
+};
+
 /** @brief a struct over a gadget declaring nothing for Qt, matching `mirror_bare` */
 struct twin_bare : twin_gadget
 {

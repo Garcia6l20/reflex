@@ -43,6 +43,15 @@ concept qml_singleton_class = qml_class<Super> and qml_spec_of(^^Super).singleto
 template <typename Super>
 concept qml_uncreatable_class =
     qml_class<Super> and not(*qml_spec_of(^^Super).uncreatable).empty();
+
+/** @brief what QML's `StaticMetaObject` answers for an adopted @p Super */
+template <typename Super> struct adopted_static_meta_object
+{
+  static const QMetaObject* staticMetaObject()
+  {
+    return &adopted_meta_object<Super>;
+  }
+};
 }
 
 QT_BEGIN_NAMESPACE
@@ -65,17 +74,25 @@ struct QmlUncreatable<Super>
 /** @brief hands QML the metaobject an adopted type keeps outside itself
  *
  * Qt's own specialization is keyed on `decltype(T::staticMetaObject)`, which an
- * adopted type does not declare, so it never matches one and the two are never
- * both candidates.
+ * adopted type does not declare. One that inherits it from a base matches both,
+ * and goes to the next specialization.
+ */
+template <typename Super>
+  requires(reflex::qt::adopted<Super> and not requires { Super::staticMetaObject; })
+struct StaticMetaObject<Super, void> : reflex::qt::detail::adopted_static_meta_object<Super>
+{
+};
+
+/** @brief the same for an adopted type over a reflex.qt or a moc gadget
+ *
+ * It repeats the argument of Qt's own specialization, which names the base's
+ * metaobject, so the constraint alone makes it win.
  */
 template <typename Super>
   requires reflex::qt::adopted<Super>
-struct StaticMetaObject<Super, void>
+struct StaticMetaObject<Super, std::void_t<decltype(Super::staticMetaObject)>>
+    : reflex::qt::detail::adopted_static_meta_object<Super>
 {
-  static const QMetaObject* staticMetaObject()
-  {
-    return &reflex::qt::adopted_meta_object<Super>;
-  }
 };
 }
 QT_END_NAMESPACE

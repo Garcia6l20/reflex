@@ -217,7 +217,7 @@ template <typename T> auto describe() -> class_meta
   else
   {
     described.gadget = true;
-    if constexpr(constexpr auto base = qt::detail::gadget_base_of(^^T); base != meta::null)
+    if constexpr(constexpr auto base = qt::detail::extended_base_of(^^T); base != meta::null)
     {
       constexpr auto base_text = std::define_static_string(qt::detail::spelled_type_name(base));
 
