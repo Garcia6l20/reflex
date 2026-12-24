@@ -76,6 +76,30 @@ struct doomed : qt::object<doomed>
   static inline int deleted = 0;
 };
 
+struct forwarding : qt::object<forwarding>
+{
+  [[= qt::prop{}]] int inner = 1;
+
+  [[= qt::prop{}]] int outer = 1;
+  [[= qt::setter<^^outer>]] void setOuter(int value)
+  {
+    outer = value;
+    set(inner, value);
+  }
+  [[= qt::resetter<^^outer>]] void resetOuter()
+  {
+    outer = 0;
+    set(inner, 0);
+  }
+
+  [[= qt::prop{}]] QStringView view;
+  [[= qt::setter<^^view>]] void setView(QStringView value)
+  {
+    view = value;
+    set(inner, int(value.size()));
+  }
+};
+
 struct sensor : qt::gadget<sensor>
 {
   [[= qt::prop{.write = false}]] int value = 1;
@@ -228,6 +252,38 @@ TEST_CASE("a listener deleting the object stops the notification")
   object->QObject::setProperty("level", 4);
   CHECK(announced::doomed::deleted == 4);
   CHECK(seen == 0);
+}
+
+TEST_CASE("a slot deleting the object inside a setter or a resetter ends the write")
+{
+  int  inner = 0;
+  int  outer = 0;
+  auto make  = [&]
+  {
+    auto* const object = new announced::forwarding;
+    QObject::connect(object,
+                     &announced::forwarding::inner,
+                     [&, object](int)
+                     {
+                       ++inner;
+                       delete object;
+                     });
+    QObject::connect(object, &announced::forwarding::outer, [&](int) { ++outer; });
+    QObject::connect(
+        object, &announced::forwarding::propertyChanged<"view">, [&](QStringView) { ++outer; });
+    return object;
+  };
+
+  auto* object = make();
+  object->set(object->outer, 5);
+  object = make();
+  object->reset(object->outer);
+  object = make();
+  object->setProperty<"view">(QStringView{u"text"});
+  object = make();
+  object->QObject::setProperty("outer", 6);
+  CHECK(inner == 4);
+  CHECK(outer == 0);
 }
 
 TEST_CASE("a setter announcing its own property announces it twice")

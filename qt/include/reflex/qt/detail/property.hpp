@@ -2023,6 +2023,32 @@ template <typename Super, meta::info Property> void emit_notifier(auto& self)
   }
 }
 
+/** @brief what @ref watch answers for a gadget, which nothing deletes through Qt */
+struct always_alive
+{
+  constexpr explicit operator bool() const noexcept
+  {
+    return true;
+  }
+};
+
+/** @brief a guard that is false once @p self, an object, is deleted
+ *
+ * Whatever runs a listener, a slot or an accessor may come back to an object
+ * that is gone.
+ */
+template <typename Super> auto watch(auto& self)
+{
+  if constexpr(meta::is_subclass_of(^^Super, ^^qt::object, meta::access_context::unchecked()))
+  {
+    return QPointer<QObject>{&self};
+  }
+  else
+  {
+    return always_alive{};
+  }
+}
+
 /** @brief Runs the listener of @p Property, then emits its notify signal.
  *
  * The listener may delete the object, and nothing is emitted then.
@@ -2032,9 +2058,9 @@ template <typename Super, meta::info Property> void notify_change(auto& self)
   if constexpr(accessor_for<^^listener_t>(^^Super, Property) != meta::null
                and emits_for(^^Super, Property))
   {
-    const QPointer<QObject> alive{&self};
+    const auto alive = watch<Super>(self);
     run_listener<Super, Property>(self);
-    if(not alive.isNull())
+    if(alive)
     {
       emit_notifier<Super, Property>(self);
     }
@@ -2094,7 +2120,8 @@ constexpr bool is_view = std::ranges::view<T> or std::same_as<T, QStringView>
 /** @brief Runs @p change, a member function of @p Super's, and notifies what it did to @p Property.
  *
  * The property is read before and after. Without a listener or a notify signal
- * there is nobody to tell and nothing is read.
+ * there is nobody to tell and nothing is read. Nor is there when @p change sets
+ * another property and a slot of that one deletes the object.
  */
 template <typename Super, meta::info Property> void notify_after(auto& self, auto&& change)
 {
@@ -2108,16 +2135,21 @@ template <typename Super, meta::info Property> void notify_after(auto& self, aut
                     and property_spec_of(Property).read)
   {
     const property_type before = read_property<Super, Property>(self);
+    const auto          alive  = watch<Super>(self);
     change();
-    if(not(before == read_property<Super, Property>(self)))
+    if(alive and not(before == read_property<Super, Property>(self)))
     {
       notify_change<Super, Property>(self);
     }
   }
   else
   {
+    const auto alive = watch<Super>(self);
     change();
-    notify_change<Super, Property>(self);
+    if(alive)
+    {
+      notify_change<Super, Property>(self);
+    }
   }
 }
 
