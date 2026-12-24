@@ -256,25 +256,37 @@ consteval bool validate_gadget_base(meta::info Super)
     return true;
   }
   const std::string super_name{display_string_of(Super)};
-  const std::string base_name{display_string_of(base)};
+  const auto        named = extendable_class_of(base);
+  const std::string base_name{display_string_of(named)};
   REFLEX_META_CHECK(not meta::is_subclass_of(base, ^^QObject, ctx) and base != ^^QObject,
                     "the gadget " + super_name + " extends the QObject class " + base_name
                         + "; derive reflex::qt::object<" + super_name + ", " + base_name
                         + "> instead",
                     Super);
-  REFLEX_META_CHECK(names_itself(base)
-                        or meta::member_named(base, "staticMetaObject", ctx) != meta::null,
-                    "the gadget " + super_name + " extends " + base_name
-                        + ", which is not published; derive " + base_name
-                        + " from reflex::qt::gadget<" + base_name
-                        + ">, or annotate it with qt::publish",
+  REFLEX_META_CHECK(not is_reflex_base(base),
+                    "the gadget " + super_name + " extends reflex::qt::gadget<" + base_name
+                        + ">, which holds no member of " + base_name
+                        + "; derive reflex::qt::gadget<" + super_name
+                        + (named == dealias(Super) ? "" : ", " + base_name) + "> instead",
                     Super);
-  REFLEX_META_CHECK(starts_with(Super, base),
-                    "the gadget " + super_name + " does not start with its base " + base_name
-                        + ", and Qt would read the properties of " + base_name
+  const auto owner = metaobject_owner_of(base);
+  if(owner == meta::null)
+  {
+    const auto declarer = unpublished_declarer_of(base);
+    const auto lost     = declarer == meta::null ? base : declarer;
+    REFLEX_META_ERROR("the gadget " + super_name + " extends " + base_name
+                          + (lost == base ? std::string{", which"}
+                                          : ", whose base " + std::string{display_string_of(lost)})
+                          + " is not published; " + publishing_advice(lost),
+                      Super);
+  }
+  const std::string owner_name{display_string_of(owner)};
+  REFLEX_META_CHECK(starts_with(Super, owner),
+                    "the gadget " + super_name + " does not start with its base " + owner_name
+                        + ", and Qt would read the properties of " + owner_name
                         + " at the wrong address; drop the virtual base, put " + base_name
                         + " first, or move a virtual function of " + super_name + " to "
-                        + base_name,
+                        + owner_name,
                     Super);
   return true;
 }
@@ -298,6 +310,36 @@ consteval bool check_method_return(meta::info Member)
   return true;
 }
 
+/** @brief @p members, once each of them can be spliced through `reflex::qt::access<Super>` */
+template <typename Super>
+consteval auto reachable(std::span<const meta::info> members) -> std::span<const meta::info>
+{
+  for(auto m : members)
+  {
+    qt::access<Super>::require_reachable(m);
+  }
+  return members;
+}
+
+/** @brief the signals @p Super publishes, none for a gadget
+ *
+ * @throws std::meta::exception when the gadget @p Super declares a member only a
+ *         `QObject` can carry, or cannot extend its base.
+ */
+template <typename Super> consteval auto published_signals() -> std::span<const meta::info>
+{
+  constexpr auto ctx = meta::access_context::unchecked();
+  if(not meta::is_subclass_of(^^Super, ^^qt::object, ctx))
+  {
+    validate_gadget_members(^^Super);
+    validate_gadget_base(^^Super);
+    return {};
+  }
+  return reachable<Super>(
+      define_static_array(meta::nonstatic_data_members_of(^^Super, ctx)
+                          | std::views::filter([](meta::info m) { return is_signal(m); })));
+}
+
 /** @brief the string table and the `QMetaObject` data blob of @p Super
  *
  * @p Tag is the per-class unique type moc calls `qt_meta_tag_*_t`; it selects
@@ -308,39 +350,14 @@ template <typename Tag, typename Super> struct meta_strings
   static constexpr bool is_object =
       meta::is_subclass_of(^^Super, ^^qt::object, meta::access_context::unchecked());
 
-  static consteval auto reachable(std::span<const meta::info> members) -> std::span<const meta::info>
-  {
-    for(auto m : members)
-    {
-      qt::access<Super>::require_reachable(m);
-    }
-    return members;
-  }
+  static constexpr auto signal_members = published_signals<Super>();
 
-  static constexpr auto signal_members = [] consteval
-  {
-    if constexpr(is_object)
-    {
-      return reachable(define_static_array(
-          meta::nonstatic_data_members_of(^^Super, meta::access_context::unchecked())
-          | std::views::filter([](meta::info m) {
-              return is_signal(m);
-            })));
-    }
-    else
-    {
-      validate_gadget_members(^^Super);
-      validate_gadget_base(^^Super);
-      return std::span<const meta::info>{};
-    }
-  }();
-
-  static constexpr auto slot_members = reachable(
+  static constexpr auto slot_members = reachable<Super>(
       define_static_array(meta::member_functions_annotated_with(^^Super,
                                                                 ^^qt::slot_t,
                                                                 meta::access_context::unchecked())));
 
-  static constexpr auto invocables = reachable(
+  static constexpr auto invocables = reachable<Super>(
       define_static_array(meta::member_functions_annotated_with(^^Super,
                                                                 ^^qt::invocable_t,
                                                                 meta::access_context::unchecked())));
@@ -349,7 +366,7 @@ template <typename Tag, typename Super> struct meta_strings
   {
     static_assert(valid_properties<Super>);
     const auto list     = properties_of(^^Super);
-    const auto declared = reachable({list.first, list.count});
+    const auto declared = reachable<Super>({list.first, list.count});
     for(auto p : declared)
     {
       for(auto a : {accessor_for<^^qt::getter_t>(^^Super, p),

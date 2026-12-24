@@ -45,6 +45,11 @@ struct ball : qt::gadget<ball, circle>
 struct [[= qt::publish]] plain
 {
   [[= qt::prop{}]] int x = 5;
+
+  [[= qt::resetter<^^x>]] void clear()
+  {
+    x = -1;
+  }
 };
 
 struct over_plain : qt::gadget<over_plain, plain>
@@ -124,6 +129,41 @@ struct virtual_circle : qt::gadget<virtual_circle, virtual_shape>
   [[= qt::prop{}]] int radius = 2;
 };
 
+struct virtual_built : qt::gadget<virtual_built>
+{
+  explicit virtual_built(int value) : side(value)
+  {}
+  virtual ~virtual_built() = default;
+
+  [[= qt::prop{}]] int side;
+};
+
+struct virtual_rebuilt : qt::gadget<virtual_rebuilt, virtual_built>
+{
+  virtual_rebuilt() : gadget{virtual_built(7)}
+  {}
+  explicit virtual_rebuilt(int value) : gadget{value}
+  {}
+
+  [[= qt::prop{}]] int extra = 1;
+};
+
+/** @brief declares nothing for Qt, so @ref shape speaks for it */
+struct unannotated : shape
+{
+  int hidden = 9;
+};
+struct unannotated_twice : unannotated
+{};
+struct over_unannotated : qt::gadget<over_unannotated, unannotated_twice>
+{
+  [[= qt::prop{}]] int own = 4;
+};
+struct over_const : qt::gadget<over_const, const shape>
+{
+  [[= qt::prop{}]] int own = 4;
+};
+
 struct level_one : qt::object<level_one>
 {
   [[= qt::prop{}]] int a = 0;
@@ -159,8 +199,58 @@ struct over_unpublished : qt::gadget<over_unpublished, unpublished>
 {};
 
 struct unnamed : shape
-{};
+{
+  [[= qt::prop{}]] int lost = 0;
+};
 struct over_unnamed : qt::gadget<over_unnamed, unnamed>
+{};
+struct under_unnamed : unnamed
+{};
+struct over_under_unnamed : qt::gadget<over_under_unnamed, under_unnamed>
+{};
+struct unnamed_named : qt::gadget<unnamed_named, shape>
+{
+  [[= qt::prop{}]] int lost = 0;
+};
+struct over_unnamed_named : qt::gadget<over_unnamed_named, unnamed_named>
+{};
+
+struct with_slot : shape
+{
+  [[= qt::slot]] void run()
+  {}
+};
+struct over_slot : qt::gadget<over_slot, with_slot>
+{};
+struct [[= qt::classinfo{"k", "v"}]] with_info : shape
+{};
+struct over_info : qt::gadget<over_info, with_info>
+{};
+struct with_signal : shape
+{
+  qtd::signal_decl<with_signal, int> beeped{nullptr};
+};
+struct over_signal : qt::gadget<over_signal, with_signal>
+{};
+
+struct two_published : shape, plain
+{};
+struct over_two : qt::gadget<over_two, two_published>
+{};
+struct hides_base : private shape
+{};
+struct over_hidden : qt::gadget<over_hidden, hides_base>
+{};
+
+struct wrapped : qt::gadget<wrapped, qt::gadget<shape>>
+{};
+struct wrapped_self : qt::gadget<wrapped_self, qt::gadget<wrapped_self>>
+{};
+struct wrapped_object : qt::gadget<wrapped_object, qt::object<level_one>>
+{};
+struct only_wraps : qt::gadget<shape>
+{};
+struct over_wrapper : qt::gadget<over_wrapper, only_wraps>
 {};
 
 struct over_object : qt::gadget<over_object, level_one>
@@ -183,6 +273,12 @@ struct extra
 struct with_virtual_base : qt::gadget<with_virtual_base, shape>, virtual extra
 {};
 struct through_virtual : virtual qt::gadget<through_virtual, shape>
+{};
+struct only_virtual : qt::gadget<only_virtual>
+{
+  virtual ~only_virtual() = default;
+};
+struct virtual_at_zero : virtual qt::gadget<virtual_at_zero, only_virtual>
 {};
 struct second_base : extra, qt::gadget<second_base, shape>
 {};
@@ -288,6 +384,8 @@ TEST_CASE("a published struct serves as the base of a gadget")
   o.setProperty<"x">(51);
   CHECK(o.property<"x">() == 51);
   CHECK(mo.property(0).readOnGadget(&o).toInt() == 51);
+  o.resetProperty<"x">();
+  CHECK(o.x == -1);
   CHECK(QMetaType::fromType<over_plain>().metaObject() == &mo);
   CHECK(QMetaType::fromType<over_plain*>().metaObject() == &mo);
 }
@@ -297,6 +395,47 @@ TEST_CASE("a base without a default constructor is built by the derived one")
   const rebuilt r;
   CHECK(r.side == 7);
   CHECK(rebuilt::staticMetaObject.property(0).readOnGadget(&r).toInt() == 7);
+}
+
+TEST_CASE("a base with a virtual function and no default constructor is built the same way")
+{
+  virtual_rebuilt r;
+  CHECK(r.side == 7);
+  CHECK(virtual_rebuilt(8).side == 8);
+  CHECK(virtual_rebuilt::staticMetaObject.superClass() == &virtual_built::staticMetaObject);
+  CHECK(virtual_rebuilt::staticMetaObject.property(0).readOnGadget(&r).toInt() == 7);
+
+  r.set(r.side, 9);
+  r.set(r.extra, 10);
+  r.setProperty<"side">(r.property<"side">() + 1);
+  CHECK(r.side == 10);
+  CHECK(r.extra == 10);
+  CHECK(QMetaType::fromType<virtual_rebuilt>().metaObject() == &virtual_rebuilt::staticMetaObject);
+  CHECK(QMetaType::fromType<virtual_rebuilt*>().metaObject() == &virtual_rebuilt::staticMetaObject);
+  CHECK(QVariant::fromValue(r).value<virtual_rebuilt>().extra == 10);
+  static_assert(sizeof(virtual_rebuilt) == sizeof(void*) + 2 * sizeof(int));
+}
+
+TEST_CASE("a base declaring nothing for Qt passes on the metaobject it inherits")
+{
+  const QMetaObject& mo = over_unannotated::staticMetaObject;
+  CHECK(mo.superClass() == &shape::staticMetaObject);
+  CHECK(mo.propertyOffset() == 2);
+
+  over_unannotated o;
+  o.set(o.x, 6);
+  o.setProperty<"x">(o.property<"x">() + 1);
+  CHECK(mo.property(0).readOnGadget(&o).toInt() == 7);
+  CHECK(mo.property(2).readOnGadget(&o).toInt() == 4);
+  CHECK(o.hidden == 9);
+}
+
+TEST_CASE("a const on the base is ignored")
+{
+  CHECK(over_const::staticMetaObject.superClass() == &shape::staticMetaObject);
+  over_const o;
+  o.set(o.x, 6);
+  CHECK(over_const::staticMetaObject.property(0).readOnGadget(&o).toInt() == 6);
 }
 
 TEST_CASE("a class template extends a gadget and is extended")
@@ -359,8 +498,47 @@ TEST_CASE("a gadget that cannot extend its base is rejected by name")
         "gadget_inherit::bad::unpublished from "
         "reflex::qt::gadget<gadget_inherit::bad::unpublished>, or annotate it with qt::publish",
         qtd::validate_gadget_base(^^bad::over_unpublished));
-    REFLEX_CONSTEVAL_THROWS_WITH("extends gadget_inherit::bad::unnamed, which is not published",
-                                 qtd::validate_gadget_base(^^bad::over_unnamed));
+    REFLEX_CONSTEVAL_THROWS_WITH(
+        "extends gadget_inherit::bad::unnamed, which is not published; derive "
+        "gadget_inherit::bad::unnamed from "
+        "reflex::qt::gadget<gadget_inherit::bad::unnamed, gadget_inherit::shape>",
+        qtd::validate_gadget_base(^^bad::over_unnamed));
+    REFLEX_CONSTEVAL_THROWS_WITH(
+        "extends gadget_inherit::bad::under_unnamed, whose base gadget_inherit::bad::unnamed is "
+        "not published; derive gadget_inherit::bad::unnamed from "
+        "reflex::qt::gadget<gadget_inherit::bad::unnamed, gadget_inherit::shape>",
+        qtd::validate_gadget_base(^^bad::over_under_unnamed));
+    REFLEX_CONSTEVAL_NOTHROW(qtd::validate_gadget_base(^^bad::over_unnamed_named));
+    REFLEX_CONSTEVAL_THROWS_WITH("extends gadget_inherit::bad::with_slot, which is not published",
+                                 qtd::validate_gadget_base(^^bad::over_slot));
+    REFLEX_CONSTEVAL_THROWS_WITH("extends gadget_inherit::bad::with_info, which is not published",
+                                 qtd::validate_gadget_base(^^bad::over_info));
+    REFLEX_CONSTEVAL_THROWS_WITH("extends gadget_inherit::bad::with_signal, which is not published",
+                                 qtd::validate_gadget_base(^^bad::over_signal));
+    REFLEX_CONSTEVAL_THROWS_WITH(
+        "gadget_inherit::bad::two_published inherits both gadget_inherit::shape and "
+        "gadget_inherit::plain, and a metaobject has one superclass; keep one of them",
+        qtd::validate_gadget_base(^^bad::over_two));
+    REFLEX_CONSTEVAL_THROWS_WITH(
+        "derive gadget_inherit::bad::hides_base from "
+        "reflex::qt::gadget<gadget_inherit::bad::hides_base, gadget_inherit::shape>",
+        qtd::validate_gadget_base(^^bad::over_hidden));
+    REFLEX_CONSTEVAL_THROWS_WITH(
+        "extends reflex::qt::gadget<gadget_inherit::shape>, which holds no member of "
+        "gadget_inherit::shape; derive reflex::qt::gadget<gadget_inherit::bad::wrapped, "
+        "gadget_inherit::shape> instead",
+        qtd::validate_gadget_base(^^bad::wrapped));
+    REFLEX_CONSTEVAL_THROWS_WITH(
+        "derive reflex::qt::gadget<gadget_inherit::bad::wrapped_self> instead",
+        qtd::validate_gadget_base(^^bad::wrapped_self));
+    REFLEX_CONSTEVAL_THROWS_WITH(
+        "derive reflex::qt::object<gadget_inherit::bad::wrapped_object, "
+        "gadget_inherit::level_one> instead",
+        qtd::validate_gadget_base(^^bad::wrapped_object));
+    REFLEX_CONSTEVAL_THROWS_WITH(
+        "derive gadget_inherit::bad::only_wraps from "
+        "reflex::qt::gadget<gadget_inherit::bad::only_wraps, gadget_inherit::shape>",
+        qtd::validate_gadget_base(^^bad::over_wrapper));
     REFLEX_CONSTEVAL_THROWS_WITH(
         "extends the QObject class gadget_inherit::level_one; derive "
         "reflex::qt::object<gadget_inherit::bad::over_object, gadget_inherit::level_one> instead",
@@ -377,5 +555,29 @@ TEST_CASE("a gadget that cannot extend its base is rejected by name")
                                  qtd::validate_gadget_base(^^bad::through_virtual));
     REFLEX_CONSTEVAL_THROWS_WITH("does not start with its base",
                                  qtd::validate_gadget_base(^^bad::second_base));
+    REFLEX_CONSTEVAL_THROWS_WITH("does not start with its base",
+                                 qtd::validate_gadget_base(^^bad::virtual_at_zero));
+  }
+}
+
+TEST_CASE("building the tables of a gadget checks its base")
+{
+  consteval
+  {
+    REFLEX_CONSTEVAL_NOTHROW(qtd::published_signals<ball>());
+    REFLEX_CONSTEVAL_THROWS_WITH("does not start with its base",
+                                 qtd::published_signals<bad::with_virtual>());
+  }
+}
+
+TEST_CASE("the reflection of an inherited property is refused in favor of its name")
+{
+  consteval
+  {
+    REFLEX_CONSTEVAL_NOTHROW(qtd::check_declared(^^circle, ^^circle::radius));
+    REFLEX_CONSTEVAL_THROWS_WITH(
+        "::x is a property circle inherits from shape; give its name, <\"x\">, instead of its "
+        "reflection",
+        qtd::check_declared(^^circle, ^^shape::x));
   }
 }

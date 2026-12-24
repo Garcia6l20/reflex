@@ -345,6 +345,23 @@ public:
   int width = 0;
 };
 
+/** @brief a third-party struct over a moc gadget, with no macro of its own */
+struct mirror_bare : mirror_gadget
+{
+  int unseen = 3;
+};
+
+/** @brief moc's link through @ref mirror_bare, mirroring `twin_over_bare` */
+class mirror_over_bare : public mirror_bare
+{
+  Q_GADGET
+  QML_VALUE_TYPE(overBare)
+  Q_PROPERTY(int height MEMBER height)
+
+public:
+  int height = 2;
+};
+
 /** @brief a gadget extending a published struct, mirroring `twin_crate` */
 class mirror_crate : public mirror_published
 {

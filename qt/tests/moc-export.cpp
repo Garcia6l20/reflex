@@ -14,6 +14,7 @@ REFLEX_QT_MODULE(pair_types, m)
   m.expose<twin_styled>();
   m.expose<twin_adopted>();
   m.expose<twin_published>();
+  m.expose<twin_over_bare>();
   m.expose<twin_crate>();
   m.expose<twin_policy>();
   m.expose<twin_const>();

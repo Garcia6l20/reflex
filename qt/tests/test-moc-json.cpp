@@ -504,6 +504,35 @@ struct over_moc : reflex::qt::gadget<over_moc, mirror_gadget>
   [[= reflex::qt::prop{}]] int height = 2;
 };
 
+/** @brief the same, with a struct in between that has no metaobject */
+struct over_moc_bare : reflex::qt::gadget<over_moc_bare, mirror_bare>
+{
+  [[= reflex::qt::prop{}]] int height = 2;
+};
+
+TEST_CASE("a gadget extends a plain struct over one moc wrote, as moc does")
+{
+  const QMetaObject& twin   = over_moc_bare::staticMetaObject;
+  const QMetaObject& mirror = mirror_over_bare::staticMetaObject;
+  CHECK(twin.superClass() == mirror.superClass());
+  CHECK_EQ(twin.propertyOffset(), mirror.propertyOffset());
+  CHECK_EQ(twin.propertyCount(), mirror.propertyCount());
+  CHECK_EQ(twin.methodOffset(), mirror.methodOffset());
+  CHECK(property_rows(twin_over_bare::staticMetaObject) == property_rows(mirror));
+  CHECK(twin_over_bare::staticMetaObject.superClass() == &twin_gadget::staticMetaObject);
+
+  over_moc_bare o;
+  CHECK(twin.property(twin.indexOfProperty("length")).writeOnGadget(&o, 5));
+  CHECK(twin.property(twin.indexOfProperty("height")).writeOnGadget(&o, 6));
+  CHECK_EQ(o.length, 5);
+  CHECK_EQ(o.height, 6);
+  CHECK_EQ(o.unseen, 3);
+
+  const auto described = reflex::qt::moc::describe<over_moc_bare>();
+  REQUIRE_EQ(described.superClasses.size(), 1u);
+  CHECK_EQ(described.superClasses.front().name, "mirror_bare");
+}
+
 TEST_CASE("a gadget extends one moc wrote")
 {
   const QMetaObject& mo = over_moc::staticMetaObject;
