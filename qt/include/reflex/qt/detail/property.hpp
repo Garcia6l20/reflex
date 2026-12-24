@@ -116,6 +116,8 @@ inline constexpr qt_style_t qt_style{};
  * [[= prop{}]] int area() const { return width * height; }
  * [[= notifier<^^area>]] signal<int> areaChanged{this};
  * ```
+ *
+ * @ref depends announces it with the properties it is computed from.
  */
 struct prop
 {
@@ -229,6 +231,25 @@ template <meta::info Property> struct notifier_t
  * The signal is declared below the properties it names.
  */
 template <meta::info Property> inline constexpr notifier_t<Property> notifier{};
+
+template <meta::info... Inputs> struct depends_t
+{
+};
+
+/** @brief names the properties a computed one is computed from
+ *
+ * ```cpp
+ * [[= prop{}]] int width  = 0;
+ * [[= prop{}]] int height = 0;
+ * [[= prop{}, = depends<^^width, ^^height>]] int area() const { return width * height; }
+ * ```
+ *
+ * A change of an input then announces the computed property after it, with its
+ * listener and its notify signal, through any number of steps and once each.
+ * The value is not compared. The inputs are properties of the same class,
+ * declared above it.
+ */
+template <meta::info... Inputs> inline constexpr depends_t<Inputs...> depends{};
 
 namespace detail
 {
@@ -602,6 +623,27 @@ consteval bool declares_property(meta::info Super, meta::info Property)
     }
   }
   return false;
+}
+
+consteval auto scan_inputs(meta::info Property) -> std::vector<meta::info>
+{
+  std::vector<meta::info> found;
+  for(auto a : meta::annotations_of_with(Property, ^^depends_t))
+  {
+    for(auto input : template_arguments_of(type_of(a)))
+    {
+      found.push_back(extract<meta::info>(input));
+    }
+  }
+  return found;
+}
+
+template <meta::info Property> constexpr auto kept_inputs = keep(scan_inputs(Property));
+
+/** @brief the properties the computed @p Property names in `qt::depends` */
+consteval auto inputs_of(meta::info Property) -> constant_list<meta::info>
+{
+  return recall<constant_list<meta::info>>(^^kept_inputs, {Property});
 }
 
 /** @brief a property as a template argument, in the one spelling @ref properties_of gives it
@@ -1536,12 +1578,13 @@ consteval void check_announced(meta::info Super, meta::info Property)
     return;
   }
   const std::string name{identifier_of(Property)};
-  REFLEX_META_CHECK(notifier_for(Property) != meta::null or is_writable(Property)
+  REFLEX_META_CHECK(meta::has_annotation(Property, ^^depends_t)
+                        or notifier_for(Property) != meta::null or is_writable(Property)
                         or is_resettable(Property),
                     "the property " + std::string{published_name_of(Property)} + " of "
                         + class_name_of(Super)
-                        + " is computed and nothing announces a change; annotate a signal with "
-                          "qt::notifier<^^"
+                        + " is computed and nothing announces a change; name what it is computed "
+                          "from in qt::depends<...>, annotate a signal with qt::notifier<^^"
                         + name + ">, give it a qt::setter<^^" + name + "> or a qt::resetter<^^" + name
                         + ">, or declare it .constant = true or .notify = false",
                     Property);
@@ -1572,6 +1615,75 @@ consteval void check_spec_of(meta::info Property)
                     Property);
 }
 
+/** @brief rejects a `depends` annotation of @p Super that cannot be honoured */
+consteval void check_depends(meta::info Super)
+{
+  constexpr auto ctx = meta::access_context::unchecked();
+  for(auto m : members_of(Super, ctx))
+  {
+    if((not is_function(m) and not meta::is_nonstatic_data_member(m))
+       or not meta::has_annotation(m, ^^depends_t))
+    {
+      continue;
+    }
+    const std::string name{meta::spelling_of(m)};
+    REFLEX_META_CHECK(is_function(m),
+                      "the data member " + name + " of " + class_name_of(Super)
+                          + " carries qt::depends, and is computed from nothing; annotate the "
+                            "member function that computes a value",
+                      m);
+    REFLEX_META_CHECK(meta::has_annotation(m, ^^prop),
+                      "the member function " + name + " of " + class_name_of(Super)
+                          + " carries qt::depends and is no property; annotate it with prop{} as "
+                            "well",
+                      m);
+    const std::string named = "the property " + name + " of " + class_name_of(Super);
+    REFLEX_META_CHECK(meta::is_subclass_of(Super, ^^qt::object, ctx),
+                      named + " carries qt::depends, and a gadget has no signals to announce it "
+                              "with; drop the annotation",
+                      m);
+    REFLEX_META_CHECK(not property_spec_of(m).constant,
+                      named + " carries qt::depends and is declared .constant = true; drop one of "
+                              "the two",
+                      m);
+    const auto inputs = inputs_of(m);
+    REFLEX_META_CHECK(inputs.count > 0,
+                      named + " carries an empty qt::depends<>; name the properties it is computed "
+                              "from",
+                      m);
+    for(auto input : inputs)
+    {
+      const std::string input_name{display_string_of(input)};
+      const auto        owner = has_parent(input) ? parent_of(input) : meta::null;
+      const bool        inherited =
+          owner != meta::null and meta::is_type(owner) and meta::is_class_type(owner)
+          and owner != dealias(Super) and meta::is_base_of_type(owner, Super)
+          and declares_property(owner, input);
+      if(inherited)
+      {
+        const std::string base{display_string_of(owner)};
+        const std::string published{published_name_of(m)};
+        REFLEX_META_ERROR(named + " depends on " + std::string{identifier_of(input)}
+                              + ", a property of its base " + base
+                              + ", which announces nothing of a derived class; annotate a signal "
+                                "with qt::notifier<^^"
+                              + name + "> in place of qt::depends, and connect(this, &" + base
+                              + "::" + std::string{identifier_of(input)}
+                              + ", this, [this] { announce<\"" + published + "\">(); })",
+                          m);
+      }
+      REFLEX_META_CHECK(declares_property(Super, input),
+                        named + " depends on " + input_name + ", which is no property of "
+                            + class_name_of(Super) + "; annotate it with prop{}",
+                        m);
+      REFLEX_META_CHECK(not property_spec_of(input).constant,
+                        named + " depends on " + std::string{identifier_of(input)}
+                            + ", which is constant and never changes; drop it from qt::depends",
+                        m);
+    }
+  }
+}
+
 /** @brief rejects annotated accessors and signals of @p Super that cannot be honoured */
 consteval bool validate_annotations(meta::info Super)
 {
@@ -1585,6 +1697,7 @@ consteval bool validate_annotations(meta::info Super)
   check_accessors_of<^^resetter_t>(Super);
   check_accessors_of<^^listener_t>(Super);
   check_notifier_annotations(Super);
+  check_depends(Super);
   return true;
 }
 
@@ -1800,10 +1913,86 @@ consteval bool emits_for(meta::info Super, meta::info Property)
      and meta::is_subclass_of(Super, ^^qt::object, meta::access_context::unchecked());
 }
 
-/** @brief whether a change of @p Property has anybody to tell, a listener or a notify signal */
+consteval bool scan_dependents(meta::info Super)
+{
+  const auto list = properties_of(Super);
+  return std::any_of(list.begin(),
+                     list.end(),
+                     [](meta::info p)
+                     { return not is_backed(p) and meta::has_annotation(p, ^^depends_t); });
+}
+
+template <meta::info Super> constexpr bool has_dependents = scan_dependents(Super);
+
+/** @brief one property to announce, and whether to emit its notify signal then
+ *
+ * A signal without a value that several properties of one change share is
+ * emitted for the last of them, after the listener of each.
+ */
+struct change_step
+{
+  meta::info property;
+  bool       emits;
+};
+
+consteval auto scan_steps(meta::info Super, meta::info Property) -> std::vector<change_step>
+{
+  std::vector<meta::info> changed{Property};
+  for(auto p : properties_of(Super))
+  {
+    if(is_backed(p))
+    {
+      continue;
+    }
+    const auto inputs = inputs_of(p);
+    if(std::any_of(inputs.begin(),
+                   inputs.end(),
+                   [&](meta::info input) { return std::ranges::contains(changed, input); }))
+    {
+      changed.push_back(p);
+    }
+  }
+
+  std::vector<change_step> steps;
+  for(std::size_t i = 0; i < changed.size(); ++i)
+  {
+    const auto signal = notifier_for(changed[i]);
+    const bool shared = signal != meta::null and not notifier_carries_value(changed[i])
+                    and std::any_of(changed.begin() + i + 1,
+                                    changed.end(),
+                                    [signal](meta::info p) { return notifier_for(p) == signal; });
+    steps.push_back({changed[i], emits_for(Super, changed[i]) and not shared});
+  }
+  return steps;
+}
+
+template <meta::info Super, meta::info Property>
+constexpr auto kept_steps = keep(scan_steps(Super, Property));
+
+/** @brief @p Property and what depends on it, each once and after its inputs
+ *
+ * An annotation names only what is declared above it, so the order of
+ * declaration is one of dependency, and there is no cycle.
+ */
+consteval auto steps_of(meta::info Super, meta::info Property) -> constant_list<change_step>
+{
+  return recall<constant_list<change_step>>(^^kept_steps, {Super, Property});
+}
+
+/** @brief whether another property of @p Super depends on @p Property */
+consteval bool has_dependents_on(meta::info Super, meta::info Property)
+{
+  return recall<bool>(^^has_dependents, {Super}) and steps_of(Super, Property).count > 1;
+}
+
+/** @brief whether a change of @p Property has anybody to tell
+ *
+ * A listener, a notify signal, or a property that depends on it.
+ */
 consteval bool is_observed(meta::info Super, meta::info Property)
 {
-  return accessor_for<^^listener_t>(Super, Property) != meta::null or emits_for(Super, Property);
+  return accessor_for<^^listener_t>(Super, Property) != meta::null or emits_for(Super, Property)
+      or has_dependents_on(Super, Property);
 }
 
 /** @brief whether a change of @p Property can be announced
@@ -2049,14 +2238,21 @@ template <typename Super> auto watch(auto& self)
   }
 }
 
-/** @brief Runs the listener of @p Property, then emits its notify signal.
+/** @brief Runs the listener of @p Property and, with @p Emits, emits its notify signal.
  *
  * The listener may delete the object, and nothing is emitted then.
  */
-template <typename Super, meta::info Property> void notify_change(auto& self)
+template <typename Super, meta::info Property, bool Emits> void announce_alone(auto& self)
 {
-  if constexpr(accessor_for<^^listener_t>(^^Super, Property) != meta::null
-               and emits_for(^^Super, Property))
+  if constexpr(not Emits)
+  {
+    run_listener<Super, Property>(self);
+  }
+  else if constexpr(accessor_for<^^listener_t>(^^Super, Property) == meta::null)
+  {
+    emit_notifier<Super, Property>(self);
+  }
+  else
   {
     const auto alive = watch<Super>(self);
     run_listener<Super, Property>(self);
@@ -2065,10 +2261,44 @@ template <typename Super, meta::info Property> void notify_change(auto& self)
       emit_notifier<Super, Property>(self);
     }
   }
+}
+
+/** @brief Runs @p announce_own, then announces what depends on @p Property.
+ *
+ * Any of the listeners and slots on the way may delete the object. The guard is
+ * taken before the first of them, and asked before each step.
+ */
+template <typename Super, meta::info Property>
+void announce_with_dependents(auto& self, auto&& announce_own)
+{
+  const auto alive = watch<Super>(self);
+  announce_own();
+  template for(constexpr auto step : steps_of(^^Super, Property))
+  {
+    if constexpr(step.property != Property)
+    {
+      if(not alive)
+      {
+        return;
+      }
+      announce_alone<Super, step.property, step.emits>(self);
+    }
+  }
+}
+
+/** @brief Runs the listener of @p Property, emits its notify signal, and announces its dependents. */
+template <typename Super, meta::info Property> void notify_change(auto& self)
+{
+  if constexpr(not has_dependents_on(^^Super, Property))
+  {
+    announce_alone<Super, Property, emits_for(^^Super, Property)>(self);
+  }
   else
   {
-    run_listener<Super, Property>(self);
-    emit_notifier<Super, Property>(self);
+    announce_with_dependents<Super, Property>(
+        self,
+        [&self]
+        { announce_alone<Super, Property, steps_of(^^Super, Property).begin()->emits>(self); });
   }
 }
 
@@ -2122,12 +2352,14 @@ constexpr bool is_view = std::ranges::view<T> or std::same_as<T, QStringView>
  * The property is read before and after. Without a listener or a notify signal
  * there is nobody to tell and nothing is read. Nor is there when @p change sets
  * another property and a slot of that one deletes the object.
+ *
+ * A property with `depends` is announced by its inputs, which @p change writes.
  */
 template <typename Super, meta::info Property> void notify_after(auto& self, auto&& change)
 {
   using property_type = [:property_type_of(Property):];
 
-  if constexpr(not is_observed(^^Super, Property))
+  if constexpr(not is_observed(^^Super, Property) or meta::has_annotation(Property, ^^depends_t))
   {
     change();
   }

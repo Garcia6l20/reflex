@@ -901,6 +901,53 @@ TEST_CASE("README: announcing a change")
   m.qt::gadget<recorder>::announce(m.peak);
 }
 
+struct panel : qt::object<panel>
+{
+  [[= qt::prop{}]] int width  = 2;
+  [[= qt::prop{}]] int height = 3;
+
+  [[= qt::prop{}, = qt::depends<^^width, ^^height>]] int area() const
+  {
+    return width * height;
+  }
+
+  [[= qt::prop{}, = qt::depends<^^area>]] int cost() const
+  {
+    return 10 * area();
+  }
+};
+struct deep_panel : qt::object<deep_panel, panel>
+{
+  deep_panel()
+  {
+    connect(this, &panel::width, this, [this] { announce<"half">(); });
+  }
+
+  [[= qt::prop{}]] int half() const
+  {
+    return width / 2;
+  }
+  [[= qt::notifier<^^half>]] signal<int> halfChanged{this};
+};
+
+TEST_CASE("README: following the inputs")
+{
+  panel p;
+  int   area = 0;
+  int   cost = 0;
+  REQUIRE(QObject::connect(&p, &panel::propertyChanged<"area">, [&](int value) { area = value; }));
+  REQUIRE(QObject::connect(&p, &panel::propertyChanged<"cost">, [&](int value) { cost = value; }));
+  p.set(p.width, 5);
+  CHECK(area == 15);
+  CHECK(cost == 150);
+
+  deep_panel d;
+  int        half = 0;
+  REQUIRE(QObject::connect(&d, &deep_panel::halfChanged, [&](int value) { half = value; }));
+  d.set(d.width, 8);
+  CHECK(half == 4);
+}
+
 TEST_CASE("README: a published name")
 {
   car c;

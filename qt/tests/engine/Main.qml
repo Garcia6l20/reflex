@@ -38,6 +38,8 @@ QtObject {
 
     property var speeds: []
 
+    property int boundReachable: probe.reachable
+
     property int boundDouble: probe.doubleSpeed
 
     property int boundLevel: probe.level

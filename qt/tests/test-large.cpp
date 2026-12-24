@@ -52,6 +52,13 @@ namespace qt = reflex::qt;
   }                                                                                                \
   int m##n = 0;
 
+#define ONE_CHAINED(n)                                                                             \
+  [[= qt::prop{}]] int p##n = 0;                                                                   \
+  [[= qt::prop{}, = qt::depends<^^p##n>]] int c##n() const                                         \
+  {                                                                                                \
+    return 2 * p##n;                                                                               \
+  }
+
 #define TEN(one, t)                                                                                \
   one(t##0) one(t##1) one(t##2) one(t##3) one(t##4) one(t##5) one(t##6) one(t##7) one(t##8)        \
       one(t##9)
@@ -75,6 +82,23 @@ struct plain : qt::object<plain>
 struct computed : qt::object<computed>
 {
   TEN(ONE_COMPUTED, 1) TEN(ONE_COMPUTED, 2) TEN(ONE_COMPUTED, 3) TEN(ONE_COMPUTED, 4)
+};
+
+struct chained : qt::object<chained>
+{
+  TEN(ONE_CHAINED, 1) TEN(ONE_CHAINED, 2)
+
+  [[= qt::prop{}, = qt::depends<^^c10, ^^c29>]] int l0() const
+  {
+    return c10() + c29();
+  }
+#define ONE_LINK(n, before)                                                                        \
+  [[= qt::prop{}, = qt::depends<^^l##before>]] int l##n() const                                    \
+  {                                                                                                \
+    return l##before() + 1;                                                                        \
+  }
+  ONE_LINK(1, 0) ONE_LINK(2, 1) ONE_LINK(3, 2) ONE_LINK(4, 3) ONE_LINK(5, 4) ONE_LINK(6, 5)
+  ONE_LINK(7, 6) ONE_LINK(8, 7) ONE_LINK(9, 8) ONE_LINK(10, 9)
 };
 
 template <typename T> static void check_last(int count, int T::*member)
@@ -117,4 +141,23 @@ TEST_CASE("forty computed properties with setters")
       &object, &computed::propertyChanged<"p49">, [&seen](int value) { seen = value; }));
   object.setProperty<"p49">(7);
   CHECK(seen == 7);
+}
+
+TEST_CASE("forty properties and a chain of eleven through them")
+{
+  chained object;
+  int     seen  = 0;
+  int     count = 0;
+  REQUIRE(QObject::connect(&object,
+                           &chained::propertyChanged<"l10">,
+                           [&](int value)
+                           {
+                             seen = value;
+                             ++count;
+                           }));
+  object.set(object.p10, 3);
+  CHECK(seen == 16);
+  object.set(object.p29, 1);
+  CHECK(seen == 18);
+  CHECK(count == 2);
 }

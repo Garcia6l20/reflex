@@ -725,6 +725,8 @@ class mirror_computed : public QObject
   Q_PROPERTY(int sides READ sides CONSTANT)
   Q_PROPERTY(int area READ area WRITE setArea RESET resetArea NOTIFY areaChanged)
   Q_PROPERTY(QString label READ getLabel NOTIFY relabelled)
+  Q_PROPERTY(int edge MEMBER edge NOTIFY edgeChanged)
+  Q_PROPERTY(int perimeter READ perimeter NOTIFY perimeterChanged)
 
 public:
   int sides() const
@@ -752,11 +754,19 @@ public:
     return {};
   }
 
+  int perimeter() const
+  {
+    return 4 * edge;
+  }
+
   int width = 1;
+  int edge  = 0;
 
 Q_SIGNALS:
   void relabelled();
   void areaChanged(int area);
+  void edgeChanged(int edge);
+  void perimeterChanged(int perimeter);
 };
 
 /** @brief the same on a gadget, mirroring `twin_computed_gadget` */
