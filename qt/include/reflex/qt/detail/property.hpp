@@ -793,7 +793,7 @@ consteval bool observed_through_member(meta::info Property)
   return recall<bool>(^^found_observed, {Property});
 }
 
-/** @brief whether `connect` on the getter of the computed @p Property observes it
+/** @brief whether `connect` on the getter of the computed @p Property finds its notify signal
  *
  * The slot takes no argument, since the type of a getter promises none, and a
  * signal shared with other properties serves as well. A pointer to a virtual function
@@ -802,8 +802,7 @@ consteval bool observed_through_member(meta::info Property)
  */
 consteval bool observed_through_getter(meta::info Property)
 {
-  return not is_backed(Property) and not meta::is_virtual(Property)
-     and property_spec_of(Property).notifying();
+  return not is_backed(Property) and not meta::is_virtual(Property);
 }
 
 /** @brief the property @p Super itself publishes as @p name, `meta::null` with none */
@@ -1628,7 +1627,44 @@ consteval void check_spec_of(meta::info Property)
                     Property);
 }
 
-/** @brief rejects a `depends` annotation of @p Super that cannot be honoured */
+/** @brief how a class deriving @p Base follows its property @p Input, as the end of a message
+ *
+ * @param published the name of the computed property to announce
+ */
+consteval auto follow_advice(meta::info Base, meta::info Input, std::string const& published)
+    -> std::string
+{
+  const std::string base{display_string_of(Base)};
+  const std::string call     = "announce<\"" + published + "\">()";
+  const auto        declared = notifier_for(Input);
+  const bool        emits =
+      property_spec_of(Input).notifying()
+      and meta::is_subclass_of(Base, ^^qt::object, meta::access_context::unchecked())
+      and (declared == meta::null or is_public(declared));
+  if(not emits)
+  {
+    return "call " + call + " after each write of " + std::string{identifier_of(Input)}
+         + ", which has no signal to connect to";
+  }
+
+  std::string signal = "propertyChanged<\"" + std::string{published_name_of(Input)} + "\">";
+  if(declared != meta::null)
+  {
+    signal = identifier_of(declared);
+  }
+  else if(is_public(Input) and observed_through_member(Input))
+  {
+    signal = identifier_of(Input);
+  }
+  return "connect(this, &" + base + "::" + signal + ", this, [this] { " + call + "; })";
+}
+
+/** @brief rejects a `depends` annotation of @p Super that cannot be honoured
+ *
+ * An input comes before what depends on it. In the class nothing else can be
+ * written. An annotation on a definition outside it can name anything, and only
+ * the files that see the definition would know.
+ */
 consteval void check_depends(meta::info Super)
 {
   constexpr auto ctx = meta::access_context::unchecked();
@@ -1674,15 +1710,12 @@ consteval void check_depends(meta::info Super)
           and declares_property(owner, input);
       if(inherited)
       {
-        const std::string base{display_string_of(owner)};
-        const std::string published{published_name_of(m)};
         REFLEX_META_ERROR(named + " depends on " + std::string{identifier_of(input)}
-                              + ", a property of its base " + base
+                              + ", a property of its base " + std::string{display_string_of(owner)}
                               + ", which announces nothing of a derived class; annotate a signal "
                                 "with qt::notifier<^^"
-                              + name + "> in place of qt::depends, and connect(this, &" + base
-                              + "::" + std::string{identifier_of(input)}
-                              + ", this, [this] { announce<\"" + published + "\">(); })",
+                              + name + "> in place of qt::depends, and "
+                              + follow_advice(owner, input, std::string{published_name_of(m)}),
                           m);
       }
       REFLEX_META_CHECK(declares_property(Super, input),
@@ -1692,6 +1725,13 @@ consteval void check_depends(meta::info Super)
       REFLEX_META_CHECK(not property_spec_of(input).constant,
                         named + " depends on " + std::string{identifier_of(input)}
                             + ", which is constant and never changes; drop it from qt::depends",
+                        m);
+      const auto list = properties_of(Super);
+      REFLEX_META_CHECK(std::ranges::find(list.begin(), list.end(), input)
+                            < std::ranges::find(list.begin(), list.end(), m),
+                        named + " depends on " + std::string{identifier_of(input)}
+                            + ", which is not declared above it; write qt::depends on the "
+                              "declaration in the class, below its inputs",
                         m);
     }
   }

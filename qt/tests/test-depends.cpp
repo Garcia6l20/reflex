@@ -142,6 +142,71 @@ struct inherits : qt::object<inherits, box>
     return width / 2;
   }
 };
+struct [[= qt::publish]] outsider
+{
+  [[= qt::prop{}]] int outside = 1;
+};
+struct many : qt::object<many>
+{
+  friend qt::access<many>;
+
+  [[= qt::prop{}]] int                    plain  = 1;
+  [[= qt::prop{.name = "renamed"}]] int   m_name = 1;
+  [[= qt::prop{.read = false}]] int       hidden = 1;
+  [[= qt::prop{.notify = false}]] int     silent = 1;
+  [[= qt::prop{}]] int                    shared = 1;
+  [[= qt::notifier<^^shared>]] signal<>   moved{this};
+
+  [[= qt::prop{}, = qt::depends<^^plain>]] int computed() const
+  {
+    return plain;
+  }
+  [[= qt::prop{}, = qt::depends<^^plain>]] virtual int overridable() const
+  {
+    return plain;
+  }
+
+protected:
+  [[= qt::prop{}]] int kept = 1;
+};
+template <int N> struct follows : qt::object<follows<N>, many>, outsider
+{
+  static consteval auto input() -> std::meta::info
+  {
+    constexpr std::meta::info inputs[] = {^^many::plain,
+                                          ^^many::m_name,
+                                          ^^many::hidden,
+                                          ^^many::silent,
+                                          ^^many::shared,
+                                          ^^many::computed,
+                                          ^^many::overridable,
+                                          ^^outsider::outside};
+    return inputs[N];
+  }
+
+  [[= qt::prop{}, = qt::depends<input()>]] int half() const
+  {
+    return 0;
+  }
+};
+struct follows_kept : qt::object<follows_kept, many>
+{
+  [[= qt::prop{}, = qt::depends<^^kept>]] int half() const
+  {
+    return 0;
+  }
+};
+
+struct out_of_order : qt::object<out_of_order>
+{
+  [[= qt::prop{}]] int width = 2;
+  [[= qt::prop{}]] int area() const;
+  [[= qt::prop{}]] int late() const;
+};
+struct itself : qt::object<itself>
+{
+  [[= qt::prop{}]] int area() const;
+};
 struct unpublished : qt::object<unpublished>
 {
   int x = 0;
@@ -202,6 +267,102 @@ struct nothing : qt::object<nothing>
   }
 };
 }
+}
+
+namespace depending::bad
+{
+[[= qt::depends<^^out_of_order::late>]] int out_of_order::area() const
+{
+  return width;
+}
+[[= qt::depends<^^out_of_order::width>]] int out_of_order::late() const
+{
+  return width;
+}
+[[= qt::depends<^^itself::area>]] int itself::area() const
+{
+  return 1;
+}
+}
+
+namespace depending
+{
+/** @brief annotated in the class and defined outside, as a header and its source are */
+struct split : qt::object<split>
+{
+  [[= qt::prop{}]] int                         width = 2;
+  [[= qt::prop{}, = qt::depends<^^width>]] int area() const;
+  [[= qt::prop{}, = qt::depends<^^area>]] int  cost() const;
+};
+int split::area() const
+{
+  return width * width;
+}
+int split::cost() const
+{
+  return 10 * area();
+}
+template <typename T> struct split_of : qt::object<split_of<T>>
+{
+  [[= qt::prop{}]] T                         width{};
+  [[= qt::prop{}, = qt::depends<^^width>]] T area() const;
+  [[= qt::prop{}, = qt::depends<^^area>]] T  cost() const;
+};
+template <typename T> T split_of<T>::area() const
+{
+  return width * width;
+}
+template <typename T> T split_of<T>::cost() const
+{
+  return 10 * area();
+}
+
+/** @brief what the message for each kind of inherited input tells to write */
+struct followed : qt::object<followed, bad::many>, bad::outsider
+{
+  using many = bad::many;
+
+  followed()
+  {
+    connect(this, &many::plain, this, [this] { announce<"half">(); });
+    connect(this, &many::m_name, this, [this] { announce<"half">(); });
+    connect(this, &many::propertyChanged<"hidden">, this, [this] { announce<"half">(); });
+    connect(this, &many::moved, this, [this] { announce<"half">(); });
+    connect(this, &many::propertyChanged<"kept">, this, [this] { announce<"half">(); });
+  }
+
+  void write_silent(int value)
+  {
+    set(silent, value);
+    announce<"half">();
+  }
+  void write_outside(int value)
+  {
+    outside = value;
+    announce<"half">();
+  }
+
+  [[= qt::prop{}]] int half() const
+  {
+    return (plain + m_name + hidden + silent + shared + kept + outside) / 2;
+  }
+  [[= qt::notifier<^^half>]] signal<int> halfChanged{this};
+};
+struct followed_getters : qt::object<followed_getters, bad::many>
+{
+  followed_getters()
+  {
+    using many = bad::many;
+    connect(this, &many::propertyChanged<"computed">, this, [this] { announce<"twice">(); });
+    connect(this, &many::propertyChanged<"overridable">, this, [this] { announce<"twice">(); });
+  }
+
+  [[= qt::prop{}]] int twice() const
+  {
+    return computed() + overridable();
+  }
+  [[= qt::notifier<^^twice>]] signal<int> twiceChanged{this};
+};
 }
 
 using namespace depending;
@@ -413,6 +574,98 @@ TEST_CASE("a class template names its inputs, and Qt knows both by their publish
   CHECK(p.QObject::property("both").toString() == "ab");
 }
 
+TEST_CASE("a getter annotated in the class may be defined outside it")
+{
+  const auto check = [](auto& object, auto observe_cost)
+  {
+    int cost = 0;
+    observe_cost([&](int value) { cost = value; });
+    object.set(object.width, 3);
+    CHECK(cost == 90);
+  };
+  split s;
+  check(s, [&](auto slot) { QObject::connect(&s, &split::propertyChanged<"cost">, slot); });
+  split_of<int> t;
+  check(t,
+        [&](auto slot)
+        { QObject::connect(&t, &split_of<int>::template propertyChanged<"cost">, slot); });
+}
+
+TEST_CASE("the advice for each kind of inherited input works when followed")
+{
+  followed f;
+  int      count = 0;
+  int      half  = 0;
+  REQUIRE(QObject::connect(&f,
+                           &followed::halfChanged,
+                           [&](int value)
+                           {
+                             half = value;
+                             ++count;
+                           }));
+  f.set(f.plain, 11);
+  CHECK(half == 8);
+  f.set(f.m_name, 11);
+  f.set(f.hidden, 11);
+  f.set(f.shared, 11);
+  f.setProperty<"kept">(11);
+  CHECK(count == 5);
+  f.write_silent(11);
+  f.write_outside(11);
+  CHECK(count == 7);
+  CHECK(half == 38);
+
+  followed_getters g;
+  count = 0;
+  REQUIRE(QObject::connect(&g, &followed_getters::twiceChanged, [&](int value) { half = value; ++count; }));
+  g.set(g.plain, 4);
+  CHECK(count == 2);
+  CHECK(half == 8);
+}
+
+TEST_CASE("the message for an inherited input fits the input")
+{
+  namespace bad = depending::bad;
+  consteval
+  {
+    const auto advice = [](std::meta::info input)
+    { return qtd::follow_advice(parent_of(input), input, "half"); };
+    const std::string call = ", this, [this] { announce<\"half\">(); })";
+    const std::string from = "connect(this, &depending::bad::many::";
+
+    if(advice(^^bad::many::plain) != from + "plain" + call
+       or advice(^^bad::many::m_name) != from + "m_name" + call
+       or advice(^^bad::many::hidden) != from + "propertyChanged<\"hidden\">" + call
+       or advice(^^bad::many::shared) != from + "moved" + call
+       or advice(^^bad::many::computed) != from + "propertyChanged<\"computed\">" + call
+       or advice(^^bad::many::overridable) != from + "propertyChanged<\"overridable\">" + call
+       or advice(^^bad::many::silent)
+              != "call announce<\"half\">() after each write of silent, which has no signal to "
+                 "connect to"
+       or advice(^^bad::outsider::outside)
+              != "call announce<\"half\">() after each write of outside, which has no signal to "
+                 "connect to")
+    {
+      throw "an advice changed";
+    }
+
+    REFLEX_CONSTEVAL_THROWS_WITH(
+        "in place of qt::depends, and connect(this, &depending::bad::many::plain, this",
+        qtd::validate_properties(^^bad::follows<0>));
+    REFLEX_CONSTEVAL_THROWS_WITH("in place of qt::depends, and call announce<\"half\">() after each "
+                                 "write of silent",
+                                 qtd::validate_properties(^^bad::follows<3>));
+    REFLEX_CONSTEVAL_THROWS_WITH("connect(this, &depending::bad::many::propertyChanged<\"overridable"
+                                 "\">, this",
+                                 qtd::validate_properties(^^bad::follows<6>));
+    REFLEX_CONSTEVAL_THROWS_WITH("a property of its base depending::bad::outsider",
+                                 qtd::validate_properties(^^bad::follows<7>));
+    REFLEX_CONSTEVAL_THROWS_WITH(
+        "connect(this, &depending::bad::many::propertyChanged<\"kept\">, this",
+        qtd::validate_properties(^^bad::follows_kept));
+  }
+}
+
 TEST_CASE("a depends annotation that cannot be honoured is rejected by name")
 {
   namespace bad = depending::bad;
@@ -432,6 +685,12 @@ TEST_CASE("a depends annotation that cannot be honoured is rejected by name")
     REFLEX_CONSTEVAL_THROWS_WITH("the property twice of constant_input depends on x, which is "
                                  "constant and never changes",
                                  qtd::validate_properties(^^bad::constant_input));
+    REFLEX_CONSTEVAL_THROWS_WITH(
+        "the property area of out_of_order depends on late, which is not declared above it; write "
+        "qt::depends on the declaration in the class, below its inputs",
+        qtd::validate_properties(^^bad::out_of_order));
+    REFLEX_CONSTEVAL_THROWS_WITH("depends on area, which is not declared above it",
+                                 qtd::validate_properties(^^bad::itself));
     REFLEX_CONSTEVAL_THROWS_WITH("the data member y of on_member carries qt::depends",
                                  qtd::validate_properties(^^bad::on_member));
     REFLEX_CONSTEVAL_THROWS_WITH(
