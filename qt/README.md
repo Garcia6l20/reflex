@@ -705,7 +705,11 @@ metaobject.
 Only one published class can be linked. A second public one is a compile error, and so is a
 published class beside `qt::gadget<point3>`, which belongs in the second argument. An
 unpublished public base with annotations for Qt is refused as well. A private or protected
-base is left out without an error.
+struct published without a base is left out without an error. A second `qt::gadget` or
+`Q_GADGET` cannot be a base at all, since both bring a `staticMetaObject`: hold it in a member.
+
+`gadget` hides a function of the base named `set`, `reset`, `property`, `setProperty` or
+`resetProperty`. Call it through the base, `d.base::reset()`.
 
 A `QVariant` holding a `point3` converts to `point` and slices it.
 
@@ -765,7 +769,10 @@ What a base does depends on how `vec3` inherits it:
 
 The base has to share its address with the struct, as for [a gadget](#extending-a-gadget).
 Over a `qt::gadget` base, the struct inherits `set`, `reset`, `property<"x">()` and the other
-functions of `qt::gadget`, and they reach its own properties as well.
+functions of `qt::gadget`, and they reach its own properties as well. The struct also inherits
+the name `staticMetaObject`, which is the one of the base. `QRangeModel` reads that name, so a
+model over `vec3` shows the columns of the base alone. Derive `qt::gadget<vec3, base>` to give
+the struct one of its own.
 
 `QMetaType::fromType<vec3*>()` has a metaobject when the base is a `qt::gadget` or a
 `Q_GADGET`, the one of `vec3`. Over a published struct, or over nothing, it has none.
@@ -791,12 +798,12 @@ consteval
 static_assert(qt::adopted<generated>);
 ```
 
-Two rules, and the `static_assert` catches a slip in the second:
+Two rules, and breaking the second is a compile error:
 
 - The block sits at global scope. The type can live anywhere, `make_gadget(^^app::vec2)`.
 - It comes before anything asks whether the type is published, and looking at a published
-  struct that derives it asks. A later block is lost without a word, so put it right under
-  the type.
+  struct that derives it asks. A later block is a compile error, so put it right under the
+  type.
 
 Such a type is published for its metatype, its class name and its public enumerations. A
 property still needs an annotation on the member.

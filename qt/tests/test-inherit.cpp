@@ -471,6 +471,13 @@ struct [[= qt::qml{}]] with_qml : base
 {};
 struct over_property : with_property
 {};
+struct with_enum : base
+{
+  enum class [[= qt::publish]] Mode
+  {
+    Fast
+  };
+};
 
 struct quiet : base
 {
@@ -583,6 +590,8 @@ TEST_CASE("a class declaring something for Qt without naming itself is rejected 
                                  detail::check_own_name(^^with_invocable));
     REFLEX_CONSTEVAL_THROWS_WITH("declares the signal beeped and",
                                  detail::check_own_name(^^with_signal));
+    REFLEX_CONSTEVAL_THROWS_WITH("declares the enumeration Mode and",
+                                 detail::check_own_name(^^with_enum));
     REFLEX_CONSTEVAL_THROWS_WITH("declares a qt::classinfo and",
                                  detail::check_own_name(^^with_info));
     REFLEX_CONSTEVAL_THROWS_WITH("declares a qt::qml annotation and",
@@ -600,6 +609,61 @@ TEST_CASE("a class declaring something for Qt without naming itself is rejected 
   static_assert(detail::loses_declarations<with_property*>);
   static_assert(detail::loses_declarations<unnamed_struct>);
   static_assert(detail::loses_declarations<over_published>);
+}
+
+namespace followed
+{
+namespace qt = reflex::qt;
+
+struct with_property : qt::object<with_property, unnamed::base>
+{
+  [[= qt::prop{}]] int speed = 0;
+};
+struct under_property : qt::object<under_property, with_property>
+{};
+struct over_quiet : qt::object<over_quiet, unnamed::quiet>
+{
+  [[= qt::prop{}]] int speed = 0;
+};
+struct over_struct : qt::gadget<over_struct, unnamed::lost_struct>
+{
+  [[= qt::prop{}]] int y = 2;
+};
+struct over_published : qt::gadget<over_published, unnamed::published>
+{
+  [[= qt::prop{}]] int y = 2;
+};
+struct through_common : unnamed::quiet_common<through_common>
+{
+  [[= qt::prop{}]] int shared = 0;
+};
+struct over_qt : qt::object<over_qt, QTimer>
+{
+  [[= qt::prop{}]] int speed = 0;
+};
+struct under_over_qt : qt::object<under_over_qt, over_qt>
+{};
+struct over_counter : qt::object<over_counter, bad_parent::counter>
+{};
+}
+
+TEST_CASE("the class each message tells to write compiles")
+{
+  using namespace followed;
+  CHECK(with_property::staticMetaObject.superClass() == &unnamed::base::staticMetaObject);
+  CHECK(under_property().metaObject()->indexOfProperty("speed") >= 0);
+  CHECK(over_quiet().metaObject()->superClass() == &unnamed::base::staticMetaObject);
+  CHECK(over_struct::staticMetaObject.superClass() == &unnamed::lost_struct::staticMetaObject);
+  CHECK(over_published::staticMetaObject.propertyCount() == 2);
+  CHECK(through_common().metaObject()->indexOfProperty("shared") >= 0);
+  CHECK(under_over_qt().metaObject()->indexOfProperty("speed") >= 0);
+  CHECK(over_counter().QObject::property("value").toInt() == 1);
+
+  over_struct s;
+  s.set(s.y, 5);
+  s.set(s.x, 6);
+  CHECK(s.y == 5);
+  CHECK(s.x == 6);
 }
 
 TEST_CASE("a class in the middle whose declarations Qt would not see is rejected by name")

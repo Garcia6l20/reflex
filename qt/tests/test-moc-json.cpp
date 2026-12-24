@@ -577,7 +577,8 @@ struct beside_moc : reflex::qt::gadget<beside_moc, twin_published>, mirror_gadge
 consteval
 {
   REFLEX_CONSTEVAL_THROWS_WITH(
-      "beside_moc inherits both twin_published and mirror_gadget",
+      "beside_moc inherits both twin_published and mirror_gadget, and only one published base can "
+      "be linked; keep one of them, or hold the other in a member",
       reflex::qt::detail::published_signals<beside_moc>());
 }
 

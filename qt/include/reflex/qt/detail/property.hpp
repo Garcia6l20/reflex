@@ -271,6 +271,53 @@ consteval bool names_itself(meta::info Super)
   return derives_own_gadget(Super) or is_adopted(Super);
 }
 
+/** @brief how many subobjects of the class @p Base an object of @p Super holds, bases of any access */
+consteval auto subobjects_of(meta::info Super, meta::info Base) -> std::size_t
+{
+  std::vector<meta::info> virtuals;
+  const auto              count = [&virtuals, Base](this auto const& self, meta::info from) -> std::size_t
+  {
+    std::size_t found = 0;
+    for(auto b : bases_of(from, meta::access_context::unchecked()))
+    {
+      const auto base = dealias(type_of(b));
+      if(is_virtual(b))
+      {
+        if(std::ranges::contains(virtuals, base))
+        {
+          continue;
+        }
+        virtuals.push_back(base);
+      }
+      found += base == Base ? 1 : self(base);
+    }
+    return found;
+  };
+  return dealias(Super) == Base ? 1 : count(dealias(Super));
+}
+
+/** @brief the member @p name of @p Super, or of the first public base declaring one
+ *
+ * A private or protected base is left out: Qt does not see it, and nothing but
+ * its own derived class can convert to it.
+ */
+consteval auto reachable_member_named(meta::info Super, std::string_view name) -> meta::info
+{
+  const auto own = meta::member_named(Super, name, meta::access_context::unchecked());
+  if(own != meta::null)
+  {
+    return own;
+  }
+  for(auto b : bases_of(Super, meta::access_context::unprivileged()))
+  {
+    if(const auto found = reachable_member_named(dealias(type_of(b)), name); found != meta::null)
+    {
+      return found;
+    }
+  }
+  return meta::null;
+}
+
 /** @brief whether a data member holds the value of @p Property */
 consteval bool is_backed(meta::info Property)
 {
@@ -1259,7 +1306,7 @@ consteval void check_shadowed_notifiers(meta::info Super, meta::info Base)
 {
   constexpr auto ctx = meta::access_context::unchecked();
   const auto     own = properties_of(Super);
-  for(auto b : bases_of(Base, ctx))
+  for(auto b : bases_of(Base, meta::access_context::unprivileged()))
   {
     const auto base = dealias(type_of(b));
     check_shadowed_notifiers(Super, base);
@@ -1374,8 +1421,9 @@ template <typename Super> constexpr bool valid_properties = [] consteval
 /** @brief rejects a member @p Super does not publish as a property */
 consteval void check_declared(meta::info Super, meta::info Property)
 {
-  const auto owner = parent_of(Property);
-  REFLEX_META_CHECK(owner == dealias(Super)
+  const auto owner  = has_parent(Property) ? parent_of(Property) : meta::null;
+  const bool member = owner != meta::null and meta::is_type(owner) and meta::is_class_type(owner);
+  REFLEX_META_CHECK(not member or owner == dealias(Super)
                         or not meta::is_base_of_type(owner, Super)
                         or not declares_property(owner, Property),
                     std::string{display_string_of(Property)} + " is a property " + class_name_of(Super)
@@ -1441,7 +1489,7 @@ consteval auto required_property_named(meta::info Super, std::string_view name) 
   const auto p = property_named(Super, name);
   if(p == meta::null)
   {
-    const auto found = meta::member_named(Super, name, meta::access_context::unchecked(), true);
+    const auto found = reachable_member_named(Super, name);
     REFLEX_META_CHECK(found == meta::null or not meta::has_annotation(found, ^^prop),
                       "the property " + std::string{name} + " of " + class_name_of(Super)
                           + " is declared by " + class_name_of(parent_of(found)) + "; write "
@@ -1459,10 +1507,15 @@ consteval auto required_property_named(meta::info Super, std::string_view name) 
 /** @brief the member named @p name in @p Super or a base, rejecting an unknown name */
 consteval auto required_member_named(meta::info Super, std::string_view name) -> meta::info
 {
-  const auto p = meta::member_named(Super, name, meta::access_context::unchecked(), true);
+  const auto p = reachable_member_named(Super, name);
   REFLEX_META_CHECK(p != meta::null,
-                    class_name_of(Super) + " and its bases declare no member named "
+                    class_name_of(Super) + " and its public bases declare no member named "
                         + std::string{name},
+                    Super);
+  REFLEX_META_CHECK(subobjects_of(Super, parent_of(p)) == 1,
+                    class_name_of(Super) + " inherits " + class_name_of(parent_of(p))
+                        + " more than once, so its member " + std::string{name}
+                        + " is ambiguous; go through the base that holds the one you mean",
                     Super);
   return p;
 }
@@ -1474,26 +1527,34 @@ enum class change : unsigned
   reset
 };
 
-/** @brief the properties of type @p type in @p Super and its public reflex.qt bases that allow @p Change */
+/** @brief the properties of type @p type in @p Super and its public reflex.qt bases that allow @p Change
+ *
+ * A base @p Super holds more than once is left out: no conversion reaches it, and
+ * the properties of @p Super itself have to stay writable.
+ */
 consteval auto changeable_properties_of(meta::info Super, meta::info type, change Change)
     -> std::vector<meta::info>
 {
   std::vector<meta::info> found;
-  if(names_itself(Super))
+  const auto collect = [&found, Super, type, Change](this auto const& self, meta::info from) -> void
   {
-    for(auto p : properties_of(Super))
+    if(names_itself(from) and subobjects_of(Super, from) == 1)
     {
-      const bool allowed = Change == change::write ? is_writable(p) : is_resettable(p);
-      if(allowed and is_member_of_type(p, type))
+      for(auto p : properties_of(from))
       {
-        found.push_back(p);
+        const bool allowed = Change == change::write ? is_writable(p) : is_resettable(p);
+        if(allowed and is_member_of_type(p, type) and not std::ranges::contains(found, p))
+        {
+          found.push_back(p);
+        }
       }
     }
-  }
-  for(auto b : bases_of(Super, meta::access_context::unprivileged()))
-  {
-    found.append_range(changeable_properties_of(dealias(type_of(b)), type, Change));
-  }
+    for(auto b : bases_of(from, meta::access_context::unprivileged()))
+    {
+      self(dealias(type_of(b)));
+    }
+  };
+  collect(dealias(Super));
   return found;
 }
 

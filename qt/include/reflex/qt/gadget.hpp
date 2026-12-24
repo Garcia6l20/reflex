@@ -297,9 +297,6 @@ public:
 
   explicit gadget(base_type base) : base_type(std::move(base))
   {}
-
-private:
-  static constexpr bool QtGadgetHelper = false;
 };
 }
 
