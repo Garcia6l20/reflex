@@ -1,10 +1,12 @@
 import platform
+import subprocess
 from pathlib import Path
 from xml.sax.saxutils import escape
 
 import pcons
 from pcons import PathToken, context
 from pcons.toolchains.qt import find_qt
+from pcons.toolchains.qt.finder import QtPackage, qt_install
 
 from reflex_build.config import build_dir
 
@@ -123,6 +125,68 @@ def _set_node_vars(node, node_vars):
     info["vars"] = node_vars
 
 
+def _metatypes_dir(qt: QtPackage) -> Path | None:
+    """The directory of the metatypes files Qt installs for its own modules.
+
+    Asked of Qt itself: ``QtPackage.metatypes_files`` tries fixed places under
+    the prefix, and ``/usr/lib/metatypes`` holds the files of Qt 5 where both
+    are installed.
+    """
+    for name in ("qtpaths6", "qmake6", "qtpaths", "qmake"):
+        tool = qt.tool_path(name)
+        if tool is None:
+            continue
+        for variable in ("QT_INSTALL_ARCHDATA", "QT_INSTALL_LIBS"):
+            try:
+                query = subprocess.run(
+                    [tool, "-query", variable],
+                    capture_output=True,
+                    text=True,
+                    check=True,
+                )
+            except (OSError, subprocess.CalledProcessError):
+                break
+            directory = Path(query.stdout.strip()) / "metatypes"
+            if (directory / "qt6core_metatypes.json").is_file():
+                return directory
+    return None
+
+
+def _linked_qt_modules(targets) -> set[str]:
+    """The Qt modules in the public link closure of ``targets``, as ``Widgets``."""
+    seen = {}
+    pending = list(targets)
+    while pending:
+        target = pending.pop()
+        if isinstance(target, str) or target.name in seen:
+            continue
+        seen[target.name] = target
+        pending.extend(target.public.link_libs)
+    return {name.removeprefix("Qt6") for name in seen if name.startswith("Qt6")}
+
+
+def _foreign_metatypes(
+    name: str, qt: QtPackage | None, modules: set[str]
+) -> list[Path]:
+    """The metatypes files of ``modules``, for the QML module ``name``."""
+    directory = None if qt is None else _metatypes_dir(qt)
+    if directory is None:
+        print(
+            f"-- {name}: Qt's metatypes not found, qmllint will not know its base classes"
+        )
+        return []
+    found = []
+    for module in sorted(modules):
+        file = directory / f"qt6{module.lower()}_metatypes.json"
+        if file.is_file():
+            found.append(file)
+        else:
+            print(
+                f"-- {name}: no metatypes for Qt {module}, qmllint will not know its classes"
+            )
+    return found
+
+
 def qml_module(name, env, *, uri, qml_files, metatypes, link=(), version="1.0"):
     """Build a QML module whose types come from a metatypes document.
 
@@ -140,6 +204,12 @@ def qml_module(name, env, *, uri, qml_files, metatypes, link=(), version="1.0"):
     write it out. Each file is embedded under ``:/qt/qml/<uri as path>/`` next
     to a synthesized ``qmldir`` and the generated ``.qmltypes``, and its stem
     names the QML type.
+
+    The registrar is given the metatypes of Core, Qml and every Qt module in
+    ``link``, and the ``qmldir`` depends on the QML module that exports those
+    types. Without both a class over ``QAbstractListModel`` or ``QQuickItem`` has
+    a base ``qmllint`` cannot resolve. Link the module of each Qt class a
+    published type derives.
 
     Returns an object target, so ``app.link(module)`` pulls the registration
     and the resources into the application.
@@ -165,6 +235,9 @@ def qml_module(name, env, *, uri, qml_files, metatypes, link=(), version="1.0"):
     registrar = env.qt.TypeRegistrar(
         qt_dir / f"{name}_qmltyperegistrations.cpp", [metatypes]
     )[0]
+    qt_modules = _linked_qt_modules(link) | {"Core", "Qml"}
+    foreign = _foreign_metatypes(name, qt_install(project, env), qt_modules)
+    registrar.implicit_deps.extend(project.node(file) for file in foreign)
     _set_node_vars(
         registrar,
         {
@@ -177,7 +250,9 @@ def qml_module(name, env, *, uri, qml_files, metatypes, link=(), version="1.0"):
                 ),
                 path_type="build",
             ),
-            "QMLFOREIGN": [],
+            "QMLFOREIGN": ["--foreign-types", ",".join(map(str, foreign))]
+            if foreign
+            else [],
         },
     )
 
@@ -185,6 +260,7 @@ def qml_module(name, env, *, uri, qml_files, metatypes, link=(), version="1.0"):
         f"module {uri}",
         f"typeinfo {qmltypes_name}",
         f"prefer :/qt/qml/{uri_path}/",
+        f"depends {'QtQuick' if 'Quick' in qt_modules else 'QtQml'}",
     ]
     qmldir += [
         f"{Path(qml).stem} {major}.{minor} {Path(qml).name}" for qml in qml_files

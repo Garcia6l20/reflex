@@ -1306,6 +1306,10 @@ writes the metatypes document moc would write. `qml_module` hands that document 
 the `.qmltypes` under `:/qt/qml/<uri as path>/`. `qml_files` are relative to the project
 root.
 
+`link` holds every Qt module whose classes the published types derive, `qt_qml.Quick` for a
+`QQuickItem`. The registrar reads the types of those modules, and of Core and Qml always, so
+`qmllint` knows the members a type inherits.
+
 `include_roots` are the include directories the module compiles the registration with. They
 decide how the registration spells your header, `app/thing.hpp` instead of an absolute path.
 
