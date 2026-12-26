@@ -6,10 +6,13 @@
 #include <QtCore/QObject>
 #include <QtCore/QPointer>
 #include <QtCore/QString>
+#include <QtCore/QStringList>
+#include <QtCore/QUrl>
 #include <QtQml/QJSValue>
 #include <QtQml/QQmlApplicationEngine>
 #include <QtQml/QQmlComponent>
 
+#include <memory>
 #include <string>
 
 /** @file
@@ -119,6 +122,47 @@ TEST_CASE("the engine knows a property by its published name")
   CHECK(root->property("speeds").value<QJSValue>().toVariant().toList() == QVariantList{12, 15});
   CHECK(root->property("boundDouble").toInt() == 30);
   CHECK(root->property("boundReachable").toInt() == 1550);
+}
+
+TEST_CASE("a handler of a generated signal reads the property, or takes the value")
+{
+  application();
+
+  static QStringList warnings;
+  warnings.clear();
+  const auto previous = qInstallMessageHandler(
+      [](QtMsgType, QMessageLogContext const&, QString const& text) { warnings.push_back(text); });
+
+  QQmlEngine    engine;
+  QQmlComponent component(&engine);
+  component.setData(R"(
+import QtQml
+import Reflex.EngineTest
+
+Probe {
+    property var seen: []
+
+    onLevelChanged: seen.push("read " + level)
+    onSpeedChanged: v => seen.push("arrow " + v)
+    onGaugeChanged: function(v) { seen.push("function " + v) }
+    onReachableChanged: seen.push("computed " + reachable)
+}
+)",
+                    QUrl{QStringLiteral("qrc:/handlers.qml")});
+  const std::unique_ptr<QObject> root{component.create()};
+  if(root)
+  {
+    root->setProperty("speed", 5);
+    root->setProperty("level", 7);
+    root->setProperty("gauge", 9);
+  }
+  qInstallMessageHandler(previous);
+
+  INFO(component.errorString().toStdString());
+  REQUIRE(root != nullptr);
+  CHECK(warnings.join(u'\n').toStdString() == "");
+  CHECK(root->property("seen").value<QJSValue>().toVariant().toStringList().join(u',').toStdString()
+        == "arrow 5,computed 500,read 7,computed 507,function 9");
 }
 
 TEST_CASE("the engine reads adopted gadgets as QML value types")

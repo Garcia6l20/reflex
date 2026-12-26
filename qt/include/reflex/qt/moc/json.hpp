@@ -323,9 +323,7 @@ template <typename T> auto describe() -> class_meta
       {
         constexpr auto value_text = std::define_static_string(
             detail::type_name_of<T>(qt::detail::declared_type_of(entry.member)));
-        described_method.arguments.push_back(
-            {.name = std::string{qt::detail::published_name_of(entry.member)},
-             .type = std::string{value_text}});
+        described_method.arguments.push_back({.name = {}, .type = std::string{value_text}});
       }
     }
     else

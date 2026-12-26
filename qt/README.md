@@ -1509,8 +1509,9 @@ documents and the `.qmltypes`, and a unit test compares the metaobjects. What di
 - **Enumerations.** moc publishes what `Q_ENUM` and `Q_FLAG` mark, whatever the access.
   Here a public one is published unasked, and a flags alias next to its enumeration, so
   `enumeratorCount()` can be higher.
-- **Signal parameter names.** Empty on a `signal` member, since a data member carries
-  types and not names. A generated notify signal names its argument after the property.
+- **Signal parameter names.** Empty, on a `signal` member since a data member carries types and not
+  names, and on a generated notify signal so that `onValueChanged: use(value)` in QML reads the
+  property. `onValueChanged: v => use(v)` takes the argument.
 - **`T&` parameters.** Published as `T`, so QML, a queued connection and `SIGNAL(s(int))`
   can use them. What the slot writes through the reference reaches the caller only in a
   direct call or a direct `invokeMethod`. `T&&` is a compile error, and moc's output for

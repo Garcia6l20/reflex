@@ -161,6 +161,7 @@ TEST_CASE("class infos and properties survive the object half")
   CHECK(value.isWritable());
   CHECK(value.hasNotifySignal());
   CHECK(value.notifySignal().methodSignature() == QByteArrayLiteral("valueChanged(int)"));
+  CHECK(value.notifySignal().parameterNames() == QList<QByteArray>{QByteArray{}});
 
   const auto tag = mo.property(mo.propertyOffset() + 1);
   CHECK(std::string_view{tag.name()} == "tag");

@@ -88,12 +88,12 @@ public:
   Qt::Alignment align = Qt::AlignLeft;
 
 Q_SIGNALS:
-  void bumped(int amount);
-  void nudged(int amount);
-  void countChanged(int count);
-  void extraChanged(int extra);
-  void modeChanged(Mode mode);
-  void alignChanged(Qt::Alignment align);
+  void bumped(int);
+  void nudged(int);
+  void countChanged(int);
+  void extraChanged(int);
+  void modeChanged(Mode);
+  void alignChanged(Qt::Alignment);
 
 public Q_SLOTS:
   void increment(int by)
@@ -130,7 +130,7 @@ public:
   int level = 0;
 
 Q_SIGNALS:
-  void levelChanged(int level);
+  void levelChanged(int);
 };
 
 /** @brief the gadget half of the pair, mirroring `twin_gadget`
@@ -207,7 +207,7 @@ public:
   int level = 0;
 
 Q_SIGNALS:
-  void levelChanged(int level);
+  void levelChanged(int);
 
 public Q_SLOTS:
   void climb()
@@ -227,7 +227,7 @@ public:
   int depth = 0;
 
 Q_SIGNALS:
-  void depthChanged(int depth);
+  void depthChanged(int);
 
 public Q_SLOTS:
   void dive()
@@ -276,7 +276,7 @@ public:
   Options options;
 
 Q_SIGNALS:
-  void optionsChanged(mirror_flags::Options options);
+  void optionsChanged(mirror_flags::Options);
 
 protected Q_SLOTS:
   void guarded()
@@ -306,7 +306,7 @@ public:
   int weight = 0;
 
 Q_SIGNALS:
-  void weightChanged(int weight);
+  void weightChanged(int);
 };
 
 /** @brief the QML value type an adopted struct produces, mirroring `twin_adopted` */
@@ -439,8 +439,8 @@ private:
   Bits  bits;
 
 Q_SIGNALS:
-  void stateChanged(State state);
-  void bitsChanged(mirror_policy::Bits bits);
+  void stateChanged(State);
+  void bitsChanged(mirror_policy::Bits);
 
 private Q_SLOTS:
   void take(Cache cache, State next, Speed speed, Bits mask)
@@ -494,7 +494,7 @@ public:
   const QObject*      target = nullptr;
 
 Q_SIGNALS:
-  void spelled(QList<unsigned int> list, const QObject* object);
+  void spelled(QList<unsigned int>, const QObject*);
 
 public Q_SLOTS:
   void text(const char*)
@@ -643,9 +643,9 @@ public:
   int plain  = 0;
 
 Q_SIGNALS:
-  void valueChanged(int value);
+  void valueChanged(int);
   void sizeChanged();
-  void plainChanged(int plain);
+  void plainChanged(int);
 };
 
 /** @brief properties with `RESET`, mirroring `twin_reset` */
@@ -686,8 +686,8 @@ public:
   int count = 0;
 
 Q_SIGNALS:
-  void levelChanged(int level);
-  void countChanged(int count);
+  void levelChanged(int);
+  void countChanged(int);
 };
 
 /** @brief properties whose name is not the member's, mirroring `twin_named` */
@@ -713,8 +713,8 @@ public:
   int m_gear  = 0;
 
 Q_SIGNALS:
-  void speedChanged(int speed);
-  void gearChanged(int gear);
+  void speedChanged(int);
+  void gearChanged(int);
 };
 
 /** @brief properties read through a function, mirroring `twin_computed` */
@@ -764,9 +764,9 @@ public:
 
 Q_SIGNALS:
   void relabelled();
-  void areaChanged(int area);
-  void edgeChanged(int edge);
-  void perimeterChanged(int perimeter);
+  void areaChanged(int);
+  void edgeChanged(int);
+  void perimeterChanged(int);
 };
 
 /** @brief the same on a gadget, mirroring `twin_computed_gadget` */

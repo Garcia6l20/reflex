@@ -151,7 +151,7 @@ TEST_CASE("a class describes itself the way moc describes its Q_OBJECT mirror")
         described.signal_methods, std::string{"extraChanged"}, &moc::method_meta::name);
     REQUIRE(notifier != described.signal_methods.end());
     REQUIRE_EQ(notifier->arguments.size(), 1u);
-    CHECK_EQ(notifier->arguments.front().name, "extra");
+    CHECK_FALSE(notifier->arguments.front().name.has_value());
     CHECK_EQ(notifier->arguments.front().type, "int");
     CHECK_FALSE(extra.read.has_value());
     CHECK_FALSE(extra.write.has_value());

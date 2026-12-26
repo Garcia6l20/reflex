@@ -20,12 +20,12 @@ Normalization drops what the two sides cannot agree on by construction: keys are
 sorted, `lineNumber` / `inputFile` / `outputRevision` are removed, and the class
 name is folded to CLASS on both sides.
 
-Two real divergences are dropped on top of that, and both are recorded rather
-than papered over in the mirror: signal parameter names, which a `signal<int>`
-data member cannot carry, and the class qualification on a type name, which moc
-echoes from the declaration and reflection cannot see. Both are dropped before
+One real divergence is dropped on top of that, and it is recorded rather than
+papered over in the mirror: the class qualification on a type name, which moc
+echoes from the declaration and reflection cannot see. It is dropped before
 qmltyperegistrar runs, so the generated .qmltypes are compared on everything
-else.
+else. The mirror declares its signals without parameter names, which is what a
+reflex signal publishes.
 
 Everything else that differs is a finding.
 
@@ -116,15 +116,6 @@ def drop_class_qualified_types(documents):
                     method["returnType"] = QUALIFIED.sub("", method["returnType"])
                     for argument in method.get("arguments", []):
                         argument["type"] = QUALIFIED.sub("", argument["type"])
-    return documents
-
-
-def drop_signal_argument_names(documents):
-    for document in documents:
-        for described in document.get("classes", []):
-            for signal in described.get("signals", []):
-                for argument in signal.get("arguments", []):
-                    argument.pop("name", None)
     return documents
 
 
@@ -230,15 +221,13 @@ def main():
         tmp = pathlib.Path(raw)
 
         moc_documents = drop_class_qualified_types(
-            drop_signal_argument_names(
-                [run_moc(moc, headers, HERE / "moc-mirror.hpp", tmp / "moc_mirror.cpp")]
-            )
+            [run_moc(moc, headers, HERE / "moc-mirror.hpp", tmp / "moc_mirror.cpp")]
         )
 
         reflex_json = tmp / "reflex_twin.json"
         subprocess.run([args.exporter, reflex_json, "-C", args.compile_dir], check=True)
         reflex_documents = drop_class_qualified_types(
-            drop_signal_argument_names(json.loads(reflex_json.read_text()))
+            json.loads(reflex_json.read_text())
         )
 
         metatypes_diff = unified(

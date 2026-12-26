@@ -740,8 +740,7 @@ template <typename Tag, typename Super> struct meta_strings
                          empty_string_index,
                          QMC::AccessPublic,
                          QMetaType::Void,
-                         {{{meta_type_id_of(declared_type_of(p)),
-                            index_of(published_name_of(p))}}});
+                         {{{meta_type_id_of(declared_type_of(p)), empty_string_index}}});
       }
     }
     else
