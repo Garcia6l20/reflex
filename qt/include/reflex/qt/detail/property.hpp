@@ -2057,13 +2057,20 @@ consteval bool is_announceable(meta::info Property)
   return not property_spec_of(Property).constant and is_observed(parent_of(Property), Property);
 }
 
-/** @brief what the member handed to `set`, `reset` or `announce` has to be */
+/** @brief what the member handed to `set`, `reset`, `announce` or `change` has to be */
 enum class change : unsigned
 {
   write,
   reset,
-  announce
+  announce,
+  assign
 };
+
+/** @brief whether the class itself can assign the member behind @p Property, which Qt may not write */
+consteval bool is_assignable(meta::info Property)
+{
+  return is_backed(Property) and not property_spec_of(Property).constant;
+}
 
 /** @brief whether @p Property allows @p Change */
 consteval bool allows(meta::info Property, change Change)
@@ -2076,6 +2083,8 @@ consteval bool allows(meta::info Property, change Change)
     return is_resettable(Property);
   case change::announce:
     return is_announceable(Property);
+  case change::assign:
+    return is_assignable(Property);
   }
   return false;
 }
@@ -2083,14 +2092,34 @@ consteval bool allows(meta::info Property, change Change)
 /** @brief the member function @p Change stands for, and the property it takes, for a message */
 consteval auto name_of(change Change) -> std::string_view
 {
-  return Change == change::write ? "set" : Change == change::reset ? "reset" : "announce";
+  switch(Change)
+  {
+  case change::write:
+    return "set";
+  case change::reset:
+    return "reset";
+  case change::announce:
+    return "announce";
+  case change::assign:
+    return "change";
+  }
+  return "";
 }
 
 consteval auto target_of(change Change) -> std::string_view
 {
-  return Change == change::write   ? "a writable"
-       : Change == change::reset   ? "a resettable"
-                                   : "an announceable";
+  switch(Change)
+  {
+  case change::write:
+    return "a writable";
+  case change::reset:
+    return "a resettable";
+  case change::announce:
+    return "an announceable";
+  case change::assign:
+    return "a changeable";
+  }
+  return "";
 }
 
 /** @brief the properties of type @p type in @p Super and its public reflex.qt bases that allow @p Change
@@ -2123,14 +2152,34 @@ consteval auto changeable_properties_of(meta::info Super, meta::info type, chang
   return found;
 }
 
+/** @brief the properties @ref changeable_properties_of finds for `change` and not for `set` */
+consteval auto read_only_properties_of(meta::info Super, meta::info type) -> std::vector<meta::info>
+{
+  auto found = changeable_properties_of(Super, type, change::assign);
+  std::erase_if(found, [](meta::info p) { return is_writable(p); });
+  return found;
+}
+
 /** @brief rejects a @p Change of a member of a type no fitting property of @p Super has */
 consteval bool check_changeable(meta::info Super, meta::info type, change Change)
 {
-  const std::string_view cure =
-      Change == change::write ? "annotate the member with prop{}, and leave .write on"
-      : Change == change::reset
-          ? "give the property a qt::resetter"
-          : "the property needs a qt::listener or a notify signal, and cannot be constant";
+  const auto cure = [&] -> std::string_view
+  {
+    switch(Change)
+    {
+    case change::write:
+      return read_only_properties_of(Super, type).empty()
+               ? "annotate the member with prop{}, and leave .write on"
+               : "one is declared .write = false, which the class writes with change(member, value)";
+    case change::reset:
+      return "give the property a qt::resetter";
+    case change::announce:
+      return "the property needs a qt::listener or a notify signal, and cannot be constant";
+    case change::assign:
+      return "annotate the member with prop{}, and not as .constant";
+    }
+    return "";
+  }();
   REFLEX_META_CHECK(not changeable_properties_of(Super, type, Change).empty(),
                     class_name_of(Super) + " has no "
                         + std::string{target_of(Change).substr(target_of(Change).find(' ') + 1)}
@@ -2634,14 +2683,19 @@ template <typename Super, meta::info... Keys> struct joint_change
   static constexpr auto table =
       std::define_static_array(joint_table({properties.begin(), properties.end()}));
 
-  /** @brief where @p Property is in @ref properties */
+  /** @brief the position of a property nobody hears change, which @ref announce never takes */
+  static constexpr std::size_t unheard = std::size_t(-1);
+
+  /** @brief where @p Property is in @ref properties, which has to hold it */
   template <meta::info Property> static consteval auto position_of() -> std::size_t
   {
+    static_assert(std::ranges::contains(properties, Property),
+                  "the property is not one this change can announce");
     return std::size_t(std::ranges::find(properties, Property) - properties.begin());
   }
 
   /** @brief Announces the properties at the positions @p named, then what depends on them. */
-  static void announce(Super& self, std::array<std::size_t, sizeof...(Keys)> const& named)
+  static void announce(Super& self, std::span<std::size_t const> named)
   {
     std::array<bool, properties.size()>       changed{};
     std::array<joint_step, properties.size()> steps{};
@@ -2689,6 +2743,69 @@ private:
   }
 };
 
+/** @brief the property named @p name, rejecting one `change` cannot assign */
+consteval auto required_assignable_named(meta::info Super, std::string_view name) -> meta::info
+{
+  const auto p = required_member_named(Super, name);
+  check_declared(parent_of(p), p);
+  REFLEX_META_CHECK(is_backed(p),
+                    "the property " + std::string{name}
+                        + " is computed, so it has no member to change; change what it is computed "
+                          "from",
+                    p);
+  REFLEX_META_CHECK(is_assignable(p),
+                    "the property " + std::string{name} + " is constant and cannot be changed",
+                    p);
+  return p;
+}
+
+/** @brief whether @p arguments are members, each followed by a value that converts to its type */
+consteval bool are_changes(std::vector<meta::info> const& arguments)
+{
+  if(arguments.empty() or arguments.size() % 2 != 0)
+  {
+    return false;
+  }
+  for(std::size_t i = 0; i < arguments.size(); i += 2)
+  {
+    if(not is_lvalue_reference_type(arguments[i])
+       or not is_convertible_type(arguments[i + 1], remove_cvref(arguments[i])))
+    {
+      return false;
+    }
+  }
+  return true;
+}
+
+/** @brief rejects @p arguments that @ref are_changes refuses, naming the first at fault */
+consteval bool check_changes(std::vector<meta::info> const& arguments)
+{
+  const std::string form = "change takes members, each followed by a value that converts to its "
+                           "type: change(x, to_x, y, to_y)";
+  REFLEX_META_CHECK(not arguments.empty() and arguments.size() % 2 == 0, form, meta::null);
+  for(std::size_t i = 0; i < arguments.size(); i += 2)
+  {
+    REFLEX_META_CHECK(are_changes({arguments[i], arguments[i + 1]}),
+                      form + "; pair " + std::to_string(i / 2 + 1) + " is "
+                          + std::string{display_string_of(arguments[i])} + " and "
+                          + std::string{display_string_of(arguments[i + 1])},
+                      meta::null);
+  }
+  return true;
+}
+
+/** @brief rejects a value of type @p Value for the member behind @p Property */
+consteval bool check_changeable_to(meta::info Property, meta::info Value)
+{
+  REFLEX_META_CHECK(is_convertible_type(Value, declared_type_of(Property)),
+                    "change<\"" + std::string{published_name_of(Property)}
+                        + "\">() takes a value that converts to "
+                        + std::string{display_string_of(declared_type_of(Property))} + ", and not "
+                        + std::string{display_string_of(Value)},
+                    Property);
+  return true;
+}
+
 /** @brief whether two values of @p T compare
  *
  * Qt's trait and not a `requires`: the `operator==` of `std::vector<T>` is
@@ -2705,6 +2822,127 @@ template <typename T>
 constexpr bool is_view = std::ranges::view<T> or std::same_as<T, QStringView>
                       or std::same_as<T, QByteArrayView> or std::same_as<T, QAnyStringView>
                       or std::same_as<T, QLatin1StringView> or std::same_as<T, QUtf8StringView>;
+
+/** @brief a byte whose address names @p Property at run time
+ *
+ * Not `const`, so a linker that folds equal read-only data keeps one for each.
+ */
+template <meta::info Property> inline char property_tag{};
+
+/** @brief a write or a reset whose setter or resetter is running, on the stack of its thread
+ *
+ * `change` on the same property leaves the announcement to it. Such a write
+ * found further out counts as well: it announces when its setter returns.
+ */
+class running_accessor
+{
+public:
+  /** @param tag names the property, since a gadget shares its address with its first member
+   *  @param alive the guard of the object, null for a gadget. A new object may take its address.
+   *  @param deferred set when `change` leaves an announcement to the write */
+  running_accessor(void const*         member,
+                   char const*         tag,
+                   object_watch const* alive,
+                   bool&               deferred)
+      : member_{member}, tag_{tag}, alive_{alive}, deferred_{deferred}, outer_{innermost_}
+  {
+    innermost_ = this;
+  }
+
+  ~running_accessor()
+  {
+    innermost_ = outer_;
+  }
+
+  running_accessor(running_accessor const&)            = delete;
+  running_accessor& operator=(running_accessor const&) = delete;
+
+  /** @brief the one running in this thread for the property @p tag stored in @p member, or null */
+  static auto find(void const* member, char const* tag) -> running_accessor*
+  {
+    for(auto* it = innermost_; it != nullptr; it = it->outer_)
+    {
+      if(it->member_ == member and it->tag_ == tag and (it->alive_ == nullptr or *it->alive_))
+      {
+        return it;
+      }
+    }
+    return nullptr;
+  }
+
+  /** @brief Leaves a change that was made to this write, which then announces whatever it compares. */
+  void defer()
+  {
+    deferred_ = true;
+  }
+
+private:
+  static inline constinit thread_local running_accessor* innermost_ = nullptr;
+
+  void const*         member_;
+  char const*         tag_;
+  object_watch const* alive_;
+  bool&               deferred_;
+  running_accessor*   outer_;
+};
+
+/** @brief whether a setter or a resetter of @p Super serves @p Property */
+consteval bool has_writing_accessor(meta::info Super, meta::info Property)
+{
+  return accessor_for<^^setter_t>(Super, Property) != meta::null
+      or accessor_for<^^resetter_t>(Super, Property) != meta::null;
+}
+
+/** @brief Announces a change left to a write whose setter threw. */
+template <typename Super, meta::info Property>
+[[gnu::cold, gnu::noinline]] void notify_deferred(auto& self, auto const& alive)
+{
+  notify_change<Super, Property>(self, alive);
+}
+
+/** @brief Runs @p change, a setter or a resetter of @p Property.
+ *
+ * When it throws, what `change` left to the write is announced before the
+ * exception goes on. An exception from a slot told then takes its place.
+ *
+ * @return whether `change` left an announcement to the write
+ */
+template <typename Super, meta::info Property>
+bool run_accessor(auto& self, auto const& alive, auto&& change)
+{
+  if constexpr(is_backed(Property))
+  {
+    object_watch const* guard = nullptr;
+    if constexpr(std::same_as<std::remove_cvref_t<decltype(alive)>, object_watch>)
+    {
+      guard = &alive;
+    }
+    bool deferred = false;
+    try
+    {
+      const running_accessor running{
+          std::addressof(qt::access<Super>::template member<Property>(self)),
+          &property_tag<Property>,
+          guard,
+          deferred};
+      change();
+    }
+    catch(...)
+    {
+      if(deferred and alive)
+      {
+        notify_deferred<Super, Property>(self, alive);
+      }
+      throw;
+    }
+    return deferred;
+  }
+  else
+  {
+    change();
+    return false;
+  }
+}
 
 /** @brief Runs @p change, a member function of @p Super's, and notifies what it did to @p Property.
  *
@@ -2727,8 +2965,8 @@ template <typename Super, meta::info Property> void notify_after(auto& self, aut
   {
     const property_type before = read_property<Super, Property>(self);
     const auto          alive  = watch<Super>(self);
-    change();
-    if(alive and not(before == read_property<Super, Property>(self)))
+    const bool deferred = run_accessor<Super, Property>(self, alive, change);
+    if(alive and (deferred or not(before == read_property<Super, Property>(self))))
     {
       notify_change<Super, Property>(self, alive);
     }
@@ -2736,10 +2974,64 @@ template <typename Super, meta::info Property> void notify_after(auto& self, aut
   else
   {
     const auto alive = watch<Super>(self);
-    change();
+    run_accessor<Super, Property>(self, alive, change);
     if(alive)
     {
       notify_change<Super, Property>(self, alive);
+    }
+  }
+}
+
+/** @brief Assigns @p value to @p member, and tells whether that changed it.
+ *
+ * Every assignment of a type that does not compare is a change.
+ */
+template <typename T> bool assign_member(T& member, T& value)
+{
+  if constexpr(comparable<T> and requires { member == value; })
+  {
+    if(member == value)
+    {
+      return false;
+    }
+  }
+  member = std::move(value);
+  return true;
+}
+
+/** @brief the write in progress that announces a change of @p Property in its member @p member */
+template <typename Super, meta::info Property>
+auto write_in_progress(auto const& member) -> running_accessor*
+{
+  if constexpr(has_writing_accessor(^^Super, Property))
+  {
+    return running_accessor::find(std::addressof(member), &property_tag<Property>);
+  }
+  else
+  {
+    return nullptr;
+  }
+}
+
+/** @brief Assigns @p value to the member behind @p Property, and announces a change somebody hears. */
+template <typename Super, meta::info Property, typename T> void change_property(auto& self, T& value)
+{
+  [[maybe_unused]] static constexpr bool checked = valid_properties<Super>;
+
+  auto&      member  = qt::access<Super>::template member<Property>(self);
+  const bool changed = assign_member(member, value);
+  if constexpr(is_observed(^^Super, Property))
+  {
+    if(changed)
+    {
+      if(auto* const write = write_in_progress<Super, Property>(member))
+      {
+        write->defer();
+      }
+      else
+      {
+        notify_change<Super, Property>(self);
+      }
     }
   }
 }

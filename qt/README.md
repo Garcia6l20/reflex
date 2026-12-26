@@ -83,7 +83,7 @@ to know the class that emits it.
 | `CONSTANT`, `FINAL`, `REQUIRED` | `prop{.constant = true}`, `.final`, `.required` |
 | `Q_SIGNALS: void moved(int);` | `signal<int> moved{this};` |
 | `emit moved(3);` | `moved(3);` |
-| `emit xChanged(x);` | nothing after `set`, [`announce(x)`](#announcing-a-change) after a plain assignment |
+| `emit xChanged(x);` | nothing after `set` or [`change`](#changing-a-read-only-property), [`announce(x)`](#announcing-a-change) after a plain assignment |
 | `public Q_SLOTS: void go();` | `[[= qt::slot]] void go();` |
 | `Q_INVOKABLE int f() const;` | `[[= qt::invocable]] int f() const;` |
 | `Q_ENUM(E)`, `Q_FLAG(F)` | nothing for a public one, `[[= qt::publish]]` for a private one |
@@ -273,16 +273,54 @@ const QVariant boxed = s.property("volume");    // QVariant(int, 9)
 
 `s.property<"volume">()` runs the getter where `s.volume` reads the member.
 
-A `.write = false` property is read-only for `set` too. The class changes the member and
-[announces it](#announcing-a-change):
+A `.write = false` property is read-only for `set` too. The class writes it with
+[`change`](#changing-a-read-only-property).
+
+#### Changing a read-only property
+
+`change` is the write a class does on its own state. It is protected, so nobody outside the class
+can call it:
 
 ```cpp
-void measure(int level)
+struct cursor : qt::object<cursor>
 {
-  peak = level;
-  announce(peak);
-}
+  [[= qt::prop{.write = false}]] int x = 0;
+  [[= qt::prop{.write = false}]] int y = 0;
+
+  [[= qt::prop{}, = qt::depends<^^x, ^^y>]] int distance() const
+  {
+    return x + y;
+  }
+
+  void moveTo(int to_x, int to_y)
+  {
+    change(x, to_x, y, to_y);    // xChanged, yChanged, then distanceChanged once
+  }
+
+  void home()
+  {
+    change(x, 0);
+    change<"y">(0);
+  }
+};
 ```
+
+- It takes any property held in a data member, writable or not, and refuses a constant one.
+- It assigns the member and runs no [setter](#accessors), where `set` runs it. The listener and the
+  signal follow [when the value differs](#what-counts-as-a-change).
+- With several members, every value is converted, then all are assigned, then those that changed are
+  announced as by one [`announce`](#announcing-a-change). `change(x, y, y, x)` swaps them, and a
+  member given twice takes its last value, at its last place.
+- A property with no listener, no signal and nothing that depends on it is assigned, and nobody is
+  told.
+- In the setter or the resetter of the property, it leaves the announcement to the write that runs
+  them. The write announces when they return, so the property is announced once, with its last
+  value. When they throw, it announces what was changed and lets the exception go on, or the one a
+  slot throws at that moment in its place. The other properties of the same call are announced at
+  once. A setter that runs an event loop, for a dialog, delays it until it returns.
+- The setter and `set` have to be compiled into the same library when the build hides its symbols.
+  A setter in another [shared library](#shared-libraries) announces a second time.
+- In a class template, write `this->change(...)`.
 
 #### A name of its own
 
@@ -320,15 +358,18 @@ type, four mistakes compile and end in a `qFatal` naming the class:
 - a member that carries no `prop{}`
 - a copy, `int v = s.volume; s.set(v, 7)`
 - a member of another object, `s.set(other.volume, 7)`
-- a property declared `.write = false`
+- a property declared `.write = false`, for which the message names
+  [`change`](#changing-a-read-only-property)
 
 `setProperty<"volume">` cannot make them: a wrong name or a read-only property is a
 compile error.
 
-A class with a member function named `set`, `reset` or `announce` hides the one here. Write
+A class with a member function named `set`, `reset`, `announce` or `change` hides the one here. Write
 `this->object::set(member, value)` there, and `resetProperty(member)` for a reset. The other way
-around, `object` hides a function of these names in the Qt parent. Call it through the parent,
-`this->QThing::announce()`.
+around, `object` hides a function of these names in a base, a Qt class or a reflex one. Call it with
+the class name, `this->QThing::announce()`. For a slot `change` of a base `document`, write
+`d.document::change()` and `connect(&b, &button::clicked, &d, &document::change)`. `d.change()`
+fails with *is protected within this context*.
 
 #### Move-only types
 
@@ -467,7 +508,7 @@ struct scaled : qt::object<scaled>
 
   [[= qt::setter<^^raw>]] void setRaw(int value)
   {
-    raw = value / 2;
+    change(raw, value / 2);
   }
 
   [[= qt::listener<^^raw>]] void onRawChanged()
@@ -482,7 +523,10 @@ struct scaled : qt::object<scaled>
 - A **getter** is callable with no argument and returns the property's type or one
   converting to it.
 - A **setter** is callable with one lvalue of the property's type: `QString const&` and
-  `QStringView` do for a `QString`, `QString&&` does not. It replaces the assignment.
+  `QStringView` do for a `QString`, `QString&&` does not. It replaces the assignment. Write the
+  member with [`change`](#changing-a-read-only-property) in it: the change is announced once,
+  through `set`, through Qt and when C++ calls the setter directly. After a plain assignment a
+  direct call tells nobody.
 - A **listener** runs after a change, before the notify signal. It is callable with the
   value, `void onRawChanged(int value)`, or with no argument. One that could take either
   gets the value when its parameter has exactly the property's type. For a write-only
@@ -511,7 +555,7 @@ struct heater : qt::object<heater>
 
   [[= qt::resetter<^^target>]] void resetTarget()
   {
-    target = 20;
+    change(target, 20);
   }
 };
 ```
@@ -525,12 +569,8 @@ h.resetProperty<"target">();    // the same by name
 
 `QMetaProperty::reset` and `target = undefined` in QML run it too.
 
-**Calling `resetTarget()` itself notifies nobody.** Connect a button to a lambda calling
-`reset`, or to a slot that does:
-
-```cpp
-QObject::connect(&button, &QPushButton::clicked, &h, [&h] { h.reset(h.target); });
-```
+`resetTarget()` called by itself, from C++ or from a button, notifies as well, since it writes with
+`change`.
 
 `reset(member)` refuses what `set` refuses, in the same way. A property declared `.write =
 false` may have a resetter, for C++ and `QMetaProperty::reset`: QML refuses any assignment
@@ -553,15 +593,14 @@ Where nothing can be compared, every write notifies:
 A pointer is compared as a pointer: a setter that changes what a `std::shared_ptr` points at
 notifies nobody.
 
-A setter that notifies by itself, or calls `set` on its own property, is counted on top:
-two notifications for one change. A setter that applies the value later does have to
-notify, once the value lands:
+A setter that calls `announce` on its own property is counted on top: two notifications for one
+change. One that calls `set` on it recurses without end. [`change`](#changing-a-read-only-property)
+is the write to use there, and in a function that applies the value later:
 
 ```cpp
 void applied()
 {
-  speed = requested;
-  announce(speed);
+  change(speed, requested);
 }
 ```
 
@@ -675,7 +714,7 @@ p.set(p.width, 5);    // widthChanged(5), areaChanged(15), costChanged(150)
 ### Announcing a change
 
 `announce` runs the listener and emits the notify signal of a property that changed without
-`set`:
+`set` or `change`, for a class that assigns first and tells later:
 
 ```cpp
 struct recorder : qt::object<recorder>

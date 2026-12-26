@@ -77,8 +77,7 @@ struct motor : qt::object<motor>
 
   void applied()
   {
-    speed = requested;
-    announce(speed);
+    change(speed, requested);
   }
 
   int requested = 0;
@@ -90,7 +89,7 @@ struct heater : qt::object<heater>
 
   [[= qt::resetter<^^target>]] void resetTarget()
   {
-    target = 20;
+    change(target, 20);
   }
 };
 
@@ -289,7 +288,7 @@ struct scaled : qt::object<scaled>
 
   [[= qt::setter<^^raw>]] void setRaw(int value)
   {
-    raw = value / 2;
+    change(raw, value / 2);
   }
 
   [[= qt::listener<^^raw>]] void onRawChanged()
@@ -609,6 +608,8 @@ TEST_CASE("README: accessors")
   CHECK(s.raw == 5);
   CHECK(s.property<"raw">() == 10);
   CHECK(s.changes == 1);
+  s.setRaw(20);
+  CHECK(s.changes == 2);
 }
 
 TEST_CASE("README: naming conventions")
@@ -703,6 +704,10 @@ TEST_CASE("README: a property resets")
 
   h.set(h.target, 25);
   h.resetProperty<"target">();
+  CHECK(seen == 20);
+
+  h.set(h.target, 25);
+  h.resetTarget();
   CHECK(seen == 20);
 
   const QMetaObject& mo = heater::staticMetaObject;
@@ -904,6 +909,44 @@ struct marker : qt::object<marker>
     announce(x, y);
   }
 };
+
+struct cursor : qt::object<cursor>
+{
+  [[= qt::prop{.write = false}]] int x = 0;
+  [[= qt::prop{.write = false}]] int y = 0;
+
+  [[= qt::prop{}, = qt::depends<^^x, ^^y>]] int distance() const
+  {
+    return x + y;
+  }
+
+  void moveTo(int to_x, int to_y)
+  {
+    change(x, to_x, y, to_y);
+  }
+
+  void home()
+  {
+    change(x, 0);
+    change<"y">(0);
+  }
+};
+
+TEST_CASE("README: changing a read-only property")
+{
+  cursor           c;
+  std::vector<int> heard;
+  const auto       hear = [&](int value) { heard.push_back(value); };
+  QObject::connect(&c, &cursor::x, hear);
+  QObject::connect(&c, &cursor::y, hear);
+  QObject::connect(&c, &cursor::propertyChanged<"distance">, hear);
+  c.moveTo(3, 4);
+  CHECK(heard == std::vector{3, 4, 7});
+  c.moveTo(3, 4);
+  CHECK(heard.size() == 3);
+  c.home();
+  CHECK(heard == std::vector{3, 4, 7, 0, 4, 0, 0});
+}
 
 struct announcing_parent : QObject
 {

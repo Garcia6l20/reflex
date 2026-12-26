@@ -11,9 +11,12 @@
 #include <QtCore/qmetaobject.h>
 #include <QtCore/qmetatype.h>
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <memory>
+#include <span>
+#include <tuple>
 #include <type_traits>
 #include <utility>
 
@@ -279,11 +282,12 @@ public:
                                           detail::required_announceable_named(subject, *first),
                                           detail::required_announceable_named(subject, *second),
                                           detail::required_announceable_named(subject, *rest)...>;
-      joint::announce(
-          static_cast<object&>(self),
-          {joint::template position_of<detail::required_member_named(subject, *first)>(),
-           joint::template position_of<detail::required_member_named(subject, *second)>(),
-           joint::template position_of<detail::required_member_named(subject, *rest)>()...});
+
+      static constexpr std::array positions{
+          joint::template position_of<detail::required_member_named(subject, *first)>(),
+          joint::template position_of<detail::required_member_named(subject, *second)>(),
+          joint::template position_of<detail::required_member_named(subject, *rest)>()...};
+      joint::announce(static_cast<object&>(self), positions);
     }
   }
 
@@ -309,6 +313,72 @@ public:
     detail::write_property<owner, p>(static_cast<owner&>(self), std::forward<T>(value));
   }
 
+protected:
+  /** @brief Assigns @p value to the data member @p member, and announces the property if it changed.
+   *
+   * ```cpp
+   * change(peak, 9);
+   * ```
+   *
+   * The write a class does on its own state, on a property declared
+   * `.write = false` above all. It runs no setter, unlike @ref set, and in the
+   * setter of the property it leaves the announcement to the write. The property
+   * is found the way @ref set finds it, with the same mistakes fatal at run time.
+   */
+  template <typename T> void change(this auto& self, T& member, std::type_identity_t<T> value)
+  {
+    change_at<detail::change::assign>(
+        self,
+        member,
+        [&value]<typename Owner, meta::info P>(Owner& holder)
+        { detail::change_property<Owner, P>(holder, value); });
+  }
+
+  /** @brief Changes several properties, given as members each followed by its value, at once.
+   *
+   * ```cpp
+   * change(x, to_x, y, to_y);
+   * ```
+   *
+   * All are assigned first. Those that changed are then announced as by one
+   * @ref announce of several members. A member given twice takes its last value.
+   */
+  template <typename... Args>
+    requires(sizeof...(Args) != 2 or not detail::are_changes({^^Args...}))
+  void change(this auto& self, Args&&... args)
+  {
+    [[maybe_unused]] static constexpr bool checked = detail::check_changes({^^Args...});
+    if constexpr(detail::are_changes({^^Args...}))
+    {
+      change_all(self,
+                 std::forward_as_tuple(std::forward<Args>(args)...),
+                 std::make_index_sequence<sizeof...(Args) / 2>{});
+    }
+  }
+
+  /** @brief Changes the property named @p name, one a base declares included. */
+  template <constant_string name, typename T, typename Self>
+  void change(this Self& self, T&& value)
+  {
+    static constexpr auto subject = detail::subject<Super, Self>;
+    if constexpr(std::is_const_v<Self>)
+    {
+      [[maybe_unused]] static constexpr bool checked =
+          detail::check_mutable(subject, true, detail::change::assign);
+    }
+    else
+    {
+      static constexpr auto p = detail::required_assignable_named(subject, *name);
+      using owner             = [:meta::parent_of(p):];
+      [[maybe_unused]] static constexpr bool checked = detail::check_changeable_to(p, ^^T);
+      if constexpr(checked)
+      {
+        typename[:detail::declared_type_of(p):] converted = std::forward<T>(value);
+        detail::change_property<owner, p>(static_cast<owner&>(self), converted);
+      }
+    }
+  }
+
 private:
   /** @brief hides the type of this name a moc `Q_GADGET` base declares
    *
@@ -328,17 +398,90 @@ private:
   /** @brief where @p Joint has the property stored in @p member, which dies as @ref change_at does */
   template <typename Joint> static auto position_at(auto& self, auto& member) -> std::size_t
   {
-    std::size_t position = 0;
-    change_at<detail::change::announce>(
-        self,
-        member,
-        [&position]<typename Owner, meta::info P>(Owner&)
-        {
-          [[maybe_unused]] static constexpr bool checked =
-              detail::check_announceable(^^Owner, P) and detail::valid_properties<Owner>;
-          position = Joint::template position_of<P>();
-        });
+    std::size_t position = Joint::unheard;
+    change_at<detail::change::announce>(self,
+                                        member,
+                                        [&]<typename Owner, meta::info P>(Owner&)
+                                        {
+                                          [[maybe_unused]] static constexpr bool checked =
+                                              detail::valid_properties<Owner>;
+                                          position = Joint::template position_of<P>();
+                                        });
     return position;
+  }
+
+  /** @brief who announces a member `change` assigns */
+  struct change_target
+  {
+    /** @brief its place in the @ref detail::joint_change, `unheard` when nobody hears it */
+    std::size_t position;
+    /** @brief the write in progress that announces it instead, or null */
+    detail::running_accessor* write;
+  };
+
+  /** @brief the @ref change_target of the property stored in @p member, found as @ref change_at does */
+  template <typename Joint> static auto target_at(auto& self, auto& member) -> change_target
+  {
+    change_target target{Joint::unheard, nullptr};
+    change_at<detail::change::assign>(self,
+                                      member,
+                                      [&]<typename Owner, meta::info P>(Owner&)
+                                      {
+                                        [[maybe_unused]] static constexpr bool checked =
+                                            detail::valid_properties<Owner>;
+                                        if constexpr(detail::is_announceable(P))
+                                        {
+                                          target = {Joint::template position_of<P>(),
+                                                    detail::write_in_progress<Owner, P>(member)};
+                                        }
+                                      });
+    return target;
+  }
+
+  template <std::size_t... Is>
+  static void change_all(auto& self, auto&& pairs, std::index_sequence<Is...>)
+  {
+    using self_type               = std::remove_reference_t<decltype(self)>;
+    static constexpr auto subject = detail::subject<Super, self_type>;
+    using object                  = [:subject:];
+    using joint =
+        detail::joint_change<object, ^^std::remove_reference_t<decltype(std::get<2 * Is>(pairs))>...>;
+
+    const std::array targets{target_at<joint>(self, std::get<2 * Is>(pairs))...};
+    if constexpr(not std::is_const_v<self_type>)
+    {
+      std::tuple<std::remove_cvref_t<decltype(std::get<2 * Is>(pairs))>...> values{
+          std::get<2 * Is + 1>(std::move(pairs))...};
+
+      std::array<std::size_t, sizeof...(Is)> changed{};
+      std::size_t                            count = 0;
+
+      const std::array<void const*, sizeof...(Is)> members{
+          std::addressof(std::get<2 * Is>(pairs))...};
+
+      const auto assign = [&](std::size_t i, auto& member, auto& value)
+      {
+        const auto later = std::span{members}.subspan(i + 1);
+        if(std::ranges::contains(later, members[i]) or not detail::assign_member(member, value))
+        {
+          return;
+        }
+        const auto [position, write] = targets[i];
+        if(write != nullptr)
+        {
+          write->defer();
+        }
+        else if(position != joint::unheard)
+        {
+          changed[count++] = position;
+        }
+      };
+      (assign(Is, std::get<2 * Is>(pairs), std::get<Is>(values)), ...);
+      if(count > 0)
+      {
+        joint::announce(static_cast<object&>(self), std::span{changed}.first(count));
+      }
+    }
   }
 
   /** @brief Hands @p apply the property at the address of @p member, or dies naming @p Super. */
@@ -372,6 +515,24 @@ private:
       }
 
       static constexpr auto name = std::define_static_string(detail::spelled_type_name(subject));
+      if constexpr(Change == detail::change::write)
+      {
+        template for(constexpr auto p :
+                     define_static_array(detail::read_only_properties_of(subject, ^^T)))
+        {
+          using owner = [:meta::parent_of(p):];
+          if(std::addressof(access<owner>::template member<p>(static_cast<owner&>(object)))
+             == std::addressof(member))
+          {
+            static constexpr auto property =
+                std::define_static_string(detail::published_name_of(p));
+            qFatal("reflex.qt: set() on %s was given %s, which is declared .write = false; the "
+                   "class writes it with change(member, value)",
+                   name,
+                   property);
+          }
+        }
+      }
       static constexpr auto verb = std::define_static_string(detail::name_of(Change));
       static constexpr auto kind = std::define_static_string(detail::target_of(Change));
       qFatal("reflex.qt: %s() on %s was given a member that is not %s property of this object",
@@ -409,6 +570,9 @@ public:
 
   explicit gadget(gadget_base_type base) : gadget_base_type(std::move(base))
   {}
+
+protected:
+  using gadget_own_type::change;
 };
 }
 

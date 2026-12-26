@@ -2377,6 +2377,42 @@ TEST_CASE("announce of several members with a wrong one is fatal before anybody 
         == expected);
 }
 
+struct self_changing : reflex::qt::object<self_changing>
+{
+  [[= prop{.write = false}]] int   kept   = 0;
+  [[= prop{}]] int                 open   = 0;
+  [[= prop{.constant = true}]] int serial = 0;
+  int                              plain  = 0;
+
+  void wrong_second(int& member)
+  {
+    QObject::connect(this, &self_changing::kept, [](int) { qFatal("announced"); });
+    change(kept, 1, member, 2);
+  }
+  void wrong_alone(int& member)
+  {
+    change(member, 2);
+  }
+};
+
+TEST_CASE("change of a member that is not a changeable property is fatal before any write")
+{
+  const std::string expected =
+      "reflex.qt: change() on self_changing was given a member that is not a changeable property "
+      "of this object";
+  CHECK(fatal_message([] { self_changing s; s.wrong_second(s.plain); }) == expected);
+  CHECK(fatal_message([] { self_changing s; s.wrong_second(s.serial); }) == expected);
+  CHECK(fatal_message([] { self_changing s, other; s.wrong_second(other.kept); }) == expected);
+  CHECK(fatal_message([] { self_changing s; s.wrong_alone(s.plain); }) == expected);
+}
+
+TEST_CASE("set on a read-only property next to a writable one names change")
+{
+  CHECK(fatal_message([] { self_changing s; s.set(s.kept, 1); })
+        == "reflex.qt: set() on self_changing was given kept, which is declared .write = false; "
+           "the class writes it with change(member, value)");
+}
+
 TEST_CASE("a property target names what it cannot do")
 {
   CHECK(fatal_message(

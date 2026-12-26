@@ -124,6 +124,8 @@ public:
   }
 
 protected:
+  using gadget<Super>::change;
+
   /** @brief a signal of @p Super, declared as a data member
    *
    * The one name reflex.qt publishes through the base rather than in
