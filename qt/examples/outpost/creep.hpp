@@ -1,46 +1,106 @@
 #pragma once
 
-#include <reflex/qt/qml.hpp>
+#include <outpost/values.hpp>
 
 #include <QtCore/qabstractitemmodel.h>
 #include <QtCore/qobject.h>
 #include <QtCore/qpointer.h>
 
+#include <algorithm>
 #include <memory>
 #include <utility>
 #include <vector>
-
-namespace qt = reflex::qt;
 
 namespace outpost
 {
 /** @brief one enemy on the board, owned by its @ref CreepModel
  *
- * Positions are integers, in thousandths of a cell. The model is the parent as
- * well: QML takes ownership of a parentless object an invocable returns, and its
+ * Positions are integers, in units of a cell. The model is the parent as well:
+ * QML takes ownership of a parentless object an invocable returns, and its
  * collector would delete the creep.
  */
-class[[= qt::qml{.uncreatable = "CreepModel makes the creeps"}]] Creep : public qt::object<Creep>
+class[[= qt::qml{.uncreatable = "the game makes the creeps"}]] Creep : public qt::object<Creep>
 {
 public:
-  using object::object;
+  Creep(creep_spec const& kind, QObject* parent) : object(parent), spec{kind}, health{kind.health}
+  {
+    x = board_path().front().column * cell_units;
+    y = board_path().front().row * cell_units;
+  }
 
-  [[= qt::prop{.write = false}]] int x      = 0;
-  [[= qt::prop{.write = false}]] int y      = 0;
-  [[= qt::prop{.write = false}]] int health = 0;
+  [[= qt::prop{}]] const creep_spec spec;
 
-  /** @brief emitted when @ref health runs out */
+  [[= qt::prop{.write = false}]] int x         = 0;
+  [[= qt::prop{.write = false}]] int y         = 0;
+  [[= qt::prop{.write = false}]] int health    = 0;
+  [[= qt::prop{.write = false}]] int slowTicks = 0;
+
+  /** @brief what is left of the health, from 1 to 0 */
+  [[= qt::prop{}, = qt::depends<^^health>]] double healthRatio() const
+  {
+    return double(health) / spec.health;
+  }
+
+  /** @brief whether the creep walks at half its speed */
+  [[= qt::prop{}, = qt::depends<^^slowTicks>]] bool slowed() const
+  {
+    return slowTicks > 0;
+  }
+
+  /** @brief emitted once, when @ref health runs out. A slot may delete the creep. */
   signal<> died{this};
 
-  /** @brief Puts the creep at @p to_x, @p to_y. */
-  [[= qt::invocable]] void moveTo(int to_x, int to_y)
+  /** @brief Takes @p damage off the health. */
+  [[= qt::invocable]] void hit(int damage)
   {
-    change(x, to_x, y, to_y);
+    if(health == 0)
+    {
+      return;
+    }
+    const QPointer alive = this;
+    const int      left  = std::max(0, health - damage);
+    change(health, left);
+    if(alive and left == 0)
+    {
+      died();
+    }
   }
+
+  /** @brief Slows the creep for the next @p ticks. */
+  [[= qt::invocable]] void slow(int ticks)
+  {
+    change(slowTicks, std::max(slowTicks, ticks));
+  }
+
+  /** @brief Walks for one tick.
+   *
+   * @return whether the creep reached the end of the path. A slot may have deleted it.
+   */
+  bool walk()
+  {
+    auto const& path = board_path();
+    const int   end  = int(path.size() - 1) * cell_units;
+
+    travelled_ = std::min(end, travelled_ + (slowed() ? spec.speed / 2 : spec.speed));
+
+    const bool  arrived = travelled_ == end;
+    const int   within  = travelled_ % cell_units;
+    cell const& from    = path[travelled_ / cell_units];
+    cell const& to      = path[std::min(travelled_ / cell_units + 1, int(path.size()) - 1)];
+
+    const int to_x = from.column * cell_units + (to.column - from.column) * within;
+    const int to_y = from.row * cell_units + (to.row - from.row) * within;
+    change(x, to_x, y, to_y, slowTicks, std::max(0, slowTicks - 1));
+    return arrived;
+  }
+
+private:
+  int travelled_ = 0;
 };
 
 /** @brief the creeps alive, one row each, under the role `creep` */
-class[[= qt::qml{}]] CreepModel : public qt::object<CreepModel, QAbstractListModel>
+class[[= qt::qml{.uncreatable = "the game owns the creeps"}]] CreepModel
+    : public qt::object<CreepModel, QAbstractListModel>
 {
 public:
   using object::object;
@@ -70,40 +130,59 @@ public:
     };
   }
 
-  /** @brief Appends a creep at @p x, @p y.
-   *
-   * @return the creep, or null when a slot told of it removed it already
-   */
-  [[= qt::invocable]] Creep* spawn(int x, int y, int health)
+  /** @brief the creep at @p row, or null */
+  [[= qt::invocable]] Creep* at(int row) const
   {
-    auto creep    = std::make_unique<Creep>(this);
-    creep->x      = x;
-    creep->y      = y;
-    creep->health = health;
+    return row >= 0 and row < rowCount() ? creeps_[row].get() : nullptr;
+  }
 
-    const QPointer added = creep.get();
-    const int      row   = rowCount();
+  /** @brief the creeps of now, for a walk that may delete some of them */
+  auto all() const -> std::vector<QPointer<Creep>>
+  {
+    std::vector<QPointer<Creep>> found;
+    found.reserve(creeps_.size());
+    for(auto const& creep : creeps_)
+    {
+      found.emplace_back(creep.get());
+    }
+    return found;
+  }
+
+  /** @brief Appends @p creep. */
+  void add(std::unique_ptr<Creep> creep)
+  {
+    const QPointer self = this;
+    const int      row  = rowCount();
     beginInsertRows({}, row, row);
     creeps_.push_back(std::move(creep));
     count = rowCount();
     endInsertRows();
-    announce(count);
-    return added;
+    if(self)
+    {
+      announce(count);
+    }
   }
 
-  /** @brief Removes the creep at @p row, which dies once every view has let go of it. */
-  [[= qt::invocable]] void remove(int row)
+  /** @brief Removes @p creep, which dies once every view has let go of it. */
+  void remove(Creep const* creep)
   {
-    if(row < 0 or row >= rowCount())
+    const auto found = std::ranges::find(creeps_, creep, &std::unique_ptr<Creep>::get);
+    if(found == creeps_.end())
     {
       return;
     }
+    const QPointer self = this;
+    const int      row  = int(found - creeps_.begin());
     beginRemoveRows({}, row, row);
-    const auto gone = std::move(creeps_[row]);
-    creeps_.erase(creeps_.begin() + row);
+    const auto gone = std::move(*found);
+    gone->setParent(nullptr);
+    creeps_.erase(found);
     count = rowCount();
     endRemoveRows();
-    announce(count);
+    if(self)
+    {
+      announce(count);
+    }
   }
 
 private:

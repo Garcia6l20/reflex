@@ -1,4 +1,4 @@
-#include <outpost/creep.hpp>
+#include <outpost/game.hpp>
 
 #include <reflex/qt/moc/export.hpp>
 

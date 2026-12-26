@@ -41,10 +41,17 @@ EXAMPLES = {
     "outpost": (
         "Reflex.Outpost",
         (
-            "kept 20, views 0, add 0 of 1, count 1, row 1 y 1000, add 1 of 2, count 2, "
-            "row 2 y 2000, add 2 of 3, count 3, row 1 x 1500, row 1 y 500, "
-            "remove 1 health 20 left 2, count 2, remove 1 health 30 left 1, count 1, "
-            "remove 0 health 10 left 0, count 0, views 0"
+            "views 3, wave 1 lives 17 progress 1 empty true, "
+            "emptied 3 seen x 729 y 159 slowed 6 health 1 added 3 removed 3 miscounted 0, "
+            "restarted progress 0, "
+            "spawn alive 1 remaining 1 cleared 1 score 0 rating 0 summary 0, health 0.75, "
+            "kill alive 1 remaining 0 cleared 1 score 1 rating 1 summary 1, bounty 5 views 1, "
+            "leak alive 1 remaining 0 cleared 1 score 1 rating 1 summary 1, progress 1 slowed 8, "
+            "same true wave 1 running, silver 300 3 8000, lost true wave 4 lost, "
+            "bronze lives 0 alive 6, hit after true 1, chained 1 2 3 4 5 6 7 8 9 10 wave 10 won, "
+            "gold kills 124 gold 1000 lives 20 left 0, "
+            "ticking false true false true restarts 3 speed 2, speed 9 is 4 every 10, "
+            "speed -1 is 0 every 0, speed 1 is 1 every 40, over 3 ticking false"
         ),
     ),
 }
