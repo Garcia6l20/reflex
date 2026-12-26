@@ -218,7 +218,7 @@ class[[= qt::qml{.uncreatable = "the game builds the towers"}]] Mortar
     : public qt::object<Mortar, Shooter>
 {
 public:
-  static constexpr splash_stats shot{{{{}, 16, 40, 3000}}, 1000};
+  static constexpr splash_stats shot{{{{}, 13, 55, 3000}}, 1000};
 
   Mortar(Game& game, cell place) : object(game, Kind::mortar, place, shot), radius{shot.radius}
   {}
@@ -266,7 +266,7 @@ public:
 /** @brief the price of a new tower of @p kind */
 constexpr auto price_of(Tower::Kind kind) -> int
 {
-  constexpr std::array prices{25, 30, 40};
+  constexpr std::array prices{25, 30, 45};
   return prices[int(kind)];
 }
 
@@ -283,28 +283,23 @@ struct build_step
   cell        place;
 };
 
-/** @brief what to buy, in order and as soon as the gold allows, to win without a leak */
+/** @brief what to buy, in order and as soon as the gold allows, to win */
 inline constexpr std::array build_order{
-    build_step{Tower::Kind::gun,    {7, 0} },
-    build_step{Tower::Kind::mortar, {6, 0} },
-    build_step{Tower::Kind::mortar, {8, 3} },
-    build_step{Tower::Kind::gun,    {5, 0} },
-    build_step{Tower::Kind::mortar, {5, 7} },
-    build_step{Tower::Kind::frost,  {0, 4} },
-    build_step{Tower::Kind::mortar, {8, 3} },
-    build_step{Tower::Kind::gun,    {5, 0} },
-    build_step{Tower::Kind::gun,    {7, 0} },
-    build_step{Tower::Kind::gun,    {10, 3}},
-    build_step{Tower::Kind::frost,  {0, 4} },
-    build_step{Tower::Kind::gun,    {6, 2} },
-    build_step{Tower::Kind::mortar, {8, 2} },
-    build_step{Tower::Kind::gun,    {4, 7} },
-    build_step{Tower::Kind::mortar, {11, 1}},
-    build_step{Tower::Kind::gun,    {11, 4}},
-    build_step{Tower::Kind::gun,    {11, 1}},
-    build_step{Tower::Kind::mortar, {6, 3} },
-    build_step{Tower::Kind::mortar, {5, 7} },
-    build_step{Tower::Kind::frost,  {6, 7} },
+    build_step{Tower::Kind::gun,    {7, 5}},
+    build_step{Tower::Kind::gun,    {7, 5}},
+    build_step{Tower::Kind::gun,    {4, 5}},
+    build_step{Tower::Kind::gun,    {7, 5}},
+    build_step{Tower::Kind::mortar, {7, 3}},
+    build_step{Tower::Kind::frost,  {6, 5}},
+    build_step{Tower::Kind::mortar, {7, 3}},
+    build_step{Tower::Kind::frost,  {6, 5}},
+    build_step{Tower::Kind::frost,  {7, 2}},
+    build_step{Tower::Kind::frost,  {7, 2}},
+    build_step{Tower::Kind::mortar, {5, 5}},
+    build_step{Tower::Kind::mortar, {5, 5}},
+    build_step{Tower::Kind::gun,    {4, 2}},
+    build_step{Tower::Kind::gun,    {4, 2}},
+    build_step{Tower::Kind::mortar, {5, 5}},
 };
 
 /** @brief a kind of tower in the shop */

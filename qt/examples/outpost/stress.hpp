@@ -6,6 +6,7 @@
 #include <QtCore/qpointer.h>
 #include <QtCore/qtimer.h>
 
+#include <algorithm>
 #include <chrono>
 #include <format>
 #include <functional>
@@ -187,6 +188,28 @@ inline auto stress_old() -> std::string
   std::string said = std::format("old creep hit {}", untouched(game));
   delete game;
 
+  game = new Game;
+  game->set(game->speed, 0);
+  game->wave = int(
+      std::ranges::find_if(
+          waves,
+          [](wave_spec const& wave) {
+            return std::ranges::count_if(wave, [](auto const& group) { return group.enters(0); })
+                 > 1;
+          })
+      - waves.begin());
+  bool first = true;
+  QObject::connect(game, &Game::spawned, game, [&] {
+    if(game->spawned == 1 and std::exchange(first, false))
+    {
+      renew(game);
+    }
+  });
+  game->startWave();
+  game->advance(1);
+  said += std::format(", beside an old group {}", untouched(game));
+  delete game;
+
   const auto silent = [&](std::string_view name, auto const& play) {
     game       = new Game;
     bool sound = false;
@@ -243,6 +266,55 @@ inline auto stress_old() -> std::string
       return untouched(game);
     });
   }
+  silent("sold in its pulse", [&](Game* game) {
+    auto* const frost = qobject_cast<Frost*>(game->build(Tower::Kind::frost, 1, 2));
+    QObject::connect(frost, &Frost::pulsed, game, [game, frost] { game->sell(frost); });
+    fresh(game);
+    return game->towers()->count == 0 and not game->creeps()->at(0)->slowed();
+  });
+  silent("sold in its shot", [&](Game* game) {
+    auto* const gun = qobject_cast<Shooter*>(game->build(Tower::Kind::gun, 1, 2));
+    QObject::connect(gun, &Shooter::fired, game, [game, gun] { game->sell(gun); });
+    fresh(game);
+    return game->towers()->count == 0 and game->creeps()->at(0)->health == grunt.health;
+  });
+  silent("sold when it aims", [&](Game* game) {
+    int         shots = 0;
+    auto* const gun   = qobject_cast<Shooter*>(game->build(Tower::Kind::gun, 1, 2));
+    QObject::connect(gun, &Shooter::target, game, [game, gun] { game->sell(gun); });
+    QObject::connect(gun, &Shooter::fired, game, [&shots] { ++shots; });
+    fresh(game);
+    return game->towers()->count == 0 and shots == 0;
+  });
+  silent("over when paid", [&](Game* game) {
+    QObject::connect(game, &Game::gold, game, [game] {
+      if(game->towers()->count > 0)
+      {
+        game->startOver();
+      }
+    });
+    return game->build(Tower::Kind::gun, 1, 2) == nullptr;
+  });
+  const auto three = [&](Game* game) {
+    fresh(game);
+    game->advance(20);
+    auto const creeps = game->creeps()->all();
+    QObject::connect(creeps[0], &Creep::health, game, [game] { game->startOver(); });
+    QObject::connect(creeps[0], &Creep::slowTicks, game, [game] { game->startOver(); });
+    return creeps;
+  };
+  silent("over in a pulse", [&](Game* game) {
+    const auto creeps = three(game);
+    (void)game->build(Tower::Kind::frost, 1, 2);
+    game->advance(1);
+    return creeps[0]->slowed() and creeps[1] and not creeps[1]->slowed();
+  });
+  silent("over in a blast", [&](Game* game) {
+    const auto creeps = three(game);
+    (void)game->build(Tower::Kind::mortar, 1, 2);
+    game->advance(1 + Shell::flight);
+    return creeps[0]->health < grunt.health and creeps[1] and creeps[1]->health == grunt.health;
+  });
   silent("dead target", [&](Game* game) {
     (void)game->build(Tower::Kind::gun, 1, 2);
     fresh(game);
@@ -317,6 +389,19 @@ inline auto stress_end() -> std::string
   said += ", advanced at the end";
   play(
       ending::lost, &QAbstractItemModel::modelAboutToBeReset, [](Game& game) { game.advance(30); });
+  said += ", looped at the end";
+  for(const ending end : {ending::cleared, ending::won, ending::lost})
+  {
+    play(end, &QAbstractItemModel::modelAboutToBeReset, [&](Game& game) {
+      int rounds = 0;
+      while(game.playing() and rounds < 1000)
+      {
+        game.advance(1);
+        ++rounds;
+      }
+      said += std::format(" {} rounds", rounds);
+    });
+  }
   said += ", killed at the end";
   play(ending::lost, &QAbstractItemModel::modelAboutToBeReset, [](Game& game) {
     for(auto const& creep : game.creeps()->all())
@@ -350,6 +435,79 @@ inline auto stress_boss() -> std::string
   auto* const small = creeps->at(creeps->count - 1);
   game.advance(1);
   said += std::format(", beside a grunt {} {} pulses {}", giant->slowed(), small->slowed(), pulses);
+  return said;
+}
+
+/** @brief The creep that a gun picks in each mode, out of three that differ in health and place. */
+inline auto stress_modes() -> std::string
+{
+  Game game;
+  game.set(game.speed, 0);
+  game.startWave();
+  game.advance(1);
+  auto* const creeps = game.creeps();
+  creeps->at(0)->hit(1000);
+  for(const auto& [health, steps] : {
+          std::pair{50, 3},
+          std::pair{90, 2},
+          std::pair{70, 1}
+  })
+  {
+    creeps->add(
+        std::make_unique<Creep>(
+            creep_spec{.title = "target", .health = health, .speed = 300}, creeps));
+    auto* const added = creeps->at(creeps->count - 1);
+    for(int step = 0; step < steps; ++step)
+    {
+      (void)added->walk();
+    }
+  }
+  auto* const gun  = qobject_cast<Gun*>(game.build(Tower::Kind::gun, 1, 0));
+  std::string said = "picked";
+  for(const auto mode :
+      {Shooter::TargetMode::first, Shooter::TargetMode::last, Shooter::TargetMode::strongest})
+  {
+    gun->set(gun->mode, mode);
+    game.advance(1);
+    for(int row = 0; row < creeps->count; ++row)
+    {
+      if(creeps->at(row) == gun->target)
+      {
+        said += std::format(" {} {}", reflex::enum_value_name(mode), row);
+      }
+    }
+  }
+  return said;
+}
+
+/** @brief The lives that one creep of each kind takes from a game that has 11 left. */
+inline auto stress_toll() -> std::string
+{
+  int         told = 0;
+  std::string said = "lives left";
+  const int   gate = int(board_path().size() - 1) * cell_units;
+  for(creep_spec const& kind : {grunt, runner, brute, armoured, boss})
+  {
+    for(const int lives : {11, 1})
+    {
+      Game game;
+      game.set(game.speed, 0);
+      game.lives = lives;
+      game.startWave();
+      game.advance(1);
+      auto* const creeps = game.creeps();
+      creeps->add(std::make_unique<Creep>(kind, creeps));
+      auto* const added = creeps->at(1);
+      QObject::connect(&game, &Game::propertyChanged<"playing">, [&told] { ++told; });
+      while(added->travelled() < gate - kind.speed)
+      {
+        (void)added->walk();
+      }
+      game.advance(1);
+      said += std::format(" {}{}", game.lives, game.over() ? " lost" : "");
+    }
+  }
+  said += std::format(" playing told {}", told);
   return said;
 }
 
@@ -474,7 +632,7 @@ inline auto stress() -> std::string
 
   game = new Game;
   game->set(game->speed, 0);
-  game->lives = waves[0].count;
+  game->lives = size_of(waves[0]);
   game->startWave();
   game->advance(1);
   auto* const renewing = game->creeps()->at(0);
@@ -482,7 +640,7 @@ inline auto stress() -> std::string
   renewing->hit(1000);
   said += std::format(", over by a hit gold {}", game->gold);
 
-  game->lives = waves[0].count;
+  game->lives = size_of(waves[0]);
   game->startWave();
   game->advance(1000);
   said += std::format(", lost by the last creep {}", game->phase == Game::Phase::lost);
@@ -531,7 +689,18 @@ inline auto stress() -> std::string
   QObject::connect(game->creeps(), &QAbstractItemModel::modelAboutToBeReset, [&] { delete game; });
   game->startOver();
   said += std::format(", deleted when over {}", game.isNull());
-  said += ", " + stress_shots() + ", " + stress_old() + ", " + stress_end() + ", " + stress_boss();
+  said += ", "
+        + stress_shots()
+        + ", "
+        + stress_old()
+        + ", "
+        + stress_end()
+        + ", "
+        + stress_boss()
+        + ", "
+        + stress_toll()
+        + ", "
+        + stress_modes();
   return said;
 }
 } // namespace outpost

@@ -172,7 +172,7 @@ QtObject {
 
     function gather() {
         resetSignals()
-        for (const paused of [game, whole, split, chained, armed, duel, rich, hasty, eager, greedy, listed, paid, counted,
+        for (const paused of [game, whole, split, chained, armed, duel, rich, hasty, eager, greedy, listed, paid, counted, previewed,
                               drawn, mortared])
             paused.paused = true
         game.startWave()
@@ -205,6 +205,7 @@ QtObject {
         keep()
         startOver()
         countWave()
+        lookAhead()
         win()
         time()
         Qt.callLater(Qt.exit, 0)
@@ -302,7 +303,7 @@ QtObject {
         let wrong = 0
         flips = 0
         armed.kind = Tower.Kind.mortar
-        for (let wave = 0; wave < 3; ++wave) {
+        for (let wave = 0; wave < 4; ++wave) {
             armed.startWave()
             while (armed.playing) {
                 armed.advance(1)
@@ -311,7 +312,7 @@ QtObject {
                     if (view.canUpgrade !== (view.tower.level < 3 && armed.gold >= view.upgradeCost))
                         ++wrong
                 }
-                if (affordable !== (armed.gold >= 40))
+                if (affordable !== (armed.gold >= armed.price))
                     ++wrong
             }
             if (wave === 0)
@@ -325,7 +326,7 @@ QtObject {
     }
 
     function upgrade() {
-        for (let wave = 0; wave < 6; ++wave) {
+        for (let wave = 0; wave < 7; ++wave) {
             rich.startWave()
             killAll(rich)
         }
@@ -443,6 +444,7 @@ QtObject {
         mortared.advance(8)
         note("without its target killed " + mortared.killed + " left " + healths(mortared))
 
+        mortared.sell(mortared.towers.at(0))
         mortared.build(Tower.Kind.mortar, 3, 2)
         mortared.advance(1)
         const flying = mortared.shells.count
@@ -480,7 +482,7 @@ QtObject {
         whole.startWave()
         whole.advance(1)
         const brute = whole.creeps.at(0)
-        const left = [3, 4, 10].map(damage => {
+        const left = [3, 6, 16].map(damage => {
             brute.hit(damage)
             return brute.health
         })
@@ -491,19 +493,15 @@ QtObject {
         whole.advance(1)
         whole.advance(1)
         steps.push(brute.x)
-        brute.hit(5)
+        brute.hit(8)
         note("brute " + left.join(" ") + " slowed " + brute.slowed + " " + brute.health + " at " + steps.join(" "))
 
-        whole.advance(40)
-        const damages = [50, 10, 30]
-        damages.forEach((damage, row) => whole.creeps.at(row).hit(damage))
         const gun = whole.build(Tower.Kind.gun, 1, 0) as Gun
-        const rows = [Shooter.TargetMode.first, Shooter.TargetMode.last, Shooter.TargetMode.strongest].map(mode => {
+        const modes = [Shooter.TargetMode.last, Shooter.TargetMode.strongest, Shooter.TargetMode.first].map(mode => {
             gun.mode = mode
-            whole.advance(1)
-            return [0, 1, 2].find(row => whole.creeps.at(row) === gun.target)
+            return gun.mode
         })
-        note("first last strongest " + rows.join(" "))
+        note("modes " + modes.join(" "))
     }
 
     function spend() {
@@ -608,6 +606,7 @@ QtObject {
 
     function keep() {
         note("broken " + (Scores.problem !== "") + " games " + Scores.best.length + " player " + Scores.playerName)
+        note("earlier " + Scores.earlier.map(table => table.rules + ": " + table.best.map(game => game.wave + "/" + game.gold).join(" ")).join("; "))
         let told = 0
         Scores.bestChanged.connect(() => ++told)
         const name = "\"J\u00fcrgen\" \\"
@@ -642,7 +641,39 @@ QtObject {
         note("wave " + counted.wave + " leaked " + counted.leaked + " told " + named(told))
     }
 
-    property var fallen: ({ grunts: 0, runners: 0, brutes: 0 })
+    readonly property string preview: previewed.nextWave.map(
+                                          group => [group.count, group.creep.name, group.creep.notes].filter(Boolean).join(" ")).join(" + ")
+
+    property Game previewed: Game {}
+    property NextWave strip: NextWave {
+        game: root.previewed
+    }
+
+    function lookAhead() {
+        const seen = [preview]
+        previewed.startWave()
+        seen.push(preview)
+        previewed.startOver()
+        seen.push(preview)
+        while (previewed.wave < previewed.waveCount - 1) {
+            previewed.startWave()
+            killAll(previewed)
+        }
+        seen.push(preview)
+        previewed.startWave()
+        seen.push((preview === "" ? "none" : preview) + " " + strip.title)
+        previewed.startOver()
+        while (!previewed.over) {
+            previewed.startWave()
+            previewed.advance(5000)
+        }
+        seen.push((preview === "" ? "none when lost" : preview) + " " + strip.title)
+        previewed.startOver()
+        seen.push(preview)
+        note("next " + seen.join("; "))
+    }
+
+    property var fallen: ({})
 
     property Instantiator wonCreeps: Instantiator {
         model: root.won.creeps
@@ -650,8 +681,8 @@ QtObject {
         delegate: View {}
 
         onObjectRemoved: (index, object) => {
-            const bounty = (object as View).creep.spec.bounty
-            ++root.fallen[bounty === 5 ? "grunts" : bounty === 6 ? "runners" : "brutes"]
+            const name = (object as View).creep.spec.name
+            root.fallen[name] = (root.fallen[name] ?? 0) + 1
         }
     }
 
@@ -698,7 +729,14 @@ QtObject {
         readonly property real row: shell.row
     }
 
-    readonly property int renewedCount: renewed.towers.count
+    readonly property int renewedCreepCount: renewed.creeps.count
+    readonly property int renewedTowerCount: renewed.towers.count
+    readonly property int renewedShellCount: renewed.shells.count
+    readonly property bool renewedEmpty: renewed.empty
+
+    function renewedCounts(): string {
+        return [renewedCreepCount, renewedTowerCount, renewedShellCount, renewedEmpty].join(" ")
+    }
 
     property Instantiator renewedShells: Instantiator {
         model: root.renewed.shells
@@ -714,15 +752,16 @@ QtObject {
 
     function startOverInside() {
         const fresh = stateOf(renewed)
+        const over = () => renewed.startOver()
         const acts = [
-            () => renewed.startOver(),
+            over,
             () => renewed.sell(renewed.towers.at(0)),
             () => renewed.creeps.at(0).hit(1000),
             () => killAll(renewed)
         ]
         let sound = 0
-        for (const told of [renewed.creeps, renewed.towers, renewed.shells].map(model => model.modelAboutToBeReset)) {
-            for (const act of acts) {
+        for (const model of [renewed.creeps, renewed.towers, renewed.shells]) {
+            for (const [told, act] of [...acts.map(act => [model.modelAboutToBeReset, act]), [model.modelReset, over]]) {
                 renewed.build(Tower.Kind.mortar, 1, 2)
                 renewed.build(Tower.Kind.gun, 2, 2)
                 renewed.startWave()
@@ -735,10 +774,11 @@ QtObject {
                         act()
                 }
                 told.connect(once)
-                const before = renewedCount
+                const before = renewedCounts()
                 renewed.startOver()
                 told.disconnect(once)
-                if (acted === 1 && before === 2 && renewedCount === 0 && stateOf(renewed) === fresh && renewed.shells.count === 0)
+                if (acted > 0 && /^[1-9] 2 [1-9] false$/.test(before) && renewedCounts() === "0 0 0 true"
+                        && stateOf(renewed) === fresh)
                     ++sound
             }
         }

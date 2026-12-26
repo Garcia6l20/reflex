@@ -140,9 +140,10 @@ public:
       return;
     }
     const QPointer self = this;
+    const int      told = told_;
     const auto     gone = std::exchange(gone_, {});
     this->endResetModel();
-    if(self and count != told_)
+    if(self and count != told)
     {
       this->announce(count);
     }

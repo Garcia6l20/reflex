@@ -28,11 +28,12 @@ namespace outpost
 {
 using json_writer = decltype(reflex::serde::json::serializer{std::declval<std::string&>()});
 
-/** @brief how the scores are read: no text after them */
-inline constexpr reflex::serde::json::read_options strict{
-    .trailing = reflex::serde::trailing::error};
+/** @brief how the scores are read: a later version may add fields, but no text after them */
+inline constexpr reflex::serde::json::read_options lenient{
+    .unknown_keys = reflex::serde::unknown_keys::skip,
+    .trailing     = reflex::serde::trailing::error};
 using json_reader = decltype(reflex::serde::json::deserializer{
-    std::declval<std::string const&>(), std::cw<strict>});
+    std::declval<std::string const&>(), std::cw<lenient>});
 } // namespace outpost
 
 /** @brief Writes a `QString` as a JSON string, in the namespace of `QString` for serde to find it.
@@ -66,9 +67,22 @@ struct[[= qt::publish, = qt::qml{.name = "score"}]] score
   bool operator==(score const&) const = default;
 };
 
+/** @brief the best games on one map under one version of the rules */
+struct[[= qt::publish, = qt::qml{.name = "scoreTable"}]] score_table
+{
+  [[= qt::prop{}]] int          map   = 0;
+  [[= qt::prop{}]] int          rules = 0;
+  [[= qt::prop{}]] QList<score> best;
+
+  bool operator==(score_table const&) const = default;
+};
+
 /** @brief the best games and the name of the player, kept in a file
  *
  * Two windows may be open at once: each write takes in what the other one wrote.
+ *
+ * The games of the first version of the outpost, easier to win, are in a file of
+ * their own, which is only ever read: a window of that version may still write it.
  */
 class[[= qt::qml{.singleton = true}]] Scores : public qt::object<Scores>
 {
@@ -77,16 +91,30 @@ class[[= qt::qml{.singleton = true}]] Scores : public qt::object<Scores>
 public:
   static constexpr int kept = 5;
 
+  /** @brief the version of the balance, since games of two versions do not compare */
+  static constexpr int rules = 5;
+
+  static constexpr int map = 1;
+
   explicit Scores(QObject* parent = nullptr) : object(parent)
   {
-    auto found = read();
-    m_player   = named(found.content.player);
-    best       = ranked(std::move(found.content.best));
-    problem    = found.problem;
+    auto       found = read();
+    const auto old   = read_earlier();
+    earlier          = earlier_tables(found.content, old.content.best);
+    earlier_problem_ = old.problem;
+    m_player = named(found.content.player.isEmpty() ? old.content.player : found.content.player);
+    best     = games_of(found.content, rules);
+    problem  = or_earlier(found.problem);
   }
 
   /** @brief the best games, the best one first */
   [[= qt::prop{.write = false}]] QList<score> best;
+
+  /** @brief the best games under each version of the earlier rules, the newest first, read once
+   *
+   * Each has its own ranking, or those of the easiest version would push the others out.
+   */
+  [[= qt::prop{.write = false}]] QList<score_table> earlier;
 
   [[= qt::prop{.name = "playerName"}]] QString m_player;
 
@@ -109,22 +137,123 @@ public:
   /** @brief the file, in the data directory of the application */
   static auto file() -> QString
   {
-    return QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)
-         + QStringLiteral("/scores.json");
+    return in_data(QStringLiteral("outpost.json"));
+  }
+
+  /** @brief the file of the earlier rules, never written */
+  static auto earlier_file() -> QString
+  {
+    return in_data(QStringLiteral("scores.json"));
   }
 
 private:
   struct saved
   {
+    QString            player;
+    QList<score_table> tables;
+  };
+
+  struct earlier_saved
+  {
     QString      player;
     QList<score> best;
   };
 
-  struct reading
+  template <typename Content> struct reading
   {
-    saved   content;
+    Content content;
     QString problem;
   };
+
+  static auto in_data(QString const& name) -> QString
+  {
+    return QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + QChar(u'/') + name;
+  }
+
+  /** @brief the best games of this map under @p version of the rules, in @p content */
+  static auto games_of(saved const& content, int version) -> QList<score>
+  {
+    QList<score> games;
+    for(score_table const& one : content.tables)
+    {
+      if(one.map == map and one.rules == version)
+      {
+        games = merged(games, ranked(one.best));
+      }
+    }
+    return games;
+  }
+
+  /** @brief the tables of the rules before these, @p first the games in the file of version 1 */
+  static auto earlier_tables(saved const& content, QList<score> const& first) -> QList<score_table>
+  {
+    QList<score_table> found;
+    for(int version = rules - 1; version > 0; --version)
+    {
+      auto games = games_of(content, version);
+      if(version == 1)
+      {
+        games = merged(games, ranked(first));
+      }
+      if(not games.isEmpty())
+      {
+        found.push_back({map, version, games});
+      }
+    }
+    return found;
+  }
+
+  /** @brief @p now, or what is wrong with the file of the earlier rules */
+  auto or_earlier(QString const& now) const -> QString
+  {
+    return now.isEmpty() ? earlier_problem_ : now;
+  }
+
+  /** @brief @p tables with @p games for this map and these rules, the others as they were */
+  static auto with_games(QList<score_table> tables, QList<score> const& games) -> QList<score_table>
+  {
+    tables.removeIf(is_current);
+    tables.push_back({map, rules, games});
+    return tables;
+  }
+
+  static auto is_current(score_table const& one) -> bool
+  {
+    return one.map == map and one.rules == rules;
+  }
+
+  template <typename Content> static auto parsed(QFile& source) -> Content
+  {
+    const std::string                 text = source.readAll().trimmed().toStdString();
+    reflex::serde::json::deserializer from{text, std::cw<lenient>};
+    return from.load<Content>();
+  }
+
+  static auto read_earlier() -> reading<earlier_saved>
+  {
+    QFile source{earlier_file()};
+    if(not source.exists())
+    {
+      return {};
+    }
+    if(not source.open(QIODevice::ReadOnly))
+    {
+      return {
+          .content = {},
+          .problem = QStringLiteral("earlier scores: cannot read scores.json, %1")
+                         .arg(source.errorString())};
+    }
+    try
+    {
+      return {.content = parsed<earlier_saved>(source), .problem = {}};
+    }
+    catch(std::exception const& error)
+    {
+      return {
+          .content = {},
+          .problem = QStringLiteral("earlier scores: %1").arg(QString::fromUtf8(error.what()))};
+    }
+  }
 
   static auto named(QString const& name) -> QString
   {
@@ -153,7 +282,7 @@ private:
   }
 
   /** @brief Reads the file, and moves one nobody can read out of the way of the next one. */
-  auto read() -> reading
+  auto read() -> reading<saved>
   {
     QFile source{file()};
     if(not source.exists())
@@ -165,15 +294,13 @@ private:
       may_write_ = false;
       return {.content = {}, .problem = source.errorString()};
     }
-    const std::string text = source.readAll().trimmed().toStdString();
-    source.close();
     try
     {
-      reflex::serde::json::deserializer from{text, std::cw<strict>};
-      return {.content = from.load<saved>(), .problem = {}};
+      return {.content = parsed<saved>(source), .problem = {}};
     }
     catch(std::exception const& error)
     {
+      source.close();
       return {.content = {}, .problem = set_aside(source, QString::fromUtf8(error.what()))};
     }
   }
@@ -214,14 +341,14 @@ private:
       return;
     }
     auto found = read();
-    auto games = merged(best, ranked(std::move(found.content.best)));
+    auto games = merged(best, games_of(found.content, rules));
     if(may_write_)
     {
-      const auto error = write({m_player, games});
+      const auto error = write({m_player, with_games(std::move(found.content.tables), games)});
       found.problem    = error.isEmpty() ? found.problem : error;
     }
     lock.unlock();
-    change(problem, found.problem, best, games);
+    change(problem, or_earlier(found.problem), best, games);
   }
 
   /** @brief Writes the file as a whole, and answers what went wrong. */
@@ -240,6 +367,7 @@ private:
     return written ? QString{} : target.errorString();
   }
 
-  bool may_write_ = true;
+  bool    may_write_ = true;
+  QString earlier_problem_;
 };
 } // namespace outpost

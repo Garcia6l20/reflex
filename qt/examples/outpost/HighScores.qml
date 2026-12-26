@@ -6,15 +6,18 @@ import Reflex.Outpost
 Column {
     id: root
 
+    /** the place in Scores.earlier of the games shown, -1 for those of today's rules */
+    property int earlier: -1
+
     spacing: 6
 
     Caption {
-        text: "Best games"
+        text: root.earlier < 0 ? "Best games" : "Best games, rules " + Scores.earlier[root.earlier].rules
         font.bold: true
     }
 
     Repeater {
-        model: Scores.best
+        model: root.earlier < 0 ? Scores.best : Scores.earlier[root.earlier].best
 
         delegate: Caption {
             required property score modelData
@@ -23,6 +26,13 @@ Column {
             elide: Text.ElideRight
             text: modelData.player + "  wave " + modelData.wave + "  gold " + modelData.gold
         }
+    }
+
+    PushButton {
+        width: root.width
+        visible: Scores.earlier.length > 0
+        text: root.earlier === Scores.earlier.length - 1 ? "back" : "earlier rules"
+        onClicked: root.earlier = root.earlier === Scores.earlier.length - 1 ? -1 : root.earlier + 1
     }
 
     Caption {

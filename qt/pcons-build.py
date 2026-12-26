@@ -113,10 +113,12 @@ else:
                     "Caption.qml",
                     "HighScores.qml",
                     "Hud.qml",
+                    "NextWave.qml",
                     "PushButton.qml",
                     "Shop.qml",
                     "TowerPanel.qml",
                     "Check.qml",
+                    "CheckScores.qml",
                     "Screenshot.qml",
                 ],
             )

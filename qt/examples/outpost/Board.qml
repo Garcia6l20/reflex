@@ -120,7 +120,8 @@ Rectangle {
                 height: width
                 radius: width / 2
                 color: creepView.creep.slowed ? "#6fa8dc" : "#c8553d"
-                border.color: "#40000000"
+                border.color: creepView.creep.spec.armour > 0 ? "#d9d9d9" : "#40000000"
+                border.width: creepView.creep.spec.armour > 0 ? 3 : 1
             }
 
             Rectangle {

@@ -8,11 +8,25 @@ Main {
 
     property int flying: 0
 
+    function endInFlight() {
+        game.startOver()
+        game.build(Tower.Kind.mortar, 1, 2)
+        game.startWave()
+        game.advance(21)
+        while (game.creeps.count > 1)
+            game.creeps.at(0).hit(1000)
+        while (game.playing && game.shells.count === 0)
+            game.advance(1)
+        if (game.playing)
+            game.creeps.at(0).hit(1000)
+    }
+
     function playAll() {
         const shells = game.shells
         const count = () => flying += shells.count > 0 ? 1 : 0
         shells.modelAboutToBeReset.connect(count)
         game.playThrough()
+        endInFlight()
         shells.modelAboutToBeReset.disconnect(count)
         game.startOver()
     }
@@ -23,7 +37,7 @@ Main {
         game.build(Tower.Kind.gun, 2, 2)
         game.build(Tower.Kind.frost, 5, 2)
         const mortar = game.build(Tower.Kind.mortar, 8, 2)
-        for (let wave = 0; wave < 3; ++wave) {
+        for (let wave = 0; wave < 4; ++wave) {
             game.startWave()
             game.advance(1000)
         }

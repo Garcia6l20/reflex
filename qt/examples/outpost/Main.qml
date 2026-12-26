@@ -15,7 +15,7 @@ Window {
     }
 
     width: 1110
-    height: 650
+    height: 700
     visible: true
     title: "Outpost, " + game.summary
     color: "#181d22"
@@ -34,6 +34,13 @@ Window {
         anchors.top: hud.bottom
         width: 900
         height: 600
+        game: root.game
+    }
+
+    NextWave {
+        anchors.top: board.bottom
+        anchors.bottom: parent.bottom
+        width: board.width
         game: root.game
     }
 

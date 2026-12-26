@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <chrono>
 #include <format>
+#include <iterator>
 #include <memory>
 #include <utility>
 #include <vector>
@@ -92,17 +93,16 @@ public:
     return canAfford() and not over() and is_free(hovered);
   }
 
-  [[= qt::prop{}, = qt::depends<^^phase>]] bool playing() const
-  {
-    return phase == Phase::running;
-  }
-
   [[= qt::prop{}, = qt::depends<^^phase>]] bool canStart() const
   {
     return phase == Phase::building;
   }
 
-  /** @brief whether the game is won or lost */
+  /** @brief whether the game is won or lost
+   *
+   * A slot on `modelAboutToBeReset` must not loop until this is true: the game can
+   * neither go on nor end before the slot returns. A loop on @ref playing ends there.
+   */
   [[= qt::prop{}, = qt::depends<^^phase>]] bool over() const
   {
     return phase == Phase::won or phase == Phase::lost;
@@ -129,6 +129,26 @@ public:
   [[= qt::prop{}, = qt::depends<^^alive, ^^remaining>]] bool cleared() const
   {
     return alive() == 0 and remaining() == 0;
+  }
+
+  /** @brief whether a wave goes on, which it does not once it is cleared or out of lives, even
+   * before the phase changes */
+  [[= qt::prop{}, = qt::depends<^^phase, ^^lives, ^^cleared>]] bool playing() const
+  {
+    return phase == Phase::running and lives > 0 and not cleared();
+  }
+
+  /** @brief the groups of the wave to come, none after the last or when the game is over */
+  [[= qt::prop{}, = qt::depends<^^wave, ^^over>]] QList<creep_group> nextWave() const
+  {
+    QList<creep_group> found;
+    if(not over() and wave < int(waves.size()))
+    {
+      std::ranges::copy_if(waves[wave], std::back_inserter(found), [](creep_group const& group) {
+        return group.count > 0;
+      });
+    }
+    return found;
   }
 
   /** @brief how much of the wave is over, from 0 to 1 */
@@ -203,7 +223,7 @@ public:
     {
       announce(gold);
     }
-    return added;
+    return TowerModel::held(added) ? added.get() : nullptr;
   }
 
   /** @brief Takes @p tower up one level, when @ref Tower::canUpgrade allows it. */
@@ -314,14 +334,14 @@ public:
 
   /** @brief Plays @p ticks of the wave, whatever the speed.
    *
-   * It does nothing between two waves, nor in a game without lives.
+   * It does nothing unless the game is @ref playing.
    * A slot may delete the game. One that starts a new game and its first wave gets
    * the ticks that are left.
    */
   [[= qt::invocable]] void advance(int ticks)
   {
     const QPointer self = this;
-    for(int i = 0; i < ticks and self and going(); ++i)
+    for(int i = 0; i < ticks and self and playing(); ++i)
     {
       step();
     }
@@ -366,7 +386,7 @@ public:
 private:
   auto size_of_wave() const -> int
   {
-    return wave == 0 ? 0 : waves[wave - 1].count;
+    return wave == 0 ? 0 : size_of(waves[wave - 1]);
   }
 
   [[= qt::setter<^^selected>]] void select(Tower* tower)
@@ -416,16 +436,10 @@ private:
 
   [[= qt::listener<^^cleared>]] void clear()
   {
-    if(cleared() and playing())
+    if(cleared() and phase == Phase::running and lives > 0)
     {
       finish(wave == int(waves.size()) ? Phase::won : Phase::building);
     }
-  }
-
-  /** @brief whether the wave goes on, which a game out of lives does not, even before it is lost */
-  auto going() const -> bool
-  {
-    return playing() and lives > 0;
   }
 
   /** @brief Ends the wave, and the shells in the air with it. */
@@ -453,15 +467,19 @@ private:
 
   void step()
   {
-    const QPointer self = this;
-    const int      now  = tick_++;
-    if(remaining() > 0 and now % waves[wave - 1].spacing == 0)
+    const QPointer self  = this;
+    const int      now   = tick_++;
+    const int      round = round_;
+    for(creep_group const& group : waves[wave - 1])
     {
-      spawn(waves[wave - 1].creep);
-    }
-    if(not self)
-    {
-      return;
+      if(group.enters(now))
+      {
+        spawn(group.creep);
+      }
+      if(not self or round != round_)
+      {
+        return;
+      }
     }
     for(auto const& creep : creeps_.all())
     {
@@ -552,7 +570,7 @@ private:
     const QPointer self   = this;
     const int      bounty = creep->spec.bounty;
     const int      round  = round_;
-    if(creeps_.remove(creep) and self and round == round_ and going())
+    if(creeps_.remove(creep) and self and round == round_ and playing())
     {
       change(killed, killed + 1, kills, kills + 1, gold, gold + bounty);
     }
@@ -561,11 +579,12 @@ private:
   void leak(Creep* creep)
   {
     const QPointer self  = this;
+    const int      toll  = creep->spec.toll;
     const int      round = round_;
     creeps_.remove(creep);
     if(self and round == round_ and playing())
     {
-      change(leaked, leaked + 1, lives, lives - 1);
+      change(leaked, leaked + 1, lives, std::max(0, lives - toll));
     }
   }
 
@@ -580,7 +599,7 @@ private:
     shells_.remove(shell);
     for(auto const& creep : creeps)
     {
-      if(creep and creep->within(radius, x, y))
+      if(CreepModel::held(creep) and creep->within(radius, x, y))
       {
         creep->hit(damage);
       }
@@ -665,7 +684,7 @@ inline void Shooter::act()
   {
     aim(choose());
   }
-  if(not self or target == nullptr or not loaded)
+  if(not TowerModel::held(self) or not CreepModel::held(target) or not loaded)
   {
     return;
   }
@@ -707,13 +726,13 @@ inline void Frost::act()
   const QPointer self  = this;
   const int      ticks = hold();
   pulsed();
-  if(not self)
+  if(not TowerModel::held(self))
   {
     return;
   }
   for(auto const& creep : creeps)
   {
-    if(creep)
+    if(CreepModel::held(creep))
     {
       creep->slow(ticks);
     }

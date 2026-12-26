@@ -4,9 +4,12 @@
 
 #include <QtCore/qflags.h>
 #include <QtCore/qlist.h>
+#include <QtCore/qstring.h>
+#include <QtCore/qstringlist.h>
 
 #include <algorithm>
 #include <array>
+#include <string_view>
 
 namespace qt = reflex::qt;
 
@@ -45,9 +48,14 @@ constexpr auto on_board(cell place) -> bool
 /** @brief what makes one kind of creep, speed in units of a cell per tick */
 struct[[= qt::publish, = qt::qml{.name = "creepSpec"}]] creep_spec
 {
+  std::string_view title;
+
   [[= qt::prop{}]] int health = 0;
   [[= qt::prop{}]] int speed  = 0;
   [[= qt::prop{}]] int bounty = 0;
+
+  /** @brief the lives it takes when it gets through */
+  [[= qt::prop{}]] int toll = 1;
 
   /** @brief how wide it is drawn, in cells */
   [[= qt::prop{}]] double size = 0.42;
@@ -66,24 +74,65 @@ struct[[= qt::publish, = qt::qml{.name = "creepSpec"}]] creep_spec
 
   [[= qt::prop{}]] Traits traits = ordinary;
 
+  [[= qt::prop{}]] QString name() const
+  {
+    return QString::fromUtf8(title.data(), qsizetype(title.size()));
+  }
+
+  /** @brief what the player should know before it comes, empty for a creep like most */
+  [[= qt::prop{}]] QString notes() const
+  {
+    QStringList said;
+    if(armour > 0)
+    {
+      said.push_back(QStringLiteral("armour %1").arg(armour));
+    }
+    if(speed >= 150)
+    {
+      said.push_back(QStringLiteral("fast"));
+    }
+    if(traits.testFlag(heavy))
+    {
+      said.push_back(QStringLiteral("heavy"));
+    }
+    if(traits.testFlag(boss))
+    {
+      said.push_back(QStringLiteral("never slowed"));
+    }
+    return said.join(QStringLiteral(", "));
+  }
+
   bool operator==(creep_spec const&) const = default;
 };
 
-inline constexpr creep_spec grunt{.health = 20, .speed = 100, .bounty = 5};
-inline constexpr creep_spec runner{.health = 12, .speed = 200, .bounty = 6};
+inline constexpr creep_spec grunt{.title = "grunt", .health = 20, .speed = 100, .bounty = 3};
+inline constexpr creep_spec runner{.title = "runner", .health = 12, .speed = 200, .bounty = 3};
 inline constexpr creep_spec brute{
-    .health = 90,
+    .title  = "brute",
+    .health = 180,
     .speed  = 50,
-    .bounty = 15,
+    .bounty = 5,
+    .toll   = 2,
     .size   = 0.6,
-    .armour = 4,
+    .armour = 7,
+    .traits = creep_spec::heavy};
+inline constexpr creep_spec armoured{
+    .title  = "armoured brute",
+    .health = 250,
+    .speed  = 50,
+    .bounty = 6,
+    .toll   = 2,
+    .size   = 0.66,
+    .armour = 12,
     .traits = creep_spec::heavy};
 inline constexpr creep_spec boss{
-    .health = 600,
+    .title  = "boss",
+    .health = 400,
     .speed  = 40,
     .bounty = 60,
+    .toll   = 10,
     .size   = 0.8,
-    .armour = 6,
+    .armour = 3,
     .traits = creep_spec::boss};
 
 /** @brief what a tower does, period in ticks and range in units of a cell */
@@ -105,25 +154,44 @@ struct[[= qt::qml{.name = "splashStats"}]] splash_stats : qt::gadget<splash_stat
   [[= qt::prop{}]] int radius = 0;
 };
 
-/** @brief one wave: @p count creeps, one every @p spacing ticks */
-struct wave_spec
+/** @brief creeps of one kind: @p count of them, one every @p spacing ticks, the first after @p
+ * delay */
+struct[[= qt::publish, = qt::qml{.name = "creepGroup"}]] creep_group
 {
-  creep_spec creep;
-  int        count   = 0;
-  int        spacing = 1;
+  [[= qt::prop{}]] creep_spec creep;
+  [[= qt::prop{}]] int        count   = 0;
+  int                         spacing = 1;
+  int                         delay   = 0;
+
+  constexpr auto enters(int tick) const -> bool
+  {
+    const int since = tick - delay;
+    return since >= 0 and since % spacing == 0 and since / spacing < count;
+  }
+
+  bool operator==(creep_group const&) const = default;
 };
 
+/** @brief one wave: groups that enter side by side, those without a creep left out */
+using wave_spec = std::array<creep_group, 3>;
+
+constexpr auto size_of(wave_spec const& wave) -> int
+{
+  return std::ranges::fold_left(
+      wave, 0, [](int sum, creep_group const& group) { return sum + group.count; });
+}
+
 inline constexpr std::array waves{
-    wave_spec{grunt,  3,  10},
-    wave_spec{grunt,  6,  8 },
-    wave_spec{runner, 6,  8 },
-    wave_spec{grunt,  12, 6 },
-    wave_spec{brute,  3,  20},
-    wave_spec{runner, 14, 5 },
-    wave_spec{brute,  6,  16},
-    wave_spec{grunt,  30, 3 },
-    wave_spec{runner, 30, 3 },
-    wave_spec{brute,  14, 10},
+    wave_spec{{{grunt, 3, 10}}},
+    wave_spec{{{grunt, 6, 8}}},
+    wave_spec{{{runner, 6, 8}}},
+    wave_spec{{{grunt, 12, 7}, {runner, 5, 4, 20}, {brute, 1, 1, 40}}},
+    wave_spec{{{brute, 2, 40}, {grunt, 14, 10, 20}}},
+    wave_spec{{{runner, 3, 8}, {brute, 2, 26}, {armoured, 1, 1, 30}}},
+    wave_spec{{{grunt, 32, 12, 10}, {brute, 4, 12}, {armoured, 1, 1, 40}}},
+    wave_spec{{{grunt, 23, 5}, {brute, 6, 20}, {armoured, 1, 1, 10}}},
+    wave_spec{{{runner, 13, 3, 20}, {brute, 2, 20, 10}, {armoured, 5, 22}}},
+    wave_spec{{{boss, 1}, {armoured, 7, 40, 30}, {runner, 12, 9, 60}}},
 };
 
 /** @brief every cell the creeps walk through, in order */
