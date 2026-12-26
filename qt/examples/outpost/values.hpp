@@ -2,6 +2,7 @@
 
 #include <reflex/qt/qml.hpp>
 
+#include <QtCore/qflags.h>
 #include <QtCore/qlist.h>
 
 #include <algorithm>
@@ -26,6 +27,18 @@ struct[[= qt::publish, = qt::qml{.name = "cell"}]] cell
   bool operator==(cell const&) const = default;
 };
 
+constexpr auto on_board(cell place) -> bool
+{
+  return place.column
+      >= 0
+     and place.column
+       < board_columns
+     and place.row
+      >= 0
+     and place.row
+       < board_rows;
+}
+
 /** @brief what makes one kind of creep, speed in units of a cell per tick */
 struct[[= qt::publish, = qt::qml{.name = "creepSpec"}]] creep_spec
 {
@@ -33,12 +46,50 @@ struct[[= qt::publish, = qt::qml{.name = "creepSpec"}]] creep_spec
   [[= qt::prop{}]] int speed  = 0;
   [[= qt::prop{}]] int bounty = 0;
 
+  /** @brief what does nothing to the creep */
+  enum Immunity
+  {
+    vulnerable = 0,
+    to_slow    = 1,
+    to_splash  = 2
+  };
+  using Immunities = QFlags<Immunity>;
+
+  [[= qt::prop{}]] Immunities immune = vulnerable;
+
   bool operator==(creep_spec const&) const = default;
 };
 
 inline constexpr creep_spec grunt{.health = 20, .speed = 100, .bounty = 5};
-inline constexpr creep_spec runner{.health = 12, .speed = 200, .bounty = 6};
-inline constexpr creep_spec brute{.health = 90, .speed = 50, .bounty = 15};
+inline constexpr creep_spec runner{
+    .health = 12,
+    .speed  = 200,
+    .bounty = 6,
+    .immune = creep_spec::to_splash};
+inline constexpr creep_spec brute{
+    .health = 90,
+    .speed  = 50,
+    .bounty = 15,
+    .immune = creep_spec::to_slow};
+
+/** @brief what a tower shoots, period in ticks and range in units of a cell */
+struct[[= qt::qml{.name = "shotStats"}]] shot_stats : qt::gadget<shot_stats>
+{
+  [[= qt::prop{}]] int damage = 0;
+  [[= qt::prop{}]] int period = 1;
+  [[= qt::prop{}]] int range  = 0;
+
+  bool operator==(shot_stats const& other) const
+  {
+    return damage == other.damage and period == other.period and range == other.range;
+  }
+};
+
+/** @brief a shot that reaches the creeps around its target as well */
+struct[[= qt::qml{.name = "splashStats"}]] splash_stats : qt::gadget<splash_stats, shot_stats>
+{
+  [[= qt::prop{}]] int radius = 0;
+};
 
 /** @brief one wave: @p count creeps, one every @p spacing ticks */
 struct wave_spec

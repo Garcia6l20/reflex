@@ -1,6 +1,7 @@
 #pragma once
 
 #include <outpost/creep.hpp>
+#include <outpost/tower.hpp>
 
 #include <reflex/enum.hpp>
 
@@ -10,6 +11,7 @@
 #include <chrono>
 #include <format>
 #include <memory>
+#include <utility>
 
 namespace outpost
 {
@@ -55,7 +57,26 @@ public:
   /** @brief 0 to 4 times the normal speed, 0 stops the loop */
   [[= qt::prop{}]] int speed = 1;
 
+  /** @brief the kind of tower the player is about to build */
+  [[= qt::prop{}]] Tower::Kind kind = Tower::Kind::gun;
+
   [[= qt::prop{}]] const QList<cell> path = board_path();
+
+  [[= qt::prop{}, = qt::depends<^^kind>]] int price() const
+  {
+    return price_of(kind);
+  }
+
+  [[= qt::prop{}, = qt::depends<^^gold, ^^price>]] bool canAfford() const
+  {
+    return gold >= price();
+  }
+
+  /** @brief whether the game is won or lost */
+  auto over() const -> bool
+  {
+    return phase == Phase::won or phase == Phase::lost;
+  }
 
   [[= qt::prop{}, = qt::depends<^^phase>]] bool playing() const
   {
@@ -119,6 +140,66 @@ public:
     return creeps_.count == 0;
   }
   [[= qt::notifier<^^empty>]] signal<bool> emptyChanged{this};
+
+  [[= qt::prop{.constant = true}]] TowerModel* towers() const
+  {
+    return &towers_;
+  }
+
+  /** @brief Builds a tower of @p what, or answers null when the cell or the gold refuses it.
+   *
+   * The gold is taken before anybody hears of the tower, so a slot cannot spend it again.
+   */
+  [[= qt::invocable]] Tower* build(Tower::Kind what, int column, int row)
+  {
+    const cell place{column, row};
+    if(over() or gold < price_of(what) or not is_free(place))
+    {
+      return nullptr;
+    }
+    auto           tower = make_tower(what, place);
+    const QPointer added = tower.get();
+    const QPointer self  = this;
+    gold -= price_of(what);
+    towers_.add(std::move(tower));
+    if(self)
+    {
+      announce(gold);
+    }
+    return added;
+  }
+
+  /** @brief Takes @p tower up one level, when @ref Tower::canUpgrade allows it. */
+  [[= qt::invocable]] void upgrade(Tower* tower)
+  {
+    if(over() or not towers_.contains(tower) or not tower->canUpgrade())
+    {
+      return;
+    }
+    const QPointer self = this;
+    gold -= tower->upgradeCost();
+    tower->improve();
+    if(self)
+    {
+      announce(gold);
+    }
+  }
+
+  /** @brief Takes @p tower off the board for its @ref Tower::sellValue. */
+  [[= qt::invocable]] void sell(Tower* tower)
+  {
+    if(over() or not towers_.contains(tower))
+    {
+      return;
+    }
+    const QPointer self = this;
+    gold += tower->sellValue();
+    towers_.remove(tower);
+    if(self)
+    {
+      announce(gold);
+    }
+  }
 
   /** @brief Starts the next wave, between two waves only. */
   [[= qt::invocable]] void startWave()
@@ -235,6 +316,39 @@ private:
         leak(creep);
       }
     }
+    if(not self)
+    {
+      return;
+    }
+    for(auto const& tower : towers_.all())
+    {
+      if(tower)
+      {
+        tower->act();
+      }
+    }
+  }
+
+  auto is_free(cell place) const -> bool
+  {
+    const auto towers = towers_.all();
+    return on_board(place)
+       and not path.contains(place)
+       and not std::ranges::contains(towers, place, [](auto const& tower) { return tower->place; });
+  }
+
+  auto make_tower(Tower::Kind what, cell place) -> std::unique_ptr<Tower>
+  {
+    switch(what)
+    {
+      case Tower::Kind::gun:
+        return std::make_unique<Gun>(*this, place);
+      case Tower::Kind::frost:
+        return std::make_unique<Frost>(*this, place);
+      case Tower::Kind::mortar:
+        return std::make_unique<Mortar>(*this, place);
+    }
+    std::unreachable();
   }
 
   void spawn(creep_spec const& kind)
@@ -274,8 +388,95 @@ private:
   }
 
   mutable CreepModel creeps_{this};
+  mutable TowerModel towers_{this};
   qt::timer<^^tick>  loop{this};
   int                tick_          = 0;
   int                resumed_speed_ = 1;
 };
+
+inline Tower::Tower(Game& game, Kind kind, cell place, shot_stats const& shot)
+    : object(game.towers()), kind{kind}, place{place}, stats{shot}, game_{game}
+{
+  connect(&game, &Game::gold, this, [this] { announce<"canUpgrade">(); });
+}
+
+inline int Tower::sellValue() const
+{
+  return price_of(kind) * (level + 1) / 4;
+}
+
+inline bool Tower::canUpgrade() const
+{
+  return level < last_level and game_.gold >= upgradeCost();
+}
+
+inline auto Tower::choose() const -> Creep*
+{
+  Creep* best = nullptr;
+  for(auto const& creep : game_.creeps()->all())
+  {
+    if(not in_range(*creep) or not affects(*creep))
+    {
+      continue;
+    }
+    const auto better = [&] {
+      switch(mode)
+      {
+        case TargetMode::first:
+          return creep->travelled() > best->travelled();
+        case TargetMode::last:
+          return creep->travelled() < best->travelled();
+        case TargetMode::strongest:
+          return creep->health > best->health;
+      }
+      return false;
+    };
+    if(best == nullptr or better())
+    {
+      best = creep;
+    }
+  }
+  return best;
+}
+
+inline void Tower::act()
+{
+  wait_               = std::max(0, wait_ - 1);
+  const QPointer self = this;
+  if(target == nullptr or not in_range(*target))
+  {
+    aim(choose());
+  }
+  if(not self or target == nullptr or wait_ > 0)
+  {
+    return;
+  }
+  wait_ = stats.period;
+  fired(target);
+  if(self and target != nullptr)
+  {
+    shoot(*target);
+  }
+}
+
+inline void Mortar::shoot(Creep& creep)
+{
+  const int  x      = creep.x;
+  const int  y      = creep.y;
+  const int  reach  = radius;
+  const int  damage = stats.damage;
+  const auto creeps = game_.creeps()->all();
+  creep.hit(damage);
+  for(auto const& other : creeps)
+  {
+    if(other
+       and other
+       != &creep
+       and not other->spec.immune.testFlag(creep_spec::to_splash)
+       and reaches(*other, x, y, reach))
+    {
+      other->hit(damage);
+    }
+  }
+}
 } // namespace outpost

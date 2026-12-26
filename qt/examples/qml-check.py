@@ -49,9 +49,19 @@ EXAMPLES = {
             "leak alive 1 remaining 0 cleared 1 score 1 rating 1 summary 1, progress 1 slowed 8, "
             "same true wave 1 running, silver 300 3 8000, lost true wave 4 lost, "
             "bronze lives 0 alive 6, hit after true 1, chained 1 2 3 4 5 6 7 8 9 10 wave 10 won, "
-            "gold kills 124 gold 1000 lives 20 left 0, "
-            "ticking false true false true restarts 3 speed 2, speed 9 is 4 every 10, "
-            "speed -1 is 0 every 0, speed 1 is 1 every 40, over 3 ticking false"
+            "gold kills 124 gold 1000 lives 20 left 0, refused true gold 70, "
+            "poor true gold 0 towers 3, defended killed 3 leaked 0 gold 15, "
+            "wrong 0 flips 3 affordable true, sold 15 towers 2, "
+            "level 1 3000 40 5 15 | 2500 20 12 0, level 2 4000 80 7 28 | 3000 40 20 0 told 1, "
+            "level 3 5000 0 11 55 | 3000 40 20 0 told 2 paid 0 gold 160 splashes 28 55, "
+            "holds 15 25, shared true, bounty 5, sold in its shot 1 towers 1 killed 2 leaked 1, "
+            "frost true 15 health 20, still slow true, splash left  killed 3, runners 4 12 12, "
+            "brute slowed false aimed at false, first last strongest 0 2 1, "
+            "spent 10 least 10 towers 2 level 2, spent 10 least 10 towers 2 level 2, "
+            "hasty 2 towers gold 30, eager level 2 gold 20, greedy gold 85 eager 2 level 1, "
+            "late true gold 55, ticking false true false true restarts 3 speed 2, "
+            "speed 9 is 4 every 10, speed -1 is 0 every 0, speed 1 is 1 every 40, "
+            "over 3 ticking false"
         ),
     ),
 }

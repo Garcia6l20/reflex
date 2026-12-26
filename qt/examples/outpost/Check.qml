@@ -41,10 +41,47 @@ QtObject {
         }
     }
 
+    property Game duel: Game {}
+    property Game rich: Game {}
+    property Game hasty: Game {}
+    property Game listed: Game {}
+    property Game paid: Game {}
+    property Game eager: Game {}
+    property Game greedy: Game {}
+
     property int restarts: 0
 
     property Game timed: Game {
         onIntervalChanged: ++root.restarts
+    }
+
+    property Game armed: Game {}
+    readonly property bool affordable: armed.canAfford
+
+    component TowerView: QtObject {
+        required property Tower tower
+
+        readonly property bool canUpgrade: tower.canUpgrade
+        readonly property int range: tower.range
+        readonly property int upgradeCost: tower.upgradeCost
+        readonly property int damagePerSecond: tower.damagePerSecond
+        readonly property int splashPerSecond: (tower as Mortar)?.splashPerSecond ?? 0
+
+        readonly property int hold: (tower as Frost)?.hold ?? 0
+
+        readonly property string figures: [range, upgradeCost, damagePerSecond, splashPerSecond].join(" ")
+
+        onCanUpgradeChanged: ++root.flips
+    }
+
+    property int flips: 0
+
+    property Instantiator armedViews: Instantiator {
+        id: towerWatcher
+
+        model: root.armed.towers
+
+        delegate: TowerView {}
     }
 
     component View: QtObject {
@@ -114,7 +151,7 @@ QtObject {
 
     function gather() {
         resetSignals()
-        for (const paused of [game, whole, split, chained])
+        for (const paused of [game, whole, split, chained, armed, duel, rich, hasty, eager, greedy, listed, paid])
             paused.paused = true
         game.startWave()
         game.advance(21)
@@ -133,6 +170,13 @@ QtObject {
         compare()
         lose()
         chain()
+        build()
+        upgrade()
+        freeze()
+        shareTarget()
+        shootTogether()
+        spare()
+        spend()
         time()
         Qt.callLater(Qt.exit, 0)
     }
@@ -197,15 +241,226 @@ QtObject {
              + " " + (before[3] - game.creeps.count))
     }
 
+    function killAll(game: Game) {
+        while (game.playing) {
+            game.advance(1)
+            while (game.creeps.count > 0)
+                game.creeps.at(0).hit(1000)
+        }
+    }
+
     function chain() {
         chained.startWave()
-        while (chained.playing) {
-            chained.advance(1)
-            while (chained.creeps.count > 0)
-                chained.creeps.at(0).hit(1000)
-        }
+        killAll(chained)
         note("chained " + played + chained.summary + " kills " + chained.kills + " gold " + chained.gold
              + " lives " + chained.lives + " left " + left)
+    }
+
+    function towerView(row: int): TowerView {
+        return towerWatcher.objectAt(row) as TowerView
+    }
+
+    function build() {
+        const gun = armed.build(Tower.Kind.gun, 2, 2)
+        const refused = [armed.build(Tower.Kind.frost, 2, 2), armed.build(Tower.Kind.gun, 0, 1),
+                         armed.build(Tower.Kind.gun, 12, 0)]
+        note("refused " + refused.every(tower => tower === null) + " gold " + armed.gold)
+        armed.build(Tower.Kind.frost, 1, 2)
+        armed.build(Tower.Kind.mortar, 4, 2)
+        note("poor " + (armed.build(Tower.Kind.gun, 5, 5) === null) + " gold " + armed.gold
+             + " towers " + armed.towers.count)
+
+        let wrong = 0
+        flips = 0
+        armed.kind = Tower.Kind.mortar
+        for (let wave = 0; wave < 3; ++wave) {
+            armed.startWave()
+            while (armed.playing) {
+                armed.advance(1)
+                for (let row = 0; row < armed.towers.count; ++row) {
+                    const view = towerView(row)
+                    if (view.canUpgrade !== (view.tower.level < 3 && armed.gold >= view.upgradeCost))
+                        ++wrong
+                }
+                if (affordable !== (armed.gold >= 40))
+                    ++wrong
+            }
+            if (wave === 0)
+                note("defended killed " + armed.killed + " leaked " + armed.leaked + " gold " + armed.gold)
+        }
+        note("wrong " + wrong + " flips " + flips + " affordable " + affordable)
+
+        const gold = armed.gold
+        armed.sell(gun)
+        note("sold " + (armed.gold - gold) + " towers " + armed.towers.count)
+    }
+
+    function upgrade() {
+        for (let wave = 0; wave < 6; ++wave) {
+            rich.startWave()
+            killAll(rich)
+        }
+        const mortar = rich.build(Tower.Kind.mortar, 4, 2)
+        const gun = rich.build(Tower.Kind.gun, 5, 2)
+        let told = 0
+        mortar.statsChanged.connect(() => ++told)
+        const views = [mortar, gun].map(tower => towerViews.createObject(root, { tower }) as TowerView)
+        const splashes = []
+        views[0].splashPerSecondChanged.connect(() => splashes.push(views[0].splashPerSecond))
+        const figures = () => views.map(view => view.figures).join(" | ")
+        note("level 1 " + figures())
+        rich.upgrade(mortar)
+        rich.upgrade(gun)
+        note("level 2 " + figures() + " told " + told)
+        rich.upgrade(mortar)
+        const gold = rich.gold
+        rich.upgrade(mortar)
+        note("level " + mortar.level + " " + figures() + " told " + told + " paid " + (gold - rich.gold)
+             + " gold " + rich.gold + " splashes " + splashes.join(" "))
+    }
+
+    function freeze() {
+        const view = towerViews.createObject(root, { tower: rich.build(Tower.Kind.frost, 6, 2) }) as TowerView
+        const holds = [view.hold]
+        rich.upgrade(view.tower)
+        holds.push(view.hold)
+        note("holds " + holds.join(" "))
+    }
+
+    property Component towerViews: Component {
+        TowerView {}
+    }
+
+    function shareTarget() {
+        const first = duel.build(Tower.Kind.gun, 1, 0)
+        const second = duel.build(Tower.Kind.gun, 1, 2)
+        const spent = duel.gold
+        duel.startWave()
+        duel.advance(5)
+        note("shared " + (first.target !== null && first.target === second.target))
+        while (duel.killed === 0)
+            duel.advance(1)
+        note("bounty " + (duel.gold - spent))
+
+        let shots = 0
+        first.fired.connect(() => {
+            ++shots
+            duel.sell(first)
+        })
+        duel.advance(1000)
+        note("sold in its shot " + shots + " towers " + duel.towers.count + " killed " + duel.killed
+             + " leaked " + duel.leaked)
+    }
+
+    function healths(game: Game): string {
+        const found = []
+        for (let row = 0; row < game.creeps.count; ++row)
+            found.push(game.creeps.at(row).health)
+        return found.join(" ")
+    }
+
+    function shootTogether() {
+        const first = split.creeps.at(0)
+        split.build(Tower.Kind.frost, 10, 2)
+        split.advance(1)
+        note("frost " + first.slowed + " " + first.slowTicks + " health " + first.health)
+        first.slow(60)
+        split.advance(20)
+        note("still slow " + (first.slowTicks === 40))
+
+        for (let row = 0; row < 3; ++row)
+            split.creeps.at(row).hit(16)
+        split.build(Tower.Kind.mortar, 10, 1)
+        split.advance(1)
+        note("splash left " + healths(split) + " killed " + split.killed)
+    }
+
+    function spare() {
+        killAll(whole)
+        whole.startWave()
+        killAll(whole)
+        whole.startWave()
+        whole.advance(9)
+        whole.creeps.at(0).slow(20)
+        whole.advance(11)
+        whole.build(Tower.Kind.mortar, 1, 2)
+        whole.advance(1)
+        note("runners " + healths(whole))
+
+        killAll(whole)
+        whole.startWave()
+        killAll(whole)
+        whole.startWave()
+        whole.advance(1)
+        whole.creeps.at(0).slow(5)
+        const frost = whole.build(Tower.Kind.frost, 0, 0)
+        whole.advance(1)
+        note("brute slowed " + whole.creeps.at(0).slowed + " aimed at " + (frost.target !== null))
+
+        whole.advance(40)
+        const damages = [50, 10, 30]
+        damages.forEach((damage, row) => whole.creeps.at(row).hit(damage))
+        const gun = whole.build(Tower.Kind.gun, 1, 0)
+        const rows = [Tower.TargetMode.first, Tower.TargetMode.last, Tower.TargetMode.strongest].map(mode => {
+            gun.mode = mode
+            whole.advance(1)
+            return [0, 1, 2].find(row => whole.creeps.at(row) === gun.target)
+        })
+        note("first last strongest " + rows.join(" "))
+    }
+
+    function spend() {
+        const spenders = [
+            [listed, listed.towers.rowsInserted],
+            [paid, paid.goldChanged]
+        ]
+        for (const [game, told] of spenders) {
+            let least = game.gold
+            game.goldChanged.connect(() => least = Math.min(least, game.gold))
+            told.connect(() => {
+                game.build(Tower.Kind.mortar, 5, 2)
+                game.build(Tower.Kind.mortar, 6, 2)
+                game.upgrade(game.towers.at(0))
+            })
+            game.build(Tower.Kind.gun, 2, 2)
+            note("spent " + game.gold + " least " + least + " towers " + game.towers.count + " level "
+                 + game.towers.at(0).level)
+        }
+
+        hasty.towers.countChanged.connect(() => {
+            hasty.build(Tower.Kind.mortar, 5, 2)
+            hasty.build(Tower.Kind.mortar, 6, 2)
+        })
+        hasty.build(Tower.Kind.gun, 2, 2)
+        note("hasty " + hasty.towers.count + " towers gold " + hasty.gold)
+
+        const twice = eager.build(Tower.Kind.gun, 2, 2)
+        const other = eager.build(Tower.Kind.gun, 3, 2)
+        twice.levelChanged.connect(() => {
+            eager.upgrade(twice)
+            eager.build(Tower.Kind.gun, 4, 2)
+        })
+        eager.upgrade(twice)
+        note("eager level " + twice.level + " gold " + eager.gold)
+
+        const sold = greedy.build(Tower.Kind.gun, 2, 2)
+        greedy.towers.rowsRemoved.connect(() => greedy.sell(sold))
+        greedy.sell(sold)
+        greedy.sell(other)
+        greedy.upgrade(other)
+        note("greedy gold " + greedy.gold + " eager " + eager.towers.count + " level " + other.level)
+
+        const last = greedy.build(Tower.Kind.frost, 11, 0)
+        while (greedy.phase === Game.Phase.building) {
+            greedy.startWave()
+            greedy.advance(5000)
+        }
+        const score = greedy.score
+        greedy.upgrade(last)
+        greedy.sell(last)
+        const late = greedy.build(Tower.Kind.gun, 4, 2)
+        note("late " + (late === null && last.level === 1 && greedy.towers.count === 1 && greedy.score === score)
+             + " gold " + greedy.gold)
     }
 
     function time() {

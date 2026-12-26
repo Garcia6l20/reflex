@@ -1,15 +1,12 @@
 #pragma once
 
+#include <outpost/model.hpp>
 #include <outpost/values.hpp>
 
-#include <QtCore/qabstractitemmodel.h>
 #include <QtCore/qobject.h>
 #include <QtCore/qpointer.h>
 
 #include <algorithm>
-#include <memory>
-#include <utility>
-#include <vector>
 
 namespace outpost
 {
@@ -47,6 +44,12 @@ public:
     return slowTicks > 0;
   }
 
+  /** @brief how far along the path the creep is */
+  auto travelled() const -> int
+  {
+    return travelled_;
+  }
+
   /** @brief emitted once, when @ref health runs out. A slot may delete the creep. */
   signal<> died{this};
 
@@ -66,9 +69,13 @@ public:
     }
   }
 
-  /** @brief Slows the creep for the next @p ticks. */
+  /** @brief Slows the creep for the next @p ticks, unless its kind is immune. */
   [[= qt::invocable]] void slow(int ticks)
   {
+    if(spec.immune.testFlag(creep_spec::to_slow))
+    {
+      return;
+    }
     change(slowTicks, std::max(slowTicks, ticks));
   }
 
@@ -100,92 +107,10 @@ private:
 
 /** @brief the creeps alive, one row each, under the role `creep` */
 class[[= qt::qml{.uncreatable = "the game owns the creeps"}]] CreepModel
-    : public qt::object<CreepModel, QAbstractListModel>
+    : public qt::object<CreepModel, ObjectModel<Creep>>
 {
 public:
-  using object::object;
-
-  static constexpr int creep_role = Qt::UserRole + 1;
-
-  [[= qt::prop{.write = false}]] int count = 0;
-
-  int rowCount(QModelIndex const& parent = {}) const override
-  {
-    return parent.isValid() ? 0 : int(creeps_.size());
-  }
-
-  QVariant data(QModelIndex const& index, int role) const override
-  {
-    if(not checkIndex(index, CheckIndexOption::IndexIsValid) or role != creep_role)
-    {
-      return {};
-    }
-    return QVariant::fromValue(creeps_[index.row()].get());
-  }
-
-  QHash<int, QByteArray> roleNames() const override
-  {
-    return {
-        {creep_role, "creep"}
-    };
-  }
-
-  /** @brief the creep at @p row, or null */
-  [[= qt::invocable]] Creep* at(int row) const
-  {
-    return row >= 0 and row < rowCount() ? creeps_[row].get() : nullptr;
-  }
-
-  /** @brief the creeps of now, for a walk that may delete some of them */
-  auto all() const -> std::vector<QPointer<Creep>>
-  {
-    std::vector<QPointer<Creep>> found;
-    found.reserve(creeps_.size());
-    for(auto const& creep : creeps_)
-    {
-      found.emplace_back(creep.get());
-    }
-    return found;
-  }
-
-  /** @brief Appends @p creep. */
-  void add(std::unique_ptr<Creep> creep)
-  {
-    const QPointer self = this;
-    const int      row  = rowCount();
-    beginInsertRows({}, row, row);
-    creeps_.push_back(std::move(creep));
-    count = rowCount();
-    endInsertRows();
-    if(self)
-    {
-      announce(count);
-    }
-  }
-
-  /** @brief Removes @p creep, which dies once every view has let go of it. */
-  void remove(Creep const* creep)
-  {
-    const auto found = std::ranges::find(creeps_, creep, &std::unique_ptr<Creep>::get);
-    if(found == creeps_.end())
-    {
-      return;
-    }
-    const QPointer self = this;
-    const int      row  = int(found - creeps_.begin());
-    beginRemoveRows({}, row, row);
-    const auto gone = std::move(*found);
-    gone->setParent(nullptr);
-    creeps_.erase(found);
-    count = rowCount();
-    endRemoveRows();
-    if(self)
-    {
-      announce(count);
-    }
-  }
-
-private:
-  std::vector<std::unique_ptr<Creep>> creeps_;
+  explicit CreepModel(QObject* parent) : object("creep", parent)
+  {}
 };
 } // namespace outpost
