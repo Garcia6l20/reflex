@@ -8,30 +8,21 @@
 
 #include <algorithm>
 #include <array>
-#include <cstdint>
+#include <vector>
 
 namespace outpost
 {
 class Game;
 
-/** @brief a tower on its cell, which shoots at one creep at a time */
+/** @brief a tower on its cell */
 class[[= qt::qml{.uncreatable = "the game builds the towers"}]] Tower : public qt::object<Tower>
 {
-  friend qt::access<Tower>;
-
 public:
   enum class Kind
   {
     gun,
     frost,
     mortar
-  };
-
-  enum class TargetMode
-  {
-    first,
-    last,
-    strongest
   };
 
   static constexpr int last_level = 3;
@@ -42,14 +33,9 @@ public:
   [[= qt::prop{}]] const cell    place;
   [[= qt::prop{}]] const QString name;
 
-  [[= qt::prop{}]] TargetMode mode = TargetMode::first;
-
   [[= qt::prop{.write = false}]] int level = 1;
 
   [[= qt::prop{.write = false}]] shot_stats stats;
-
-  /** @brief the creep the tower shoots at, or null */
-  [[= qt::prop{.write = false}]] Creep* target = nullptr;
 
   /** @brief the damage to one creep in a second at normal speed */
   [[= qt::prop{}, = qt::depends<^^stats>]] int damagePerSecond() const
@@ -82,9 +68,6 @@ public:
   /** @brief whether there is a next level and the gold for it, in a game that goes on */
   [[= qt::prop{}, = qt::depends<^^level>]] bool canUpgrade() const;
 
-  /** @brief emitted at each shot, with the creep it is aimed at */
-  signal<Creep*> fired{this};
-
   /** @brief Goes up one level. */
   void improve()
   {
@@ -97,8 +80,8 @@ public:
     }
   }
 
-  /** @brief Aims and shoots for one tick. A slot may delete the tower. */
-  void act();
+  /** @brief Does the work of one tick. A slot may delete the tower. */
+  virtual void act() = 0;
 
 protected:
   /** @brief Changes the stats for the level just reached, which @ref improve announces. */
@@ -107,26 +90,61 @@ protected:
     stats.damage += (stats.damage + 1) / 2;
   }
 
-  /** @brief whether a shot does anything to @p creep */
-  virtual auto affects(Creep const& creep) const -> bool
+  /** @brief Loads for one tick.
+   *
+   * @return whether the tower is ready, until @ref unload
+   */
+  auto load() -> bool
   {
-    return creep.health > 0;
+    wait_ = std::max(0, wait_ - 1);
+    return wait_ == 0;
   }
 
-  /** @brief Shoots at @p creep, the last thing the tower does in a tick. */
-  virtual void shoot(Creep& creep)
+  void unload()
   {
-    creep.hit(stats.damage);
+    wait_ = stats.period;
   }
 
-  static auto reaches(Creep const& creep, int from_x, int from_y, int distance) -> bool
+  auto in_range(Creep const& creep) const -> bool
   {
-    const std::int64_t dx = creep.x - from_x;
-    const std::int64_t dy = creep.y - from_y;
-    return dx * dx + dy * dy <= std::int64_t{distance} * distance;
+    return creep.within(range(), place.column * cell_units, place.row * cell_units);
   }
 
   Game& game_;
+
+private:
+  int wait_ = 0;
+};
+
+/** @brief a tower that shoots at one creep at a time */
+class[[= qt::qml{.uncreatable = "the game builds the towers"}]] Shooter
+    : public qt::object<Shooter, Tower>
+{
+  friend qt::access<Shooter>;
+
+public:
+  using object::object;
+
+  enum class TargetMode
+  {
+    first,
+    last,
+    strongest
+  };
+
+  [[= qt::prop{}]] TargetMode mode = TargetMode::first;
+
+  /** @brief the creep the tower shoots at, or null */
+  [[= qt::prop{.write = false}]] Creep* target = nullptr;
+
+  /** @brief emitted at each shot, with the creep it is aimed at */
+  signal<Creep*> fired{this};
+
+  void act() override;
+
+protected:
+  /** @brief Shoots at @p creep, the last thing the tower does in a tick. */
+  virtual void shoot(Creep& creep) = 0;
 
 private:
   [[= qt::listener<^^mode>]] void forget()
@@ -144,28 +162,29 @@ private:
     change(target, creep);
   }
 
-  auto in_range(Creep const& creep) const -> bool
-  {
-    return reaches(creep, place.column * cell_units, place.row * cell_units, range());
-  }
-
   auto choose() const -> Creep*;
 
   QMetaObject::Connection lost_;
-  int                     wait_ = 0;
 };
 
-/** @brief hits one creep */
-class[[= qt::qml{.uncreatable = "the game builds the towers"}]] Gun : public qt::object<Gun, Tower>
+/** @brief hits one creep, often and not hard */
+class[[= qt::qml{.uncreatable = "the game builds the towers"}]] Gun
+    : public qt::object<Gun, Shooter>
 {
 public:
-  static constexpr shot_stats shot{{}, 5, 10, 2500};
+  static constexpr shot_stats shot{{}, 5, 8, 2500};
 
   Gun(Game& game, cell place) : object(game, Kind::gun, place, shot)
   {}
+
+protected:
+  void shoot(Creep& creep) override
+  {
+    creep.hit(stats.damage);
+  }
 };
 
-/** @brief slows one creep and does no damage */
+/** @brief slows every creep in range and does no damage */
 class[[= qt::qml{.uncreatable = "the game builds the towers"}]] Frost
     : public qt::object<Frost, Tower>
 {
@@ -177,31 +196,29 @@ public:
     connect(this, &Tower::level, this, [this] { announce<"hold">(); });
   }
 
-  /** @brief for how many ticks a shot slows */
+  /** @brief for how many ticks a pulse slows */
   [[= qt::prop{}]] int hold() const
   {
     return 5 + 10 * level;
   }
   [[= qt::notifier<^^hold>]] signal<int> holdChanged{this};
 
-protected:
-  auto affects(Creep const& creep) const -> bool override
-  {
-    return not creep.spec.immune.testFlag(creep_spec::to_slow);
-  }
+  /** @brief emitted at each pulse, before it slows anything */
+  signal<> pulsed{this};
 
-  void shoot(Creep& creep) override
-  {
-    creep.slow(hold());
-  }
+  void act() override;
+
+private:
+  /** @brief the creeps a pulse would slow */
+  auto reached() const -> std::vector<QPointer<Creep>>;
 };
 
-/** @brief hits every creep around its target */
+/** @brief fires shells, which hit every creep where they land */
 class[[= qt::qml{.uncreatable = "the game builds the towers"}]] Mortar
-    : public qt::object<Mortar, Tower>
+    : public qt::object<Mortar, Shooter>
 {
 public:
-  static constexpr splash_stats shot{{{{}, 8, 40, 3000}}, 1000};
+  static constexpr splash_stats shot{{{{}, 16, 40, 3000}}, 1000};
 
   Mortar(Game& game, cell place) : object(game, Kind::mortar, place, shot), radius{shot.radius}
   {}
@@ -231,7 +248,7 @@ protected:
   void strengthen() override
   {
     Tower::strengthen();
-    change(radius, radius + cell_units / 2);
+    change(radius, radius + cell_units / 4);
   }
 
   void shoot(Creep& creep) override;
@@ -249,7 +266,7 @@ public:
 /** @brief the price of a new tower of @p kind */
 constexpr auto price_of(Tower::Kind kind) -> int
 {
-  constexpr std::array prices{30, 30, 40};
+  constexpr std::array prices{25, 30, 40};
   return prices[int(kind)];
 }
 

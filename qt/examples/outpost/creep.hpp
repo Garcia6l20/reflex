@@ -7,6 +7,7 @@
 #include <QtCore/qpointer.h>
 
 #include <algorithm>
+#include <cstdint>
 
 namespace outpost
 {
@@ -48,7 +49,7 @@ public:
     return double(health) / spec.health;
   }
 
-  /** @brief whether the creep walks at half its speed */
+  /** @brief whether the creep walks slower and takes half as much damage again */
   [[= qt::prop{}, = qt::depends<^^slowTicks>]] bool slowed() const
   {
     return slowTicks > 0;
@@ -60,10 +61,22 @@ public:
     return travelled_;
   }
 
+  /** @brief whether the creep is at most @p distance away from a point */
+  auto within(int distance, int from_x, int from_y) const -> bool
+  {
+    const std::int64_t dx = x - from_x;
+    const std::int64_t dy = y - from_y;
+    return dx * dx + dy * dy <= std::int64_t{distance} * distance;
+  }
+
   /** @brief emitted once, when @ref health runs out. A slot may delete the creep. */
   signal<> died{this};
 
-  /** @brief Takes @p damage off the health. */
+  /** @brief Takes a shot of @p damage.
+   *
+   * A slowed creep takes half as much again, rounded up. Then the armour comes off,
+   * and at least 1 goes through.
+   */
   [[= qt::invocable]] void hit(int damage)
   {
     if(health == 0)
@@ -71,7 +84,8 @@ public:
       return;
     }
     const QPointer alive = this;
-    const int      left  = std::max(0, health - damage);
+    const int      raw   = slowed() ? damage + (damage + 1) / 2 : damage;
+    const int      left  = std::max(0, health - std::max(1, raw - spec.armour));
     change(health, left);
     if(alive and left == 0)
     {
@@ -79,10 +93,10 @@ public:
     }
   }
 
-  /** @brief Slows the creep for the next @p ticks, unless its kind is immune. */
+  /** @brief Slows the creep for the next @p ticks, unless it is a boss. */
   [[= qt::invocable]] void slow(int ticks)
   {
-    if(spec.immune.testFlag(creep_spec::to_slow))
+    if(spec.traits.testFlag(creep_spec::boss))
     {
       return;
     }
@@ -98,7 +112,7 @@ public:
     auto const& path = board_path();
     const int   end  = int(path.size() - 1) * cell_units;
 
-    travelled_ = std::min(end, travelled_ + (slowed() ? spec.speed / 2 : spec.speed));
+    travelled_ = std::min(end, travelled_ + pace());
 
     const bool  arrived = travelled_ == end;
     const int   within  = travelled_ % cell_units;
@@ -112,6 +126,15 @@ public:
   }
 
 private:
+  auto pace() const -> int
+  {
+    if(not slowed())
+    {
+      return spec.speed;
+    }
+    return spec.traits.testFlag(creep_spec::heavy) ? spec.speed * 3 / 4 : spec.speed / 2;
+  }
+
   int travelled_ = 0;
 };
 

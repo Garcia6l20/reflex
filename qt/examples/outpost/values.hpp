@@ -52,30 +52,41 @@ struct[[= qt::publish, = qt::qml{.name = "creepSpec"}]] creep_spec
   /** @brief how wide it is drawn, in cells */
   [[= qt::prop{}]] double size = 0.42;
 
-  /** @brief what does nothing to the creep */
-  enum Immunity
-  {
-    vulnerable = 0,
-    to_slow    = 1,
-    to_splash  = 2
-  };
-  using Immunities = QFlags<Immunity>;
+  /** @brief what each hit loses, down to a damage of 1 */
+  [[= qt::prop{}]] int armour = 0;
 
-  [[= qt::prop{}]] Immunities immune = vulnerable;
+  /** @brief how little a frost tower slows the creep: `heavy` by a quarter, `boss` by nothing */
+  enum Trait
+  {
+    ordinary = 0,
+    heavy    = 1,
+    boss     = 2
+  };
+  using Traits = QFlags<Trait>;
+
+  [[= qt::prop{}]] Traits traits = ordinary;
 
   bool operator==(creep_spec const&) const = default;
 };
 
 inline constexpr creep_spec grunt{.health = 20, .speed = 100, .bounty = 5};
-inline constexpr creep_spec runner{
-    .health = 12,
-    .speed  = 200,
-    .bounty = 6,
-    .immune = creep_spec::to_splash};
-inline constexpr creep_spec
-    brute{.health = 90, .speed = 50, .bounty = 15, .size = 0.6, .immune = creep_spec::to_slow};
+inline constexpr creep_spec runner{.health = 12, .speed = 200, .bounty = 6};
+inline constexpr creep_spec brute{
+    .health = 90,
+    .speed  = 50,
+    .bounty = 15,
+    .size   = 0.6,
+    .armour = 4,
+    .traits = creep_spec::heavy};
+inline constexpr creep_spec boss{
+    .health = 600,
+    .speed  = 40,
+    .bounty = 60,
+    .size   = 0.8,
+    .armour = 6,
+    .traits = creep_spec::boss};
 
-/** @brief what a tower shoots, period in ticks and range in units of a cell */
+/** @brief what a tower does, period in ticks and range in units of a cell */
 struct[[= qt::qml{.name = "shotStats"}]] shot_stats : qt::gadget<shot_stats>
 {
   [[= qt::prop{}]] int damage = 0;
@@ -88,7 +99,7 @@ struct[[= qt::qml{.name = "shotStats"}]] shot_stats : qt::gadget<shot_stats>
   }
 };
 
-/** @brief a shot that reaches the creeps around its target as well */
+/** @brief a shot that reaches every creep around the place where it lands */
 struct[[= qt::qml{.name = "splashStats"}]] splash_stats : qt::gadget<splash_stats, shot_stats>
 {
   [[= qt::prop{}]] int radius = 0;

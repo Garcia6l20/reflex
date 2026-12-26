@@ -7,6 +7,7 @@ REFLEX_QT_MODULE(reflex_outpost_types, m)
 {
   m.expose<outpost::ObjectModel<outpost::Creep>>();
   m.expose<outpost::ObjectModel<outpost::Tower>>();
+  m.expose<outpost::ObjectModel<outpost::Shell>>();
   m.expose<^^outpost>();
 }
 

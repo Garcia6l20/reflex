@@ -9,6 +9,7 @@ Column {
     required property Game game
     required property Tower tower
 
+    readonly property Shooter shooter: tower as Shooter
     readonly property Mortar mortar: tower as Mortar
     readonly property Frost frost: tower as Frost
 
@@ -39,13 +40,14 @@ Column {
     }
 
     Row {
+        visible: root.shooter !== null
         spacing: 4
 
         Repeater {
             model: [
-                { name: "first", mode: Tower.TargetMode.first },
-                { name: "last", mode: Tower.TargetMode.last },
-                { name: "strong", mode: Tower.TargetMode.strongest }
+                { name: "first", mode: Shooter.TargetMode.first },
+                { name: "last", mode: Shooter.TargetMode.last },
+                { name: "strong", mode: Shooter.TargetMode.strongest }
             ]
 
             delegate: PushButton {
@@ -53,8 +55,8 @@ Column {
 
                 width: (root.width - 8) / 3
                 text: modelData.name
-                checked: root.tower?.mode === modelData.mode
-                onClicked: root.tower.mode = modelData.mode
+                checked: root.shooter?.mode === modelData.mode
+                onClicked: root.shooter.mode = modelData.mode
             }
         }
     }

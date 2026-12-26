@@ -97,30 +97,42 @@ public:
     return std::ranges::contains(items_, item, &std::unique_ptr<Item>::get);
   }
 
+  /** @brief whether @p item has a row, for an object known to be alive or null
+   *
+   * One that was removed may live on, until every view has let go of it.
+   */
+  static auto held(Item const* item) -> bool
+  {
+    return item != nullptr and item->parent() != nullptr;
+  }
+
   /** @brief Tells the views that every row is about to go.
    *
-   * Until @ref end_clear the model changes in silence. The two may be nested, and
-   * the views hear of the outer ones alone.
+   * Until @ref end_clear the model changes in silence, and keeps what it removes.
+   * The two may be nested, and the views hear of the outer ones alone.
    */
   void begin_clear()
   {
     if(clearing_++ == 0)
     {
+      told_ = count;
       this->beginResetModel();
     }
   }
 
-  /** @brief Takes every object out, between @ref begin_clear and @ref end_clear */
-  [[nodiscard]] auto take_all() -> std::vector<std::unique_ptr<Item>>
+  /** @brief Removes every object, between @ref begin_clear and @ref end_clear */
+  void remove_all()
   {
-    for(auto const& item : items_)
+    for(auto& item : items_)
     {
       item->setParent(nullptr);
+      gone_.push_back(std::move(item));
     }
+    items_.clear();
     count = 0;
-    return std::exchange(items_, {});
   }
 
+  /** @brief Lets the views read the model again, then deletes what was removed. */
   void end_clear()
   {
     if(--clearing_ > 0)
@@ -128,8 +140,9 @@ public:
       return;
     }
     const QPointer self = this;
+    const auto     gone = std::exchange(gone_, {});
     this->endResetModel();
-    if(self)
+    if(self and count != told_)
     {
       this->announce(count);
     }
@@ -155,7 +168,7 @@ public:
     };
     if(clearing_ > 0)
     {
-      (void)take();
+      gone_.push_back(take());
       return true;
     }
     const QPointer self = this;
@@ -173,6 +186,8 @@ public:
 private:
   QByteArray                         role_;
   std::vector<std::unique_ptr<Item>> items_;
+  std::vector<std::unique_ptr<Item>> gone_;
   int                                clearing_ = 0;
+  int                                told_     = 0;
 };
 } // namespace outpost

@@ -140,6 +140,29 @@ Rectangle {
     }
 
     Repeater {
+        model: root.game.shells
+
+        delegate: Item {
+            required property Shell shell
+
+            x: shell.column * root.cellSize
+            y: shell.row * root.cellSize
+            z: 1
+            width: root.cellSize
+            height: root.cellSize
+
+            Rectangle {
+                anchors.centerIn: parent
+                width: root.cellSize * 0.2
+                height: width
+                radius: width / 2
+                color: "#202020"
+                border.color: "#c8963d"
+            }
+        }
+    }
+
+    Repeater {
         model: root.game.towers
 
         delegate: Item {
@@ -187,6 +210,28 @@ Rectangle {
             }
 
             Rectangle {
+                id: ring
+
+                anchors.centerIn: parent
+                width: 2 * radius
+                height: width
+                radius: towerView.tower.reach * root.cellSize
+                color: "transparent"
+                border.color: towerView.tint
+                border.width: 3
+                opacity: 0
+
+                NumberAnimation on opacity {
+                    id: ripple
+
+                    running: false
+                    from: 1
+                    to: 0
+                    duration: 400
+                }
+            }
+
+            Rectangle {
                 anchors.fill: parent
                 anchors.margins: root.cellSize * 0.14
                 radius: towerView.tower.kind === Tower.Kind.frost ? width / 2 : 4
@@ -203,12 +248,20 @@ Rectangle {
             }
 
             Connections {
-                target: towerView.tower
+                target: towerView.tower as Gun
 
                 function onFired(creep: Creep) {
                     shot.toX = (creep.column - towerView.tower.place.column + 0.5) * root.cellSize
                     shot.toY = (creep.row - towerView.tower.place.row + 0.5) * root.cellSize
                     fade.restart()
+                }
+            }
+
+            Connections {
+                target: towerView.tower as Frost
+
+                function onPulsed() {
+                    ripple.restart()
                 }
             }
 

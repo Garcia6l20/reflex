@@ -1,6 +1,7 @@
 #pragma once
 
 #include <outpost/creep.hpp>
+#include <outpost/shell.hpp>
 #include <outpost/tower.hpp>
 
 #include <reflex/enum.hpp>
@@ -12,6 +13,7 @@
 #include <format>
 #include <memory>
 #include <utility>
+#include <vector>
 
 namespace outpost
 {
@@ -263,8 +265,10 @@ public:
   /** @brief Starts a new game, from any state of this one.
    *
    * A slot may call it, and may play on at once: everybody hears of the new game
-   * when all of it is there. Only `rowsAboutToBeInserted` and
-   * `rowsAboutToBeRemoved` are no place for it, where Qt allows no change.
+   * when all of it is there. A slot on `modelAboutToBeReset` still acts in the old
+   * game, and what it builds or starts there goes with it. Only
+   * `rowsAboutToBeInserted` and `rowsAboutToBeRemoved` are no place for a call,
+   * where Qt allows no change.
    * The speed and the kind of tower to build stay: they are what the player
    * prefers, not what happened in the game.
    */
@@ -276,6 +280,10 @@ public:
     {
       towers_.begin_clear();
     }
+    if(self)
+    {
+      shells_.begin_clear();
+    }
     if(not self)
     {
       return;
@@ -283,9 +291,10 @@ public:
 
     loop.stop();
     ++round_;
-    tick_                  = 0;
-    const auto gone_creeps = creeps_.take_all();
-    const auto gone_towers = towers_.take_all();
+    tick_ = 0;
+    creeps_.remove_all();
+    towers_.remove_all();
+    shells_.remove_all();
     change(
         phase, Phase::building, gold, 100, lives, 20, wave, 0, spawned, 0, killed, 0, leaked, 0,
         kills, 0, selected, nullptr);
@@ -297,17 +306,22 @@ public:
     {
       towers_.end_clear();
     }
+    if(self)
+    {
+      shells_.end_clear();
+    }
   }
 
   /** @brief Plays @p ticks of the wave, whatever the speed.
    *
+   * It does nothing between two waves, nor in a game without lives.
    * A slot may delete the game. One that starts a new game and its first wave gets
    * the ticks that are left.
    */
   [[= qt::invocable]] void advance(int ticks)
   {
     const QPointer self = this;
-    for(int i = 0; i < ticks and self and playing(); ++i)
+    for(int i = 0; i < ticks and self and going(); ++i)
     {
       step();
     }
@@ -342,6 +356,11 @@ public:
   [[= qt::prop{.constant = true}]] CreepModel* creeps() const
   {
     return &creeps_;
+  }
+
+  [[= qt::prop{.constant = true}]] ShellModel* shells() const
+  {
+    return &shells_;
   }
 
 private:
@@ -403,10 +422,28 @@ private:
     }
   }
 
+  /** @brief whether the wave goes on, which a game out of lives does not, even before it is lost */
+  auto going() const -> bool
+  {
+    return playing() and lives > 0;
+  }
+
+  /** @brief Ends the wave, and the shells in the air with it. */
   void finish(Phase next)
   {
-    loop.stop();
-    change(phase, next);
+    const QPointer self  = this;
+    const int      round = round_;
+    shells_.begin_clear();
+    if(self and round == round_)
+    {
+      loop.stop();
+      shells_.remove_all();
+      change(phase, next);
+    }
+    if(self)
+    {
+      shells_.end_clear();
+    }
   }
 
   void tick()
@@ -428,7 +465,7 @@ private:
     }
     for(auto const& creep : creeps_.all())
     {
-      if(creep and creep->walk() and creep and playing())
+      if(creep and creep->walk() and CreepModel::held(creep) and playing())
       {
         leak(creep);
       }
@@ -437,9 +474,20 @@ private:
     {
       return;
     }
+    for(auto const& shell : shells_.all())
+    {
+      if(shell and shell->fly() and ShellModel::held(shell))
+      {
+        land(shell);
+      }
+    }
+    if(not self)
+    {
+      return;
+    }
     for(auto const& tower : towers_.all())
     {
-      if(tower)
+      if(TowerModel::held(tower) and playing())
       {
         tower->act();
       }
@@ -504,8 +552,7 @@ private:
     const QPointer self   = this;
     const int      bounty = creep->spec.bounty;
     const int      round  = round_;
-    creeps_.remove(creep);
-    if(self and round == round_ and playing())
+    if(creeps_.remove(creep) and self and round == round_ and going())
     {
       change(killed, killed + 1, kills, kills + 1, gold, gold + bounty);
     }
@@ -522,8 +569,27 @@ private:
     }
   }
 
+  /** @brief Takes @p shell off the board and hits every creep around it. */
+  void land(Shell* shell)
+  {
+    const int  x      = shell->x;
+    const int  y      = shell->y;
+    const int  damage = shell->damage;
+    const int  radius = shell->radius;
+    const auto creeps = creeps_.all();
+    shells_.remove(shell);
+    for(auto const& creep : creeps)
+    {
+      if(creep and creep->within(radius, x, y))
+      {
+        creep->hit(damage);
+      }
+    }
+  }
+
   mutable CreepModel creeps_{this};
   mutable TowerModel towers_{this};
+  mutable ShellModel shells_{this};
   mutable Offer      gun_{*this, Tower::Kind::gun};
   mutable Offer      frost_{*this, Tower::Kind::frost};
   mutable Offer      mortar_{*this, Tower::Kind::mortar};
@@ -562,12 +628,12 @@ inline bool Tower::canUpgrade() const
   return level < last_level and not game_.over() and game_.gold >= upgradeCost();
 }
 
-inline auto Tower::choose() const -> Creep*
+inline auto Shooter::choose() const -> Creep*
 {
   Creep* best = nullptr;
   for(auto const& creep : game_.creeps()->all())
   {
-    if(not in_range(*creep) or not affects(*creep))
+    if(creep->health == 0 or not in_range(*creep))
     {
       continue;
     }
@@ -591,21 +657,21 @@ inline auto Tower::choose() const -> Creep*
   return best;
 }
 
-inline void Tower::act()
+inline void Shooter::act()
 {
-  wait_               = std::max(0, wait_ - 1);
-  const QPointer self = this;
-  if(target == nullptr or not in_range(*target))
+  const bool     loaded = load();
+  const QPointer self   = this;
+  if(not CreepModel::held(target) or not in_range(*target))
   {
     aim(choose());
   }
-  if(not self or target == nullptr or wait_ > 0)
+  if(not self or target == nullptr or not loaded)
   {
     return;
   }
-  wait_ = stats.period;
+  unload();
   fired(target);
-  if(self and target != nullptr)
+  if(TowerModel::held(self) and CreepModel::held(target))
   {
     shoot(*target);
   }
@@ -613,21 +679,43 @@ inline void Tower::act()
 
 inline void Mortar::shoot(Creep& creep)
 {
-  const int  x      = creep.x;
-  const int  y      = creep.y;
-  const int  reach  = radius;
-  const int  damage = stats.damage;
-  const auto creeps = game_.creeps()->all();
-  creep.hit(damage);
-  for(auto const& other : creeps)
+  auto* const shells = game_.shells();
+  shells->add(std::make_unique<Shell>(place, creep, stats.damage, radius, shells));
+}
+
+inline auto Frost::reached() const -> std::vector<QPointer<Creep>>
+{
+  auto creeps = game_.creeps()->all();
+  std::erase_if(creeps, [this](auto const& creep) {
+    return creep->spec.traits.testFlag(creep_spec::boss) or not in_range(*creep);
+  });
+  return creeps;
+}
+
+inline void Frost::act()
+{
+  if(not load())
   {
-    if(other
-       and other
-       != &creep
-       and not other->spec.immune.testFlag(creep_spec::to_splash)
-       and reaches(*other, x, y, reach))
+    return;
+  }
+  const auto creeps = reached();
+  if(creeps.empty())
+  {
+    return;
+  }
+  unload();
+  const QPointer self  = this;
+  const int      ticks = hold();
+  pulsed();
+  if(not self)
+  {
+    return;
+  }
+  for(auto const& creep : creeps)
+  {
+    if(creep)
     {
-      other->hit(damage);
+      creep->slow(ticks);
     }
   }
 }

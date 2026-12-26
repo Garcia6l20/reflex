@@ -66,6 +66,11 @@ QtObject {
         onIntervalChanged: ++root.restarts
     }
 
+    property Game mortared: Game {
+        onPhaseChanged: root.shellsAtPhase.push(shells.count)
+    }
+    property list<int> shellsAtPhase: []
+
     property Game armed: Game {}
     readonly property bool affordable: armed.canAfford
 
@@ -168,7 +173,7 @@ QtObject {
     function gather() {
         resetSignals()
         for (const paused of [game, whole, split, chained, armed, duel, rich, hasty, eager, greedy, listed, paid, counted,
-                              drawn])
+                              drawn, mortared])
             paused.paused = true
         game.startWave()
         game.advance(21)
@@ -193,7 +198,8 @@ QtObject {
         shareTarget()
         look()
         shootTogether()
-        spare()
+        land()
+        resist()
         spend()
         draw()
         keep()
@@ -368,8 +374,8 @@ QtObject {
     }
 
     function shareTarget() {
-        const first = duel.build(Tower.Kind.gun, 1, 0)
-        const second = duel.build(Tower.Kind.gun, 1, 2)
+        const first = duel.build(Tower.Kind.gun, 1, 0) as Shooter
+        const second = duel.build(Tower.Kind.gun, 1, 2) as Shooter
         const spent = duel.gold
         duel.startWave()
         duel.advance(5)
@@ -378,6 +384,8 @@ QtObject {
             duel.advance(1)
         note("bounty " + (duel.gold - spent))
 
+        let told = 0
+        duel.shells.countChanged.connect(() => ++told)
         let shots = 0
         first.fired.connect(() => {
             ++shots
@@ -385,7 +393,7 @@ QtObject {
         })
         duel.advance(1000)
         note("sold in its shot " + shots + " towers " + duel.towers.count + " killed " + duel.killed
-             + " leaked " + duel.leaked)
+             + " leaked " + duel.leaked + " phase " + duel.phase + " shells told " + told)
     }
 
     function healths(game: Game): string {
@@ -396,48 +404,101 @@ QtObject {
     }
 
     function shootTogether() {
-        const first = split.creeps.at(0)
-        split.build(Tower.Kind.frost, 10, 2)
+        const creeps = [0, 1, 2].map(row => split.creeps.at(row))
+        const frost = split.build(Tower.Kind.frost, 10, 2) as Frost
+        let pulses = 0
+        frost.pulsed.connect(() => ++pulses)
         split.advance(1)
-        note("frost " + first.slowed + " " + first.slowTicks + " health " + first.health)
-        first.slow(60)
-        split.advance(20)
-        note("still slow " + (first.slowTicks === 40))
+        note("pulse " + creeps.map(creep => creep.slowed + " " + creep.slowTicks).join(" ") + " health "
+             + healths(split))
+        creeps.forEach(creep => creep.hit(5))
+        note("hit by 5 " + healths(split))
 
-        for (let row = 0; row < 3; ++row)
-            split.creeps.at(row).hit(16)
-        split.build(Tower.Kind.mortar, 10, 1)
+        const [slow, fast] = [creeps[0].y, creeps[2].x]
+        creeps[0].slow(60)
         split.advance(1)
-        note("splash left " + healths(split) + " killed " + split.killed)
+        note("steps " + (creeps[0].y - slow) + " " + (creeps[2].x - fast) + " pulses " + pulses)
+        split.advance(19)
+        note("still slow " + (creeps[0].slowTicks === 40) + " pulses " + pulses)
     }
 
-    function spare() {
-        killAll(whole)
-        whole.startWave()
-        killAll(whole)
-        whole.startWave()
-        whole.advance(9)
-        whole.creeps.at(0).slow(20)
-        whole.advance(11)
-        whole.build(Tower.Kind.mortar, 1, 2)
-        whole.advance(1)
-        note("runners " + healths(whole))
+    function land() {
+        mortared.startWave()
+        mortared.advance(21)
+        const sold = mortared.build(Tower.Kind.mortar, 1, 2)
+        mortared.advance(1)
+        const shell = mortared.shells.at(0)
+        const flight = [[shell.x, shell.y].join("/")]
+        mortared.sell(sold)
+        mortared.advance(4)
+        flight.push([shell.x, shell.y, shell.column, shell.row].join("/"))
+        mortared.advance(3)
+        flight.push(mortared.shells.count, healths(mortared))
+        mortared.advance(1)
+        note("shell " + flight.join(" ") + " landed " + mortared.shells.count + " " + healths(mortared))
 
+        mortared.build(Tower.Kind.mortar, 1, 2)
+        mortared.advance(1)
+        mortared.creeps.at(0).hit(1000)
+        mortared.advance(8)
+        note("without its target killed " + mortared.killed + " left " + healths(mortared))
+
+        mortared.build(Tower.Kind.mortar, 3, 2)
+        mortared.advance(1)
+        const flying = mortared.shells.count
+        shellsAtPhase = []
+        mortared.creeps.at(0).hit(1000)
+        note("wave ended with " + flying + " told " + shellsAtPhase.join(" ") + " left " + mortared.shells.count)
+
+        mortared.startWave()
+        while (mortared.shells.count === 0)
+            mortared.advance(1)
+        mortared.startOver()
+        note("over with " + mortared.shells.count + " shells")
+    }
+
+    function resist() {
         killAll(whole)
         whole.startWave()
         killAll(whole)
         whole.startWave()
+        whole.advance(41)
+        while (whole.creeps.count > 1)
+            whole.creeps.at(0).hit(1000)
+        const runner = whole.creeps.at(0)
+        const mortars = [whole.build(Tower.Kind.mortar, 1, 2)]
+        whole.advance(9)
+        note("runner missed " + runner.health + " shells " + whole.shells.count)
+        runner.slow(20)
+        mortars.push(whole.build(Tower.Kind.mortar, 3, 2))
+        whole.advance(9)
+        note("slowed runner hit " + whole.cleared)
+        mortars.forEach(mortar => whole.sell(mortar))
+
+        whole.startWave()
+        killAll(whole)
+        whole.startWave()
         whole.advance(1)
-        whole.creeps.at(0).slow(5)
-        const frost = whole.build(Tower.Kind.frost, 0, 0)
+        const brute = whole.creeps.at(0)
+        const left = [3, 4, 10].map(damage => {
+            brute.hit(damage)
+            return brute.health
+        })
+        const steps = [brute.x]
         whole.advance(1)
-        note("brute slowed " + whole.creeps.at(0).slowed + " aimed at " + (frost.target !== null))
+        steps.push(brute.x)
+        whole.build(Tower.Kind.frost, 0, 0)
+        whole.advance(1)
+        whole.advance(1)
+        steps.push(brute.x)
+        brute.hit(5)
+        note("brute " + left.join(" ") + " slowed " + brute.slowed + " " + brute.health + " at " + steps.join(" "))
 
         whole.advance(40)
         const damages = [50, 10, 30]
         damages.forEach((damage, row) => whole.creeps.at(row).hit(damage))
-        const gun = whole.build(Tower.Kind.gun, 1, 0)
-        const rows = [Tower.TargetMode.first, Tower.TargetMode.last, Tower.TargetMode.strongest].map(mode => {
+        const gun = whole.build(Tower.Kind.gun, 1, 0) as Gun
+        const rows = [Shooter.TargetMode.first, Shooter.TargetMode.last, Shooter.TargetMode.strongest].map(mode => {
             gun.mode = mode
             whole.advance(1)
             return [0, 1, 2].find(row => whole.creeps.at(row) === gun.target)
@@ -624,6 +685,66 @@ QtObject {
         delegate: TowerView {}
     }
 
+    property Instantiator renewedCreeps: Instantiator {
+        model: root.renewed.creeps
+
+        delegate: View {}
+    }
+
+    component ShellView: QtObject {
+        required property Shell shell
+
+        readonly property real column: shell.column
+        readonly property real row: shell.row
+    }
+
+    readonly property int renewedCount: renewed.towers.count
+
+    property Instantiator renewedShells: Instantiator {
+        model: root.renewed.shells
+
+        delegate: ShellView {}
+    }
+
+    property Instantiator mortaredShells: Instantiator {
+        model: root.mortared.shells
+
+        delegate: ShellView {}
+    }
+
+    function startOverInside() {
+        const fresh = stateOf(renewed)
+        const acts = [
+            () => renewed.startOver(),
+            () => renewed.sell(renewed.towers.at(0)),
+            () => renewed.creeps.at(0).hit(1000),
+            () => killAll(renewed)
+        ]
+        let sound = 0
+        for (const told of [renewed.creeps, renewed.towers, renewed.shells].map(model => model.modelAboutToBeReset)) {
+            for (const act of acts) {
+                renewed.build(Tower.Kind.mortar, 1, 2)
+                renewed.build(Tower.Kind.gun, 2, 2)
+                renewed.startWave()
+                renewed.advance(12)
+                while (renewed.shells.count === 0)
+                    renewed.advance(1)
+                let acted = 0
+                const once = () => {
+                    if (++acted === 1)
+                        act()
+                }
+                told.connect(once)
+                const before = renewedCount
+                renewed.startOver()
+                told.disconnect(once)
+                if (acted === 1 && before === 2 && renewedCount === 0 && stateOf(renewed) === fresh && renewed.shells.count === 0)
+                    ++sound
+            }
+        }
+        note("over inside " + sound)
+    }
+
     function startOver() {
         const fresh = stateOf(renewed)
         const states = []
@@ -634,7 +755,7 @@ QtObject {
         renewed.selected = renewed.build(Tower.Kind.gun, 2, 2)
         renewed.startWave()
         renewed.advance(12)
-        const aimed = renewed.towers.at(0).target !== null
+        const aimed = (renewed.towers.at(0) as Shooter).target !== null
         renewed.startOver()
         states.push(stateOf(renewed) === fresh)
 
@@ -659,7 +780,7 @@ QtObject {
         renewed.startWave()
         killAll(renewed)
         renewed.clearedChanged.disconnect(again)
-        states.push(renewals === 1 && renewedTowers.count === 1 && renewed.gold === 70 && renewed.kills === 0)
+        states.push(renewals === 1 && renewedTowers.count === 1 && renewed.gold === 75 && renewed.kills === 0)
         note("renewed " + states.join(" ") + " aimed " + aimed + " kind " + renewed.kind + " paused " + renewed.paused)
         renewed.paused = false
         note("speed kept " + renewed.speed)
@@ -667,6 +788,7 @@ QtObject {
         const ticking = renewed.ticking()
         renewed.startOver()
         note("ticking " + ticking + " then " + renewed.ticking())
+        startOverInside()
     }
 
     function time() {

@@ -208,9 +208,9 @@ private:
     if(not lock.tryLock(1000))
     {
       change(
-          problem, lock.error() == QLockFile::PermissionError
-                       ? QStringLiteral("%1 cannot be written").arg(QFileInfo{file()}.path())
-                       : QStringLiteral("another window is writing the scores"));
+          problem, lock.error() == QLockFile::LockFailedError
+                       ? QStringLiteral("another window is writing the scores")
+                       : QStringLiteral("%1 cannot be written").arg(QFileInfo{file()}.path()));
       return;
     }
     auto found = read();

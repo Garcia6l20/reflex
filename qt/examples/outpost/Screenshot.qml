@@ -6,8 +6,20 @@ Main {
 
     required property string file
 
+    property int flying: 0
+
+    function playAll() {
+        const shells = game.shells
+        const count = () => flying += shells.count > 0 ? 1 : 0
+        shells.modelAboutToBeReset.connect(count)
+        game.playThrough()
+        shells.modelAboutToBeReset.disconnect(count)
+        game.startOver()
+    }
+
     function pose() {
         game.paused = true
+        playAll()
         game.build(Tower.Kind.gun, 2, 2)
         game.build(Tower.Kind.frost, 5, 2)
         const mortar = game.build(Tower.Kind.mortar, 8, 2)
@@ -21,7 +33,7 @@ Main {
         game.kind = Tower.Kind.mortar
         game.hovered = { column: 5, row: 5 }
         game.selected = mortar
-        if (game.towers.count !== 4 || !game.playing || game.selected === null) {
+        if (flying === 0 || game.towers.count !== 4 || !game.playing || game.selected === null) {
             console.error("the pose of the picture does not hold any more")
             Qt.exit(1)
             return
