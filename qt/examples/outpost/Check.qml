@@ -194,6 +194,7 @@ QtObject {
         spare()
         spend()
         draw()
+        keep()
         time()
         Qt.callLater(Qt.exit, 0)
     }
@@ -537,6 +538,26 @@ QtObject {
         const late = drawn.build(Tower.Kind.gun, 4, 2)
         note("end " + stage + " " + buildable + " late " + (late === null && gold === drawn.gold && tower.level === 1
                                                             && !view.canUpgrade && drawn.towers.count === 2))
+    }
+
+    function keep() {
+        note("broken " + (Scores.problem !== "") + " games " + Scores.best.length + " player " + Scores.playerName)
+        let told = 0
+        Scores.bestChanged.connect(() => ++told)
+        const name = "\"J\u00fcrgen\" \\"
+        Scores.playerName = name
+        for (const [wave, gold] of [[2, 10], [4, 5], [4, 90], [1, 0], [3, 7], [2, 60]])
+            Scores.record(wave, gold)
+        const games = []
+        for (let row = 0; row < Scores.best.length; ++row)
+            games.push(Scores.best[row].wave + "/" + Scores.best[row].gold)
+        note("best " + games.join(" ") + " told " + told + " named " + (Scores.best[0].player === name))
+        Scores.record(0, 0)
+        note("too low " + told + " problem " + (Scores.problem !== ""))
+        Scores.playerName = ""
+        const unnamed = Scores.playerName
+        Scores.playerName = "last"
+        note("unnamed " + unnamed)
     }
 
     function time() {

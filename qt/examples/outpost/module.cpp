@@ -1,4 +1,5 @@
 #include <outpost/game.hpp>
+#include <outpost/scores.hpp>
 
 #include <reflex/qt/moc/export.hpp>
 

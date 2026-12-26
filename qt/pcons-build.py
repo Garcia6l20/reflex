@@ -111,6 +111,7 @@ else:
                     "Main.qml",
                     "Board.qml",
                     "Caption.qml",
+                    "HighScores.qml",
                     "Hud.qml",
                     "PushButton.qml",
                     "Shop.qml",

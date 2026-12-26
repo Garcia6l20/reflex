@@ -65,9 +65,11 @@ EXAMPLES = {
             "offers gun true frost true mortar true, gun true frost true mortar false, "
             "poor false true, drawn at 1.1 1 reach 2.5, stages true false true, "
             "false false false, false false true, true false true told 4, "
-            "end false true false false late true, "
-            "ticking false true false true restarts 3 speed 2, speed 9 is 4 every 10, "
-            "speed -1 is 0 every 0, speed 1 is 1 every 40, over 3 ticking false"
+            "end false true false false late true, broken true games 0 player player, "
+            "best 4/90 4/5 3/7 2/60 2/10 told 6 named true, too low 6 problem false, "
+            "unnamed player, ticking false true false true restarts 3 speed 2, "
+            "speed 9 is 4 every 10, speed -1 is 0 every 0, speed 1 is 1 every 40, "
+            "over 3 ticking false, read back true kept true"
         ),
     ),
 }
@@ -80,14 +82,23 @@ ENVIRONMENT = os.environ | {
 }
 
 
-def run_example(build, name, expected):
+def environment(home):
+    """The environment of an example that must find nothing of the user's, nor of another run."""
+    home.mkdir(parents=True, exist_ok=True)
+    kept = {
+        key: value for key, value in ENVIRONMENT.items() if not key.startswith("XDG_")
+    }
+    return kept | {"HOME": str(home)}
+
+
+def run_example(build, name, expected, home):
     program = build / "qt" / f"reflex-qt-{name}"
     result = subprocess.run(
         [program, "--check"],
         capture_output=True,
         text=True,
         timeout=60,
-        env=ENVIRONMENT,
+        env=environment(home),
     )
     problems = []
     if result.returncode != 0:
@@ -99,7 +110,7 @@ def run_example(build, name, expected):
     return problems
 
 
-def run_screenshot(build, name, staging):
+def run_screenshot(build, name, staging, home):
     """Load the window and have it drawn, for an example that knows ``--screenshot``."""
     if not (HERE / name / "Screenshot.qml").is_file():
         return []
@@ -109,7 +120,7 @@ def run_screenshot(build, name, staging):
         capture_output=True,
         text=True,
         timeout=60,
-        env=ENVIRONMENT,
+        env=environment(home),
     )
     problems = []
     if result.returncode != 0 or not picture.is_file():
@@ -155,9 +166,10 @@ def main():
         staging = pathlib.Path(raw)
         for name, (uri, expected) in EXAMPLES.items():
             problems = []
+            home = staging / f"{name}-home"
             try:
-                problems += run_example(args.build, name, expected)
-                problems += run_screenshot(args.build, name, staging / name)
+                problems += run_example(args.build, name, expected, home)
+                problems += run_screenshot(args.build, name, staging / name, home)
                 problems += run_qmllint(args.build, name, uri, staging / name)
             except subprocess.TimeoutExpired as expired:
                 program = pathlib.Path(expired.cmd[0]).name

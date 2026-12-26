@@ -7,7 +7,12 @@ import Reflex.Outpost
 Window {
     id: root
 
-    property Game game: Game {}
+    property Game game: Game {
+        onOverChanged: {
+            if (over)
+                Scores.record(wave, gold)
+        }
+    }
 
     width: 1110
     height: 650
@@ -63,6 +68,13 @@ Window {
                 tower: modelData
             }
         }
+    }
+
+    HighScores {
+        anchors.bottom: parent.bottom
+        anchors.left: board.right
+        anchors.right: parent.right
+        anchors.margins: 12
     }
 
     Rectangle {

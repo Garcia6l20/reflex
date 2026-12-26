@@ -1,3 +1,9 @@
+#include <outpost/scores.hpp>
+
+#include <QtCore/qdir.h>
+#include <QtCore/qfile.h>
+#include <QtCore/qfileinfo.h>
+#include <QtCore/qstandardpaths.h>
 #include <QtCore/qstring.h>
 #include <QtCore/qtimer.h>
 #include <QtGui/qguiapplication.h>
@@ -8,6 +14,36 @@
 #include <cstdlib>
 #include <print>
 #include <string_view>
+
+/** @brief Sends the scores to an empty directory for tests, away from those of the user. */
+static bool use_test_directory()
+{
+  QStandardPaths::setTestModeEnabled(true);
+  const QString file = outpost::Scores::file();
+  return QStandardPaths::isTestModeEnabled()
+     and file.contains(QStringLiteral("qttest"))
+     and QFileInfo{file}.dir().removeRecursively();
+}
+
+/** @brief a file of scores that was cut in the middle */
+static constexpr char broken_scores[] = "{\"player\":\"somebody\",\"best\":[{";
+
+static bool write_broken_scores()
+{
+  const QString file = outpost::Scores::file();
+  QFile         target{file};
+  return QDir{}.mkpath(QFileInfo{file}.path())
+     and target.open(QIODevice::WriteOnly)
+     and target.write(broken_scores)
+       > 0;
+}
+
+/** @brief whether the broken file is still there, whole, under its other name */
+static bool kept_broken_scores()
+{
+  QFile kept{outpost::Scores::file() + QStringLiteral(".broken1")};
+  return kept.open(QIODevice::ReadOnly) and kept.readAll() == broken_scores;
+}
 
 int main(int argc, char** argv)
 {
@@ -24,7 +60,20 @@ int main(int argc, char** argv)
     return EXIT_FAILURE;
   }
 
-  QGuiApplication       app(argc, argv);
+  QGuiApplication app(argc, argv);
+  QGuiApplication::setOrganizationName(QStringLiteral("reflex"));
+  QGuiApplication::setApplicationName(QStringLiteral("outpost"));
+
+  if((checking or shooting) and not use_test_directory())
+  {
+    std::println(stderr, "cannot use {}", outpost::Scores::file().toStdString());
+    return EXIT_FAILURE;
+  }
+  if(checking and not write_broken_scores())
+  {
+    return EXIT_FAILURE;
+  }
+
   QQmlApplicationEngine engine;
 
   if(shooting)
@@ -42,8 +91,19 @@ int main(int argc, char** argv)
   if(checking)
   {
     auto* const check = engine.rootObjects().constFirst();
-    QObject::connect(&app, &QCoreApplication::aboutToQuit, check, [check] {
-      std::println("{}", check->property("summary").toString().toStdString());
+    QObject::connect(&app, &QCoreApplication::aboutToQuit, check, [check, &engine] {
+      auto* const shown = engine.singletonInstance<outpost::Scores*>("Reflex.Outpost", "Scores");
+      const outpost::Scores read;
+      const bool            same = shown
+                                != nullptr
+                               and read.best
+                                == shown->best
+                               and read.m_player
+                                == shown->m_player
+                               and read.problem.isEmpty();
+      std::println(
+          "{}, read back {} kept {}", check->property("summary").toString().toStdString(), same,
+          kept_broken_scores());
     });
   }
   if(checking or shooting)
