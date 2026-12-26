@@ -2353,6 +2353,30 @@ TEST_CASE("a view is not compared after the setter freed what it pointed at")
   CHECK(calls == 2);
 }
 
+TEST_CASE("announce of several members with a wrong one is fatal before anybody hears of it")
+{
+  const std::string expected =
+      "reflex.qt: announce() on observed was given a member that is not an announceable property "
+      "of this object";
+  CHECK(fatal_message(
+            []
+            {
+              observed a;
+              observed b;
+              QObject::connect(&a, &observed::first, [](int) { qFatal("announced"); });
+              a.announce(a.first, b.first);
+            })
+        == expected);
+  CHECK(fatal_message(
+            []
+            {
+              observed a;
+              QObject::connect(&a, &observed::first, [](int) { qFatal("announced"); });
+              a.announce(a.first, a.plain);
+            })
+        == expected);
+}
+
 TEST_CASE("a property target names what it cannot do")
 {
   CHECK(fatal_message(

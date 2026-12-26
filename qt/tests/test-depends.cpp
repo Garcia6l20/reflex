@@ -112,6 +112,45 @@ struct sharing_value : qt::object<sharing_value>
   [[= qt::notifier<^^x>, = qt::notifier<^^twice>]] signal<int> any{this};
 };
 
+struct sharing_inputs : qt::object<sharing_inputs>
+{
+  [[= qt::prop{}]] int    x = 1;
+  [[= qt::prop{}]] double y = 1;
+  [[= qt::prop{}]] int    z = 1;
+
+  [[= qt::prop{}, = qt::depends<^^x, ^^z>]] int sum() const
+  {
+    return x + z;
+  }
+  [[= qt::notifier<^^x>, = qt::notifier<^^y>, = qt::notifier<^^sum>]] signal<> changed{this};
+
+  [[= qt::listener<^^x>]] void onX(int value)
+  {
+    note('x', value);
+  }
+  [[= qt::listener<^^y>]] void onY(double value)
+  {
+    note('y', int(value));
+  }
+  [[= qt::listener<^^sum>]] void onSum(int value)
+  {
+    note('l', value);
+  }
+};
+
+struct sharing_default : qt::object<sharing_default>
+{
+  [[= qt::prop{}]] int    x = 1;
+  [[= qt::prop{}]] double y = 2;
+  [[= qt::prop{}]] int    z = 3;
+  [[= qt::notifier<^^x>, = qt::notifier<^^y>]] signal<qt::defaulted<int>> any{this, 42};
+
+  [[= qt::listener<^^x>, = qt::listener<^^y>]] void both()
+  {
+    note('b', 0);
+  }
+};
+
 template <typename T> struct pair_of : qt::object<pair_of<T>>
 {
   [[= qt::prop{}]] T first{};
@@ -423,6 +462,123 @@ TEST_CASE("announce and propertyChanged reach the dependents")
   CHECK(trace == "a8 A8 s9 V90 ");
 }
 
+TEST_CASE("several properties announced together are one change")
+{
+  reset_trace();
+  box b;
+  observe(b);
+  b.width  = 3;
+  b.height = 5;
+
+  SUBCASE("by member, in argument order, what depends on them once")
+  {
+    b.announce(b.width, b.height);
+    CHECK(trace == "w3 W3 H5 a15 A15 s16 V160 ");
+    trace.clear();
+    b.announce(b.height, b.width);
+    CHECK(trace == "H5 w3 W3 a15 A15 s16 V160 ");
+  }
+  SUBCASE("by name")
+  {
+    b.announce<"height", "width">();
+    CHECK(trace == "H5 w3 W3 a15 A15 s16 V160 ");
+  }
+  SUBCASE("a named property that depends on another is not announced again")
+  {
+    b.announce<"width", "area">();
+    CHECK(trace == "w3 W3 a15 A15 s16 V160 ");
+    trace.clear();
+    b.announce<"volume", "area", "width">();
+    CHECK(trace == "V160 a15 A15 w3 W3 s16 ");
+  }
+  SUBCASE("the same property twice is announced once")
+  {
+    b.announce(b.height, b.height);
+    CHECK(trace == "H5 a15 A15 s16 V160 ");
+    trace.clear();
+    b.announce<"height", "width", "height">();
+    CHECK(trace == "H5 w3 W3 a15 A15 s16 V160 ");
+  }
+  SUBCASE("three, one of them without a signal")
+  {
+    b.quiet = 1;
+    b.announce(b.quiet, b.pad, b.height);
+    CHECK(trace == "H5 a16 A16 s17 V170 ");
+  }
+}
+
+TEST_CASE("properties of a base and of the derived class are announced together")
+{
+  reset_trace();
+  crate c;
+  observe(c);
+  QObject::connect(&c, &crate::depth, [](int value) { note('D', value); });
+  QObject::connect(&c, &crate::propertyChanged<"twice">, [](int value) { note('T', value); });
+  c.depth = 4;
+  c.width = 3;
+  c.announce(c.depth, c.width);
+  CHECK(trace == "D4 w3 W3 a6 A6 s7 V70 T8 ");
+  trace.clear();
+  c.announce<"width", "depth", "height">();
+  CHECK(trace == "w3 W3 D4 H2 a6 A6 s7 V70 T8 ");
+}
+
+TEST_CASE("a signal without a value shared in one change is emitted once, after the listeners")
+{
+  reset_trace();
+  sharing_inputs s;
+  QObject::connect(&s, &sharing_inputs::changed, [] { note('C', 0); });
+  QObject::connect(&s, &sharing_inputs::z, [](int value) { note('Z', value); });
+  s.announce(s.x, s.y);
+  CHECK(trace == "x1 y1 l2 C0 ");
+  trace.clear();
+  s.announce(s.y, s.z);
+  CHECK(trace == "y1 Z1 l2 C0 ");
+  trace.clear();
+  s.announce<"sum", "x", "y">();
+  CHECK(trace == "l2 x1 y1 C0 ");
+
+  reset_trace();
+  sharing_value v;
+  QObject::connect(&v, &sharing_value::any, [](int value) { note('N', value); });
+  v.announce<"twice", "x">();
+  CHECK(trace == "N2 N1 ");
+}
+
+TEST_CASE("a shared signal that carries the value of one property is emitted for that one")
+{
+  reset_trace();
+  sharing_default s;
+  QObject::connect(&s, &sharing_default::any, [](int value) { note('A', value); });
+  s.announce(s.x, s.y);
+  CHECK(trace == "b0 A1 b0 A42 ");
+  trace.clear();
+  s.announce(s.y, s.x);
+  CHECK(trace == "b0 b0 A1 ");
+  trace.clear();
+  s.announce(s.y, s.z);
+  CHECK(trace == "b0 A42 ");
+}
+
+TEST_CASE("a slot may announce again, and the outer change goes on after")
+{
+  reset_trace();
+  box b;
+  observe(b);
+  bool nested = false;
+  on_step     = [&](char step)
+  {
+    if(step == 'W' and not nested)
+    {
+      nested = true;
+      b.announce(b.width, b.height);
+    }
+  };
+  b.announce(b.width, b.height);
+  CHECK(trace == "w1 W1 w1 W1 H2 a2 A2 s3 V30 H2 a2 A2 s3 V30 ");
+  reset_trace();
+}
+
 TEST_CASE("a derived class announces the dependents of its base and its own")
 {
   reset_trace();
@@ -550,7 +706,7 @@ TEST_CASE("the object may be deleted at any step")
       from(*object);
       CAPTURE(at);
       CHECK(deleted);
-      CHECK(trace.find(at) == trace.find_last_of("wWaAsV"));
+      CHECK(trace.find(at) == trace.find_last_of("wWHaAsV"));
     }
   };
   for(auto from : starts)
@@ -558,6 +714,8 @@ TEST_CASE("the object may be deleted at any step")
     run(from, "wWaAsV");
   }
   run(by_hand, "WaAsV");
+  run([](box& b) { b.announce(b.width, b.height); }, "wWHaAsV");
+  run([](box& b) { b.announce<"width", "height">(); }, "wWHaAsV");
   reset_trace();
 }
 

@@ -11,6 +11,8 @@
 #include <QtCore/qmetaobject.h>
 #include <QtCore/qmetatype.h>
 
+#include <array>
+#include <cstddef>
 #include <memory>
 #include <type_traits>
 #include <utility>
@@ -233,6 +235,58 @@ public:
     }
   }
 
+  /** @brief Announces a change of several properties, stored in @p members, as one.
+   *
+   * ```cpp
+   * x = to_x;
+   * y = to_y;
+   * announce(x, y);
+   * ```
+   *
+   * Each property is announced in argument order, as by the call with one member,
+   * then what depends on any of them, once each. A notify signal without an
+   * argument that several of them share is emitted once, after their listeners.
+   */
+  template <typename... Ts>
+    requires(sizeof...(Ts) > 1)
+  void announce(this auto& self, Ts&... members)
+  {
+    static constexpr auto subject = detail::subject<Super, std::remove_reference_t<decltype(self)>>;
+    using object                  = [:subject:];
+    using joint                   = detail::joint_change<object, ^^Ts...>;
+
+    const std::array positions{position_at<joint>(self, members)...};
+    if constexpr(not std::is_const_v<std::remove_reference_t<decltype(self)>>)
+    {
+      joint::announce(static_cast<object&>(self), positions);
+    }
+  }
+
+  /** @brief The same by name, for computed properties and those a base declares as well. */
+  template <constant_string first, constant_string second, constant_string... rest, typename Self>
+  void announce(this Self& self)
+  {
+    static constexpr auto subject = detail::subject<Super, Self>;
+    if constexpr(std::is_const_v<Self>)
+    {
+      [[maybe_unused]] static constexpr bool checked =
+          detail::check_mutable(subject, true, detail::change::announce);
+    }
+    else
+    {
+      using object = [:subject:];
+      using joint  = detail::joint_change<object,
+                                          detail::required_announceable_named(subject, *first),
+                                          detail::required_announceable_named(subject, *second),
+                                          detail::required_announceable_named(subject, *rest)...>;
+      joint::announce(
+          static_cast<object&>(self),
+          {joint::template position_of<detail::required_member_named(subject, *first)>(),
+           joint::template position_of<detail::required_member_named(subject, *second)>(),
+           joint::template position_of<detail::required_member_named(subject, *rest)>()...});
+    }
+  }
+
   template <detail::property_ref Property, typename T, typename Self>
   void setProperty(this Self& self, T&& value)
   {
@@ -269,6 +323,22 @@ private:
                                      member,
                                      []<typename Owner, meta::info P>(Owner& holder)
                                      { detail::reset_property<Owner, P>(holder); });
+  }
+
+  /** @brief where @p Joint has the property stored in @p member, which dies as @ref change_at does */
+  template <typename Joint> static auto position_at(auto& self, auto& member) -> std::size_t
+  {
+    std::size_t position = 0;
+    change_at<detail::change::announce>(
+        self,
+        member,
+        [&position]<typename Owner, meta::info P>(Owner&)
+        {
+          [[maybe_unused]] static constexpr bool checked =
+              detail::check_announceable(^^Owner, P) and detail::valid_properties<Owner>;
+          position = Joint::template position_of<P>();
+        });
+    return position;
   }
 
   /** @brief Hands @p apply the property at the address of @p member, or dies naming @p Super. */

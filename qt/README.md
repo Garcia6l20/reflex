@@ -656,7 +656,8 @@ p.set(p.width, 5);    // widthChanged(5), areaChanged(15), costChanged(150)
 - `set`, a reset, `announce` and `propertyChanged<"width">` on an input all announce what
   depends on it. Emitting a [signal of your own](#a-signal-of-your-own) by hand does not, nor
   does `QMetaObject::invokeMethod` on a signal.
-- Two inputs written one after the other announce it twice.
+- Two inputs written one after the other announce it twice. Written by hand and announced
+  [in one call](#announcing-a-change), they announce it once.
 - A setter or a resetter of a dependent property announces nothing by itself. What it writes
   with `set` does. One that changes something else, a plain member for instance, ends with
   `announce<"area">()`.
@@ -709,6 +710,40 @@ struct recorder : qt::object<recorder>
   value.
 - The property needs a listener, a notify signal or a property that depends on it, and cannot be
   constant. On a gadget that means a listener.
+
+Several properties that changed together are announced in one call, by member or by name:
+
+```cpp
+struct marker : qt::object<marker>
+{
+  [[= qt::prop{.write = false}]] int x = 0;
+  [[= qt::prop{.write = false}]] int y = 0;
+
+  [[= qt::prop{}, = qt::depends<^^x, ^^y>]] int distance() const
+  {
+    return x + y;
+  }
+
+  void moveTo(int to_x, int to_y)
+  {
+    x = to_x;
+    y = to_y;
+    announce(x, y);    // xChanged(x), yChanged(y), distanceChanged(x + y)
+  }
+};
+```
+
+- `announce<"x", "y">()` does the same.
+- The call is one change. Each property is announced in argument order, then what depends on any of
+  them, once each. `announce(x); announce(y);` announces `distance` twice.
+- A property named twice, or named next to one it depends on, is announced once, at its first
+  place in the list. `announce<"distance", "x">()` announces `distance` before `x`.
+- A listener named for several of them runs once for each, as it may take the value.
+- A slot may announce again. That inner change runs to its end, then the outer one goes on.
+- A notify signal without an argument that several of them share is emitted once, after their
+  listeners.
+- The members may differ in type and may come from a base. What depends on a property of a base is
+  announced before what depends on one of the class itself.
 
 `propertyChanged<"x">(value)` emits the generated signal and announces what depends on `x`, without
 the listener of `x`. In a derived class, name the class that declares the property,

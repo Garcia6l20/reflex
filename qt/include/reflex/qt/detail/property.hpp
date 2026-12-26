@@ -17,10 +17,12 @@
 #include <QtCore/qutf8stringview.h>
 
 #include <algorithm>
+#include <array>
 #include <concepts>
 #include <cstddef>
 #include <initializer_list>
 #include <ranges>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -2445,6 +2447,14 @@ consteval bool check_announceable(meta::info Super, meta::info Property)
   return true;
 }
 
+/** @brief @ref required_member_named, rejecting a property nobody would hear change */
+consteval auto required_announceable_named(meta::info Super, std::string_view name) -> meta::info
+{
+  const auto p = required_member_named(Super, name);
+  check_announceable(parent_of(p), p);
+  return p;
+}
+
 /** @brief Runs the listener of @p Property and emits its notify signal, changed or not. */
 template <typename Super, meta::info Property> void announce_property(auto& self)
 {
@@ -2452,6 +2462,232 @@ template <typename Super, meta::info Property> void announce_property(auto& self
       check_announceable(^^Super, Property) and valid_properties<Super>;
   notify_change<Super, Property>(self);
 }
+
+/** @brief one property of a @ref joint_change, as the run time sees it */
+struct joint_property
+{
+  /** @brief the positions of the properties it depends on, all lower than its own */
+  std::size_t const* inputs;
+  std::size_t        input_count;
+  /** @brief the first position that shares its signal without a value, or its own */
+  std::size_t signal;
+  bool        notifies;
+};
+
+/** @brief the properties a change of @p keys can announce, bases first and in declaration order
+ *
+ * A key is the type of a member, which stands for every announceable property of
+ * that type, or a property.
+ */
+consteval auto joint_properties(meta::info Super, std::vector<meta::info> const& keys)
+    -> std::vector<meta::info>
+{
+  std::vector<meta::info> named;
+  for(auto key : keys)
+  {
+    if(is_type(key))
+    {
+      named.append_range(changeable_properties_of(Super, key, change::announce));
+    }
+    else
+    {
+      named.push_back(key);
+    }
+  }
+
+  std::vector<meta::info> found;
+  std::vector<meta::info> visited;
+  const auto collect = [&](this auto const& self, meta::info from) -> void
+  {
+    if(std::ranges::contains(visited, from))
+    {
+      return;
+    }
+    visited.push_back(from);
+    for(auto b : bases_of(from, meta::access_context::unprivileged()))
+    {
+      self(dealias(type_of(b)));
+    }
+
+    std::vector<meta::info> reached;
+    for(auto p : named)
+    {
+      if(parent_of(p) == from)
+      {
+        for(auto const& step : steps_of(from, p))
+        {
+          reached.push_back(step.property);
+        }
+      }
+    }
+    if(reached.empty())
+    {
+      return;
+    }
+    for(auto p : properties_of(from))
+    {
+      if(std::ranges::contains(reached, p))
+      {
+        found.push_back(p);
+      }
+    }
+  };
+  collect(dealias(Super));
+  return found;
+}
+
+/** @brief what the run time needs to know of @p properties, position by position */
+consteval auto joint_table(std::vector<meta::info> const& properties) -> std::vector<joint_property>
+{
+  std::vector<joint_property> table;
+  for(std::size_t i = 0; i < properties.size(); ++i)
+  {
+    const auto p     = properties[i];
+    const auto owner = parent_of(p);
+
+    std::vector<std::size_t> inputs;
+    if(not is_backed(p))
+    {
+      const auto named = inputs_of(p);
+      for(std::size_t j = 0; j < i; ++j)
+      {
+        if(std::ranges::contains(named, properties[j]))
+        {
+          inputs.push_back(j);
+        }
+      }
+    }
+
+    std::size_t signal = i;
+    if(notifier_for(p) != meta::null and emits_for(owner, p) and not notifier_carries_value(p))
+    {
+      const auto shared = std::ranges::find_if(
+          properties, [&](meta::info q) { return notifier_for(q) == notifier_for(p); });
+      signal = std::size_t(shared - properties.begin());
+    }
+    const auto kept = keep(inputs);
+    table.push_back({kept.first, kept.count, signal, emits_for(owner, p)});
+  }
+  return table;
+}
+
+/** @brief one announcement of a @ref joint_change, and whether to emit the notify signal then */
+struct joint_step
+{
+  std::size_t position;
+  bool        emits;
+};
+
+/** @brief Fills @p steps with @p named, each once, then with what depends on any of them.
+ *
+ * @return how many steps there are
+ */
+inline auto plan_joint_change(std::span<joint_property const> table,
+                              std::span<std::size_t const>    named,
+                              std::span<bool>                 changed,
+                              std::span<joint_step>           steps) -> std::size_t
+{
+  std::size_t count = 0;
+  const auto  add   = [&](std::size_t position)
+  {
+    if(not changed[position])
+    {
+      changed[position] = true;
+      steps[count++]    = {position, table[position].notifies};
+    }
+  };
+  std::ranges::for_each(named, add);
+  for(std::size_t i = 0; i < table.size(); ++i)
+  {
+    if(std::ranges::any_of(std::span{table[i].inputs, table[i].input_count},
+                           [&](std::size_t input) { return changed[input]; }))
+    {
+      add(i);
+    }
+  }
+
+  for(std::size_t i = 0; i < count; ++i)
+  {
+    const auto signal = table[steps[i].position].signal;
+    for(std::size_t j = i + 1; j < count; ++j)
+    {
+      if(table[steps[j].position].signal == signal)
+      {
+        steps[i].emits = false;
+      }
+    }
+  }
+  return count;
+}
+
+/** @brief several properties of a @p Super announced as one change
+ *
+ * Which ones is known by address at run time, so the order is worked out there.
+ *
+ * @tparam Keys what @ref joint_properties takes, one per property named
+ */
+template <typename Super, meta::info... Keys> struct joint_change
+{
+  static constexpr auto properties =
+      std::define_static_array(joint_properties(^^Super, {Keys...}));
+
+  static constexpr auto table =
+      std::define_static_array(joint_table({properties.begin(), properties.end()}));
+
+  /** @brief where @p Property is in @ref properties */
+  template <meta::info Property> static consteval auto position_of() -> std::size_t
+  {
+    return std::size_t(std::ranges::find(properties, Property) - properties.begin());
+  }
+
+  /** @brief Announces the properties at the positions @p named, then what depends on them. */
+  static void announce(Super& self, std::array<std::size_t, sizeof...(Keys)> const& named)
+  {
+    std::array<bool, properties.size()>       changed{};
+    std::array<joint_step, properties.size()> steps{};
+
+    const auto  count = plan_joint_change(table, named, changed, steps);
+    const auto& alive = watch<Super>(self);
+    for(auto const& step : std::span{steps}.first(count))
+    {
+      if(not alive)
+      {
+        return;
+      }
+      announce_step(self, alive, step);
+    }
+  }
+
+private:
+  static void announce_step(Super& self, auto const& alive, joint_step step)
+  {
+    template for(constexpr auto p : properties)
+    {
+      if(position_of<p>() == step.position)
+      {
+        using owner  = [:meta::parent_of(p):];
+        auto& holder = static_cast<owner&>(self);
+        if constexpr(not emits_for(^^owner, p))
+        {
+          announce_alone<owner, p, false>(holder, alive);
+        }
+        else if constexpr(notifier_carries_value(p))
+        {
+          announce_alone<owner, p, true>(holder, alive);
+        }
+        else if(step.emits)
+        {
+          announce_alone<owner, p, true>(holder, alive);
+        }
+        else
+        {
+          announce_alone<owner, p, false>(holder, alive);
+        }
+        return;
+      }
+    }
+  }
+};
 
 /** @brief whether two values of @p T compare
  *

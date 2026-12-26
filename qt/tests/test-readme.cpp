@@ -887,6 +887,24 @@ struct recorder : qt::object<recorder>
   }
 };
 
+struct marker : qt::object<marker>
+{
+  [[= qt::prop{.write = false}]] int x = 0;
+  [[= qt::prop{.write = false}]] int y = 0;
+
+  [[= qt::prop{}, = qt::depends<^^x, ^^y>]] int distance() const
+  {
+    return x + y;
+  }
+
+  void moveTo(int to_x, int to_y)
+  {
+    x = to_x;
+    y = to_y;
+    announce(x, y);
+  }
+};
+
 struct announcing_parent : QObject
 {
   void announce()
@@ -959,6 +977,17 @@ TEST_CASE("README: announcing a change")
   CHECK(peak == 30);
   CHECK(margin == 70);
   m.qt::gadget<recorder>::announce(m.peak);
+
+  marker           k;
+  std::vector<int> heard;
+  const auto       hear = [&](int value) { heard.push_back(value); };
+  QObject::connect(&k, &marker::x, hear);
+  QObject::connect(&k, &marker::y, hear);
+  QObject::connect(&k, &marker::propertyChanged<"distance">, hear);
+  k.moveTo(3, 4);
+  CHECK(heard == std::vector{3, 4, 7});
+  k.announce<"x", "y">();
+  CHECK(heard == std::vector{3, 4, 7, 3, 4, 7});
 }
 
 struct panel : qt::object<panel>

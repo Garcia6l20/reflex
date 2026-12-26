@@ -232,6 +232,26 @@ TEST_CASE("announce reaches an inherited property")
   s.announce(s.count);
 }
 
+template <typename T>
+concept announces_nothing = requires(T& object) { object.announce(); };
+
+static_assert(not announces_nothing<announced::meter>);
+
+TEST_CASE("announce takes several members of different types, silent ones included")
+{
+  announced::station s;
+  int                peaks  = 0;
+  int                counts = 0;
+  QObject::connect(&s, &announced::meter::peak, [&](int) { ++peaks; });
+  QObject::connect(&s, &announced::station::count, [&](int) { ++counts; });
+  s.announce(s.quiet, s.peak, s.count);
+  CHECK(s.heard == std::vector{-1, 1});
+  s.announce<"count", "peak">();
+  CHECK(s.heard == std::vector{-1, 1, 1});
+  CHECK(peaks == 2);
+  CHECK(counts == 2);
+}
+
 TEST_CASE("a listener deleting the object stops the notification")
 {
   int  seen = 0;
@@ -318,6 +338,14 @@ TEST_CASE("announce runs the listener of a gadget and of a published struct")
   v.announce(v.value);
   v.announce<"value">();
   CHECK(v.heard == 2);
+
+  p.heard = 0;
+  p.announce(p.value, p.depth);
+  CHECK(p.heard == 11);
+  p.announce<"depth", "value", "depth">();
+  CHECK(p.heard == 22);
+  v.announce<"value", "value">();
+  CHECK(v.heard == 3);
 }
 
 TEST_CASE("qt_style finds the listener of a read-only property")
@@ -358,5 +386,9 @@ TEST_CASE("an announcement nobody would hear is rejected by name")
     REFLEX_CONSTEVAL_THROWS_WITH("announce() was called on a const meter",
                                  qtd::check_mutable(^^meter, true, qtd::change::announce));
     REFLEX_CONSTEVAL_NOTHROW(qtd::check_changeable(^^meter, ^^int, qtd::change::announce));
+    REFLEX_CONSTEVAL_THROWS_WITH("the property serial is constant, so it has no change to announce",
+                                 qtd::required_announceable_named(^^station, "serial"));
+    REFLEX_CONSTEVAL_THROWS_WITH("station and its public bases declare no member named nothing",
+                                 qtd::required_announceable_named(^^station, "nothing"));
   }
 }
