@@ -49,6 +49,15 @@ QtObject {
     property Game eager: Game {}
     property Game greedy: Game {}
 
+    property Game drawn: Game {
+        onRangesShownChanged: ++root.rangesTold
+    }
+    property int rangesTold: 0
+    readonly property bool buildable: drawn.canBuildHere
+    readonly property string offers: [0, 1, 2].map(
+                                              row => drawn.shop[row].name + " " + drawn.shop[row].affordable).join(" ")
+    readonly property string stage: [drawn.canStart, drawn.over, drawn.rangesShown].join(" ")
+
     property int restarts: 0
 
     property Game timed: Game {
@@ -63,13 +72,14 @@ QtObject {
 
         readonly property bool canUpgrade: tower.canUpgrade
         readonly property int range: tower.range
+        readonly property real reach: tower.reach
         readonly property int upgradeCost: tower.upgradeCost
         readonly property int damagePerSecond: tower.damagePerSecond
         readonly property int splashPerSecond: (tower as Mortar)?.splashPerSecond ?? 0
 
         readonly property int hold: (tower as Frost)?.hold ?? 0
 
-        readonly property string figures: [range, upgradeCost, damagePerSecond, splashPerSecond].join(" ")
+        readonly property string figures: [range, reach, upgradeCost, damagePerSecond, splashPerSecond].join(" ")
 
         onCanUpgradeChanged: ++root.flips
     }
@@ -90,16 +100,20 @@ QtObject {
 
         readonly property int x: creep.x
         readonly property int y: creep.y
+        readonly property real column: creep.column
+        readonly property real row: creep.row
         readonly property bool slowed: creep.slowed
         readonly property real healthRatio: creep.healthRatio
 
         onXChanged: ++root.seen.x
         onYChanged: ++root.seen.y
+        onColumnChanged: ++root.seen.column
+        onRowChanged: ++root.seen.row
         onSlowedChanged: ++root.seen.slowed
         onHealthRatioChanged: root.seen.health = healthRatio
     }
 
-    property var seen: ({ x: 0, y: 0, slowed: 0, health: 1, added: 0, removed: 0, miscounted: 0 })
+    property var seen: ({ x: 0, y: 0, column: 0, row: 0, slowed: 0, health: 1, added: 0, removed: 0, miscounted: 0 })
     property int rows: 0
     property bool watching: false
 
@@ -151,7 +165,8 @@ QtObject {
 
     function gather() {
         resetSignals()
-        for (const paused of [game, whole, split, chained, armed, duel, rich, hasty, eager, greedy, listed, paid])
+        for (const paused of [game, whole, split, chained, armed, duel, rich, hasty, eager, greedy, listed, paid,
+                              drawn])
             paused.paused = true
         game.startWave()
         game.advance(21)
@@ -174,9 +189,11 @@ QtObject {
         upgrade()
         freeze()
         shareTarget()
+        look()
         shootTogether()
         spare()
         spend()
+        draw()
         time()
         Qt.callLater(Qt.exit, 0)
     }
@@ -317,6 +334,19 @@ QtObject {
         rich.upgrade(mortar)
         note("level " + mortar.level + " " + figures() + " told " + told + " paid " + (gold - rich.gold)
              + " gold " + rich.gold + " splashes " + splashes.join(" "))
+    }
+
+    function look() {
+        const [first, second] = [1, 3].map(column => rich.build(Tower.Kind.gun, column, 0))
+        const looked = []
+        for (const tower of [first, duel.towers.at(0), second]) {
+            rich.selected = tower
+            looked.push(rich.selected === tower)
+        }
+        rich.sell(first)
+        looked.push(rich.selected === second)
+        rich.sell(second)
+        note("selected " + looked.join(" ") + " " + rich.selected)
     }
 
     function freeze() {
@@ -461,6 +491,52 @@ QtObject {
         const late = greedy.build(Tower.Kind.gun, 4, 2)
         note("late " + (late === null && last.level === 1 && greedy.towers.count === 1 && greedy.score === score)
              + " gold " + greedy.gold)
+    }
+
+    function draw() {
+        const answers = [buildable]
+        for (const [column, row] of [[2, 1], [2, 2], [12, 2], [2, 2]]) {
+            drawn.hovered = { column, row }
+            answers.push(buildable)
+        }
+        const tower = drawn.build(Tower.Kind.gun, 2, 2)
+        answers.push(buildable)
+        drawn.hovered = { column: 3, row: 2 }
+        answers.push(buildable)
+        note("buildable " + answers.join(" "))
+        note("offers " + offers)
+        drawn.build(Tower.Kind.mortar, 3, 2)
+        note(offers)
+        drawn.hovered = { column: 4, row: 2 }
+        drawn.kind = Tower.Kind.mortar
+        const poor = buildable
+        drawn.kind = Tower.Kind.gun
+        note("poor " + poor + " " + buildable)
+
+        const stages = [stage]
+        rangesTold = 0
+        drawn.startWave()
+        stages.push(stage)
+        drawn.rangesShown = true
+        stages.push(stage)
+        drawn.advance(11)
+        const creep = drawn.creeps.at(0)
+        note("drawn at " + creep.column.toFixed(1) + " " + creep.row + " reach " + tower.reach)
+        drawn.advance(1000)
+        drawn.rangesShown = false
+        stages.push(stage)
+        note("stages " + stages.join(", ") + " told " + rangesTold)
+        const view = towerViews.createObject(root, { tower }) as TowerView
+        while (!drawn.over) {
+            drawn.startWave()
+            drawn.advance(5000)
+        }
+        const gold = drawn.gold
+        drawn.sell(tower)
+        drawn.upgrade(tower)
+        const late = drawn.build(Tower.Kind.gun, 4, 2)
+        note("end " + stage + " " + buildable + " late " + (late === null && gold === drawn.gold && tower.level === 1
+                                                            && !view.canUpgrade && drawn.towers.count === 2))
     }
 
     function time() {

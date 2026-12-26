@@ -60,7 +60,16 @@ public:
   /** @brief the kind of tower the player is about to build */
   [[= qt::prop{}]] Tower::Kind kind = Tower::Kind::gun;
 
-  [[= qt::prop{}]] const QList<cell> path = board_path();
+  /** @brief the cell under the pointer, off the board when there is none */
+  [[= qt::prop{}]] cell hovered{-1, -1};
+
+  /** @brief the tower the player looks at, one of @ref towers or null */
+  [[= qt::prop{}]] Tower* selected = nullptr;
+
+  [[= qt::prop{}]] const QList<cell> path      = board_path();
+  [[= qt::prop{}]] const int         columns   = board_columns;
+  [[= qt::prop{}]] const int         rows      = board_rows;
+  [[= qt::prop{}]] const int         waveCount = int(waves.size());
 
   [[= qt::prop{}, = qt::depends<^^kind>]] int price() const
   {
@@ -72,15 +81,35 @@ public:
     return gold >= price();
   }
 
-  /** @brief whether the game is won or lost */
-  auto over() const -> bool
+  /** @brief whether @ref build would accept the @ref kind in the @ref hovered cell
+   *
+   * A tower built or sold changes the gold, which announces this through @ref canAfford.
+   */
+  [[= qt::prop{}, = qt::depends<^^hovered, ^^canAfford, ^^phase>]] bool canBuildHere() const
   {
-    return phase == Phase::won or phase == Phase::lost;
+    return canAfford() and not over() and is_free(hovered);
   }
 
   [[= qt::prop{}, = qt::depends<^^phase>]] bool playing() const
   {
     return phase == Phase::running;
+  }
+
+  [[= qt::prop{}, = qt::depends<^^phase>]] bool canStart() const
+  {
+    return phase == Phase::building;
+  }
+
+  /** @brief whether the game is won or lost */
+  [[= qt::prop{}, = qt::depends<^^phase>]] bool over() const
+  {
+    return phase == Phase::won or phase == Phase::lost;
+  }
+
+  /** @brief whether the board shows the range of every tower: between waves, or when asked to */
+  [[= qt::prop{}, = qt::depends<^^phase>]] bool rangesShown() const
+  {
+    return ranges_wanted_ or phase == Phase::building;
   }
 
   [[= qt::prop{}, = qt::depends<^^spawned, ^^killed, ^^leaked>]] int alive() const
@@ -146,6 +175,12 @@ public:
     return &towers_;
   }
 
+  /** @brief one @ref Offer for each kind of tower */
+  [[= qt::prop{.constant = true}]] QList<Offer*> shop() const
+  {
+    return {&gun_, &frost_, &mortar_};
+  }
+
   /** @brief Builds a tower of @p what, or answers null when the cell or the gold refuses it.
    *
    * The gold is taken before anybody hears of the tower, so a slot cannot spend it again.
@@ -193,6 +228,14 @@ public:
       return;
     }
     const QPointer self = this;
+    if(selected == tower)
+    {
+      change(selected, nullptr);
+    }
+    if(not self or not towers_.contains(tower))
+    {
+      return;
+    }
     gold += tower->sellValue();
     towers_.remove(tower);
     if(self)
@@ -242,6 +285,17 @@ private:
   auto size_of_wave() const -> int
   {
     return wave == 0 ? 0 : waves[wave - 1].count;
+  }
+
+  [[= qt::setter<^^selected>]] void select(Tower* tower)
+  {
+    change(selected, towers_.contains(tower) ? tower : nullptr);
+  }
+
+  [[= qt::setter<^^rangesShown>]] void setRangesShown(bool value)
+  {
+    ranges_wanted_ = value;
+    announce<"rangesShown">();
   }
 
   [[= qt::setter<^^speed>]] void setSpeed(int value)
@@ -389,15 +443,31 @@ private:
 
   mutable CreepModel creeps_{this};
   mutable TowerModel towers_{this};
+  mutable Offer      gun_{*this, Tower::Kind::gun};
+  mutable Offer      frost_{*this, Tower::Kind::frost};
+  mutable Offer      mortar_{*this, Tower::Kind::mortar};
   qt::timer<^^tick>  loop{this};
   int                tick_          = 0;
   int                resumed_speed_ = 1;
+  bool               ranges_wanted_ = false;
 };
 
 inline Tower::Tower(Game& game, Kind kind, cell place, shot_stats const& shot)
-    : object(game.towers()), kind{kind}, place{place}, stats{shot}, game_{game}
+    : object(game.towers()), kind{kind}, place{place}, name{name_of(kind)}, stats{shot}, game_{game}
 {
   connect(&game, &Game::gold, this, [this] { announce<"canUpgrade">(); });
+  connect(&game, &Game::phase, this, [this] { announce<"canUpgrade">(); });
+}
+
+inline Offer::Offer(Game& game, Tower::Kind kind)
+    : object(&game), kind{kind}, name{name_of(kind)}, price{price_of(kind)}, game_{game}
+{
+  connect(&game, &Game::gold, this, [this] { announce<"affordable">(); });
+}
+
+inline bool Offer::affordable() const
+{
+  return game_.gold >= price;
 }
 
 inline int Tower::sellValue() const
@@ -407,7 +477,7 @@ inline int Tower::sellValue() const
 
 inline bool Tower::canUpgrade() const
 {
-  return level < last_level and game_.gold >= upgradeCost();
+  return level < last_level and not game_.over() and game_.gold >= upgradeCost();
 }
 
 inline auto Tower::choose() const -> Creep*

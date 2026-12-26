@@ -32,6 +32,16 @@ public:
   [[= qt::prop{.write = false}]] int health    = 0;
   [[= qt::prop{.write = false}]] int slowTicks = 0;
 
+  /** @brief the position in cells, for drawing */
+  [[= qt::prop{}, = qt::depends<^^x>]] double column() const
+  {
+    return double(x) / cell_units;
+  }
+  [[= qt::prop{}, = qt::depends<^^y>]] double row() const
+  {
+    return double(y) / cell_units;
+  }
+
   /** @brief what is left of the health, from 1 to 0 */
   [[= qt::prop{}, = qt::depends<^^health>]] double healthRatio() const
   {

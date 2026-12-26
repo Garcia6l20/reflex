@@ -107,7 +107,17 @@ else:
                 "outpost",
                 "Reflex.Outpost",
                 sources=["main.cpp"],
-                qml_files=["Main.qml", "Check.qml"],
+                qml_files=[
+                    "Main.qml",
+                    "Board.qml",
+                    "Caption.qml",
+                    "Hud.qml",
+                    "PushButton.qml",
+                    "Shop.qml",
+                    "TowerPanel.qml",
+                    "Check.qml",
+                    "Screenshot.qml",
+                ],
             )
 
             @qt_example.command()

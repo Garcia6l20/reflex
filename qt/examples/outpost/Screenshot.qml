@@ -1,0 +1,37 @@
+import QtQuick
+import Reflex.Outpost
+
+Main {
+    id: root
+
+    required property string file
+
+    function pose() {
+        game.paused = true
+        game.build(Tower.Kind.gun, 2, 2)
+        game.build(Tower.Kind.frost, 5, 2)
+        const mortar = game.build(Tower.Kind.mortar, 8, 2)
+        for (let wave = 0; wave < 3; ++wave) {
+            game.startWave()
+            game.advance(1000)
+        }
+        game.build(Tower.Kind.gun, 7, 0)
+        game.startWave()
+        game.advance(70)
+        game.kind = Tower.Kind.mortar
+        game.hovered = { column: 5, row: 5 }
+        game.selected = mortar
+        if (game.towers.count !== 4 || !game.playing || game.selected === null) {
+            console.error("the pose of the picture does not hold any more")
+            Qt.exit(1)
+            return
+        }
+        contentItem.grabToImage(result => Qt.exit(result.saveToFile(file) ? 0 : 1))
+    }
+
+    Timer {
+        interval: 200
+        running: true
+        onTriggered: root.pose()
+    }
+}

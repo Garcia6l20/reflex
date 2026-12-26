@@ -2,6 +2,10 @@
 
 #include <outpost/creep.hpp>
 
+#include <reflex/enum.hpp>
+
+#include <QtCore/qstring.h>
+
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -34,8 +38,9 @@ public:
 
   Tower(Game& game, Kind kind, cell place, shot_stats const& shot);
 
-  [[= qt::prop{}]] const Kind kind;
-  [[= qt::prop{}]] const cell place;
+  [[= qt::prop{}]] const Kind    kind;
+  [[= qt::prop{}]] const cell    place;
+  [[= qt::prop{}]] const QString name;
 
   [[= qt::prop{}]] TargetMode mode = TargetMode::first;
 
@@ -60,6 +65,12 @@ public:
     return stats.range + (level - 1) * cell_units / 2;
   }
 
+  /** @brief the range in cells, for drawing */
+  [[= qt::prop{}, = qt::depends<^^range>]] double reach() const
+  {
+    return double(range()) / cell_units;
+  }
+
   /** @brief what the next level costs, 0 at the last one */
   [[= qt::prop{}, = qt::depends<^^level>]] virtual int upgradeCost() const
   {
@@ -68,7 +79,7 @@ public:
 
   [[= qt::prop{}, = qt::depends<^^level>]] int sellValue() const;
 
-  /** @brief whether there is a next level and the gold for it */
+  /** @brief whether there is a next level and the gold for it, in a game that goes on */
   [[= qt::prop{}, = qt::depends<^^level>]] bool canUpgrade() const;
 
   /** @brief emitted at each shot, with the creep it is aimed at */
@@ -237,4 +248,28 @@ constexpr auto price_of(Tower::Kind kind) -> int
   constexpr std::array prices{30, 30, 40};
   return prices[int(kind)];
 }
+
+inline auto name_of(Tower::Kind kind) -> QString
+{
+  const auto name = reflex::enum_value_name(kind);
+  return QString::fromUtf8(name.data(), qsizetype(name.size()));
+}
+
+/** @brief a kind of tower in the shop */
+class[[= qt::qml{.uncreatable = "the game fills the shop"}]] Offer : public qt::object<Offer>
+{
+public:
+  Offer(Game& game, Tower::Kind kind);
+
+  [[= qt::prop{}]] const Tower::Kind kind;
+  [[= qt::prop{}]] const QString     name;
+  [[= qt::prop{}]] const int         price;
+
+  /** @brief whether the game has the gold for it */
+  [[= qt::prop{}]] bool                         affordable() const;
+  [[= qt::notifier<^^affordable>]] signal<bool> affordableChanged{this};
+
+private:
+  Game& game_;
+};
 } // namespace outpost

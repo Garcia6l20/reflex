@@ -7,129 +7,102 @@ import Reflex.Outpost
 Window {
     id: root
 
-    readonly property int cell: 60
-
     property Game game: Game {}
 
-    width: 12 * cell
-    height: 8 * cell
+    width: 1110
+    height: 650
     visible: true
     title: "Outpost, " + game.summary
-    color: "#20262d"
+    color: "#181d22"
 
-    component Label: Text {
-        color: "#f2f2f2"
-        font.pixelSize: 16
+    Hud {
+        id: hud
+
+        width: parent.width
+        height: 50
+        game: root.game
     }
 
-    component Button: Rectangle {
-        id: button
+    Board {
+        id: board
 
-        property alias text: caption.text
-
-        signal clicked
-
-        width: caption.width + 24
-        height: 30
-        radius: 4
-        color: enabled ? "#4d6a86" : "#39424c"
-
-        Label {
-            id: caption
-
-            anchors.centerIn: parent
-        }
-
-        MouseArea {
-            anchors.fill: parent
-            onClicked: button.clicked()
-        }
+        anchors.top: hud.bottom
+        width: 900
+        height: 600
+        game: root.game
     }
 
-    Repeater {
-        model: root.game.path
-
-        delegate: Rectangle {
-            required property cell modelData
-
-            x: modelData.column * root.cell
-            y: modelData.row * root.cell
-            width: root.cell
-            height: root.cell
-            color: "#39424c"
-        }
+    Rectangle {
+        anchors.top: hud.bottom
+        anchors.bottom: parent.bottom
+        anchors.left: board.right
+        anchors.right: parent.right
+        color: "#181d22"
     }
 
-    Repeater {
-        model: root.game.creeps
+    Column {
+        anchors.top: hud.bottom
+        anchors.left: board.right
+        anchors.right: parent.right
+        anchors.margins: 12
+        spacing: 24
 
-        delegate: Item {
-            id: view
-
-            required property Creep creep
-
-            x: creep.x / 1000 * root.cell
-            y: creep.y / 1000 * root.cell
-            width: root.cell
-            height: root.cell
-
-            Rectangle {
-                anchors.centerIn: parent
-                width: root.cell / 2
-                height: width
-                radius: width / 2
-                color: view.creep.slowed ? "#6fa8dc" : "#c8553d"
-            }
-
-            Rectangle {
-                x: root.cell / 4
-                y: 6
-                width: root.cell / 2 * view.creep.healthRatio
-                height: 4
-                color: "#8fbf6a"
-            }
-
-            MouseArea {
-                anchors.fill: parent
-                onClicked: view.creep.hit(10)
-            }
-        }
-    }
-
-    Row {
-        x: 10
-        y: 10
-        spacing: 12
-
-        Button {
-            text: "next wave"
-            enabled: root.game.phase === Game.Phase.building
-            onClicked: root.game.startWave()
-        }
-
-        Button {
-            text: root.game.paused ? "resume" : "pause"
-            onClicked: root.game.paused = !root.game.paused
+        Shop {
+            width: parent.width
+            game: root.game
         }
 
         Repeater {
-            model: [1, 2, 4]
+            model: root.game.selected === null ? [] : [root.game.selected]
 
-            delegate: Button {
-                required property int modelData
+            delegate: TowerPanel {
+                required property Tower modelData
 
-                text: modelData + "x"
-                enabled: root.game.speed !== modelData
-                onClicked: root.game.speed = modelData
+                width: parent.width
+                game: root.game
+                tower: modelData
             }
         }
+    }
 
-        Label {
-            text: "gold " + root.game.gold + "  lives " + root.game.lives + "  score " + root.game.score
-        }
+    Rectangle {
+        anchors.centerIn: board
+        width: 320
+        height: 110
+        radius: 8
+        visible: root.game.over
+        color: "#e020262d"
 
-        Label {
-            text: root.game.summary + ", " + Math.round(100 * root.game.progress) + "%"
+        Caption {
+            anchors.centerIn: parent
+            horizontalAlignment: Text.AlignHCenter
+            font.pixelSize: 22
+            text: root.game.summary + "\nscore " + root.game.score
         }
+    }
+
+    Shortcut {
+        sequence: "1"
+        onActivated: root.game.kind = Tower.Kind.gun
+    }
+
+    Shortcut {
+        sequence: "2"
+        onActivated: root.game.kind = Tower.Kind.frost
+    }
+
+    Shortcut {
+        sequence: "3"
+        onActivated: root.game.kind = Tower.Kind.mortar
+    }
+
+    Shortcut {
+        sequence: "Space"
+        onActivated: root.game.startWave()
+    }
+
+    Shortcut {
+        sequence: "Escape"
+        onActivated: root.game.selected = null
     }
 }

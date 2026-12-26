@@ -18,8 +18,11 @@ inline constexpr int cell_units = 1000;
 inline constexpr int board_columns = 12;
 inline constexpr int board_rows    = 8;
 
-/** @brief a place on the board, in cells */
-struct[[= qt::publish, = qt::qml{.name = "cell"}]] cell
+/** @brief a place on the board, in cells, which QML writes as `{ column: 1, row: 2 }` */
+struct[[
+  = qt::publish, = qt::qml{.name = "cell"}, = qt::classinfo{"QML.Creatable", "true"},
+  = qt::classinfo{"QML.CreationMethod", "structured"}
+]] cell
 {
   [[= qt::prop{}]] int column = 0;
   [[= qt::prop{}]] int row    = 0;
@@ -46,6 +49,9 @@ struct[[= qt::publish, = qt::qml{.name = "creepSpec"}]] creep_spec
   [[= qt::prop{}]] int speed  = 0;
   [[= qt::prop{}]] int bounty = 0;
 
+  /** @brief how wide it is drawn, in cells */
+  [[= qt::prop{}]] double size = 0.42;
+
   /** @brief what does nothing to the creep */
   enum Immunity
   {
@@ -66,11 +72,8 @@ inline constexpr creep_spec runner{
     .speed  = 200,
     .bounty = 6,
     .immune = creep_spec::to_splash};
-inline constexpr creep_spec brute{
-    .health = 90,
-    .speed  = 50,
-    .bounty = 15,
-    .immune = creep_spec::to_slow};
+inline constexpr creep_spec
+    brute{.health = 90, .speed = 50, .bounty = 15, .size = 0.6, .immune = creep_spec::to_slow};
 
 /** @brief what a tower shoots, period in ticks and range in units of a cell */
 struct[[= qt::qml{.name = "shotStats"}]] shot_stats : qt::gadget<shot_stats>
