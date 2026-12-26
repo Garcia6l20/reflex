@@ -88,9 +88,13 @@ public:
   /** @brief Goes up one level. */
   void improve()
   {
+    const QPointer self = this;
     ++level;
     strengthen();
-    announce(level, stats);
+    if(self)
+    {
+      announce(level, stats);
+    }
   }
 
   /** @brief Aims and shoots for one tick. A slot may delete the tower. */
@@ -254,6 +258,37 @@ inline auto name_of(Tower::Kind kind) -> QString
   const auto name = reflex::enum_value_name(kind);
   return QString::fromUtf8(name.data(), qsizetype(name.size()));
 }
+
+/** @brief one purchase: a new tower, or the next level of the one that stands there */
+struct build_step
+{
+  Tower::Kind kind;
+  cell        place;
+};
+
+/** @brief what to buy, in order and as soon as the gold allows, to win without a leak */
+inline constexpr std::array build_order{
+    build_step{Tower::Kind::gun,    {7, 0} },
+    build_step{Tower::Kind::mortar, {6, 0} },
+    build_step{Tower::Kind::mortar, {8, 3} },
+    build_step{Tower::Kind::gun,    {5, 0} },
+    build_step{Tower::Kind::mortar, {5, 7} },
+    build_step{Tower::Kind::frost,  {0, 4} },
+    build_step{Tower::Kind::mortar, {8, 3} },
+    build_step{Tower::Kind::gun,    {5, 0} },
+    build_step{Tower::Kind::gun,    {7, 0} },
+    build_step{Tower::Kind::gun,    {10, 3}},
+    build_step{Tower::Kind::frost,  {0, 4} },
+    build_step{Tower::Kind::gun,    {6, 2} },
+    build_step{Tower::Kind::mortar, {8, 2} },
+    build_step{Tower::Kind::gun,    {4, 7} },
+    build_step{Tower::Kind::mortar, {11, 1}},
+    build_step{Tower::Kind::gun,    {11, 4}},
+    build_step{Tower::Kind::gun,    {11, 1}},
+    build_step{Tower::Kind::mortar, {6, 3} },
+    build_step{Tower::Kind::mortar, {5, 7} },
+    build_step{Tower::Kind::frost,  {6, 7} },
+};
 
 /** @brief a kind of tower in the shop */
 class[[= qt::qml{.uncreatable = "the game fills the shop"}]] Offer : public qt::object<Offer>

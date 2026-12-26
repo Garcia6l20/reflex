@@ -1,4 +1,5 @@
 #include <outpost/scores.hpp>
+#include <outpost/stress.hpp>
 
 #include <QtCore/qdir.h>
 #include <QtCore/qfile.h>
@@ -13,6 +14,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <print>
+#include <string>
 #include <string_view>
 
 /** @brief Sends the scores to an empty directory for tests, away from those of the user. */
@@ -74,6 +76,7 @@ int main(int argc, char** argv)
     return EXIT_FAILURE;
   }
 
+  const std::string     stressed = checking ? outpost::stress() : std::string{};
   QQmlApplicationEngine engine;
 
   if(shooting)
@@ -91,7 +94,7 @@ int main(int argc, char** argv)
   if(checking)
   {
     auto* const check = engine.rootObjects().constFirst();
-    QObject::connect(&app, &QCoreApplication::aboutToQuit, check, [check, &engine] {
+    QObject::connect(&app, &QCoreApplication::aboutToQuit, check, [check, &engine, &stressed] {
       auto* const shown = engine.singletonInstance<outpost::Scores*>("Reflex.Outpost", "Scores");
       const outpost::Scores read;
       const bool            same = shown
@@ -102,8 +105,8 @@ int main(int argc, char** argv)
                                 == shown->m_player
                                and read.problem.isEmpty();
       std::println(
-          "{}, read back {} kept {}", check->property("summary").toString().toStdString(), same,
-          kept_broken_scores());
+          "{}, {}, read back {} kept {}", stressed,
+          check->property("summary").toString().toStdString(), same, kept_broken_scores());
     });
   }
   if(checking or shooting)

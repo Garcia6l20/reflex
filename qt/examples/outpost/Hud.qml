@@ -80,6 +80,11 @@ Rectangle {
         }
 
         PushButton {
+            text: "new game"
+            onClicked: root.game.startOver()
+        }
+
+        PushButton {
             text: "next wave"
             enabled: root.game.canStart
             onClicked: root.game.startWave()

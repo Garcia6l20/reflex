@@ -1623,4 +1623,5 @@ promise and have changed between minor versions before. Widen the window in
 
 > See [tests](tests) for more examples, [examples/widgets](examples/widgets) for a working
 > application, and [examples/clock](examples/clock) for a QML module that binds a computed
-> property.
+> property. [examples/outpost](examples/outpost) is a whole game: list models, class hierarchies, timers,
+> value types and a file, with a window and a headless check.

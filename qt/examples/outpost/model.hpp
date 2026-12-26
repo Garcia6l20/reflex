@@ -74,6 +74,12 @@ public:
   /** @brief Appends @p item. */
   void add(std::unique_ptr<Item> item)
   {
+    if(clearing_ > 0)
+    {
+      items_.push_back(std::move(item));
+      count = rowCount();
+      return;
+    }
     const QPointer self = this;
     const int      row  = rowCount();
     this->beginInsertRows({}, row, row);
@@ -91,6 +97,44 @@ public:
     return std::ranges::contains(items_, item, &std::unique_ptr<Item>::get);
   }
 
+  /** @brief Tells the views that every row is about to go.
+   *
+   * Until @ref end_clear the model changes in silence. The two may be nested, and
+   * the views hear of the outer ones alone.
+   */
+  void begin_clear()
+  {
+    if(clearing_++ == 0)
+    {
+      this->beginResetModel();
+    }
+  }
+
+  /** @brief Takes every object out, between @ref begin_clear and @ref end_clear */
+  [[nodiscard]] auto take_all() -> std::vector<std::unique_ptr<Item>>
+  {
+    for(auto const& item : items_)
+    {
+      item->setParent(nullptr);
+    }
+    count = 0;
+    return std::exchange(items_, {});
+  }
+
+  void end_clear()
+  {
+    if(--clearing_ > 0)
+    {
+      return;
+    }
+    const QPointer self = this;
+    this->endResetModel();
+    if(self)
+    {
+      this->announce(count);
+    }
+  }
+
   /** @brief Removes @p item, which dies once every view has let go of it.
    *
    * @return whether it was there
@@ -102,13 +146,22 @@ public:
     {
       return false;
     }
+    const auto take = [&] {
+      auto gone = std::move(*found);
+      gone->setParent(nullptr);
+      items_.erase(found);
+      count = rowCount();
+      return gone;
+    };
+    if(clearing_ > 0)
+    {
+      (void)take();
+      return true;
+    }
     const QPointer self = this;
     const int      row  = int(found - items_.begin());
     this->beginRemoveRows({}, row, row);
-    const auto gone = std::move(*found);
-    gone->setParent(nullptr);
-    items_.erase(found);
-    count = rowCount();
+    const auto gone = take();
     this->endRemoveRows();
     if(self)
     {
@@ -120,5 +173,6 @@ public:
 private:
   QByteArray                         role_;
   std::vector<std::unique_ptr<Item>> items_;
+  int                                clearing_ = 0;
 };
 } // namespace outpost

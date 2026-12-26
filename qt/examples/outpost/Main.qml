@@ -80,16 +80,25 @@ Window {
     Rectangle {
         anchors.centerIn: board
         width: 320
-        height: 110
+        height: 130
         radius: 8
         visible: root.game.over
         color: "#e020262d"
 
         Caption {
-            anchors.centerIn: parent
+            anchors.horizontalCenter: parent.horizontalCenter
+            y: 14
             horizontalAlignment: Text.AlignHCenter
             font.pixelSize: 22
             text: root.game.summary + "\nscore " + root.game.score
+        }
+
+        PushButton {
+            anchors.horizontalCenter: parent.horizontalCenter
+            anchors.bottom: parent.bottom
+            anchors.bottomMargin: 12
+            text: "new game"
+            onClicked: root.game.startOver()
         }
     }
 
@@ -111,6 +120,11 @@ Window {
     Shortcut {
         sequence: "Space"
         onActivated: root.game.startWave()
+    }
+
+    Shortcut {
+        sequence: "N"
+        onActivated: root.game.startOver()
     }
 
     Shortcut {

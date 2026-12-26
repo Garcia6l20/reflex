@@ -43,6 +43,8 @@ QtObject {
 
     property Game duel: Game {}
     property Game rich: Game {}
+    property Game renewed: Game {}
+    property Game counted: Game {}
     property Game hasty: Game {}
     property Game listed: Game {}
     property Game paid: Game {}
@@ -165,7 +167,7 @@ QtObject {
 
     function gather() {
         resetSignals()
-        for (const paused of [game, whole, split, chained, armed, duel, rich, hasty, eager, greedy, listed, paid,
+        for (const paused of [game, whole, split, chained, armed, duel, rich, hasty, eager, greedy, listed, paid, counted,
                               drawn])
             paused.paused = true
         game.startWave()
@@ -195,6 +197,9 @@ QtObject {
         spend()
         draw()
         keep()
+        startOver()
+        countWave()
+        win()
         time()
         Qt.callLater(Qt.exit, 0)
     }
@@ -558,6 +563,110 @@ QtObject {
         const unnamed = Scores.playerName
         Scores.playerName = "last"
         note("unnamed " + unnamed)
+    }
+
+    property var told: ({})
+
+    function countWave() {
+        const names = ["alive", "remaining", "cleared", "progress", "score", "rating", "canAfford", "summary",
+                       "canBuildHere", "playing", "canStart", "over", "rangesShown"]
+        counted.build(Tower.Kind.gun, 1, 2)
+        counted.build(Tower.Kind.mortar, 3, 2)
+        for (const name of names) {
+            told[name] = 0
+            counted[name + "Changed"].connect(() => ++told[name])
+        }
+        counted.startWave()
+        counted.advance(5000)
+        note("wave " + counted.wave + " leaked " + counted.leaked + " told " + named(told))
+    }
+
+    property var fallen: ({ grunts: 0, runners: 0, brutes: 0 })
+
+    property Instantiator wonCreeps: Instantiator {
+        model: root.won.creeps
+
+        delegate: View {}
+
+        onObjectRemoved: (index, object) => {
+            const bounty = (object as View).creep.spec.bounty
+            ++root.fallen[bounty === 5 ? "grunts" : bounty === 6 ? "runners" : "brutes"]
+        }
+    }
+
+    property var tellings: ({ rating: 0, summary: 0, cleared: 0, gold: 0 })
+
+    property Game won: Game {
+        onRatingChanged: ++root.tellings.rating
+        onSummaryChanged: ++root.tellings.summary
+        onClearedChanged: ++root.tellings.cleared
+        onGoldChanged: ++root.tellings.gold
+    }
+
+    function win() {
+        won.paused = true
+        won.playThrough()
+        const levels = [0, 0, 0]
+        for (let row = 0; row < won.towers.count; ++row)
+            ++levels[won.towers.at(row).level - 1]
+        note(won.summary + " gold " + won.gold + " lives " + won.lives + " " + named(fallen)
+             + " towers " + levels.join(" ") + " told " + named(tellings))
+    }
+
+    function stateOf(game: Game): string {
+        return [game.phase, game.gold, game.lives, game.wave, game.spawned, game.killed, game.leaked, game.kills,
+                game.creeps.count, game.towers.count, game.selected].join(" ")
+    }
+
+    property Instantiator renewedTowers: Instantiator {
+        model: root.renewed.towers
+
+        delegate: TowerView {}
+    }
+
+    function startOver() {
+        const fresh = stateOf(renewed)
+        const states = []
+        renewed.speed = 2
+        renewed.paused = true
+        renewed.kind = Tower.Kind.frost
+
+        renewed.selected = renewed.build(Tower.Kind.gun, 2, 2)
+        renewed.startWave()
+        renewed.advance(12)
+        const aimed = renewed.towers.at(0).target !== null
+        renewed.startOver()
+        states.push(stateOf(renewed) === fresh)
+
+        while (!renewed.over) {
+            renewed.startWave()
+            renewed.advance(5000)
+        }
+        renewed.startOver()
+        states.push(stateOf(renewed) === fresh)
+
+        let renewals = 0
+        const again = () => {
+            if (renewed.cleared && renewed.wave === 2) {
+                ++renewals
+                renewed.startOver()
+                renewed.build(Tower.Kind.gun, 2, 2)
+            }
+        }
+        renewed.clearedChanged.connect(again)
+        renewed.startWave()
+        killAll(renewed)
+        renewed.startWave()
+        killAll(renewed)
+        renewed.clearedChanged.disconnect(again)
+        states.push(renewals === 1 && renewedTowers.count === 1 && renewed.gold === 70 && renewed.kills === 0)
+        note("renewed " + states.join(" ") + " aimed " + aimed + " kind " + renewed.kind + " paused " + renewed.paused)
+        renewed.paused = false
+        note("speed kept " + renewed.speed)
+        renewed.startWave()
+        const ticking = renewed.ticking()
+        renewed.startOver()
+        note("ticking " + ticking + " then " + renewed.ticking())
     }
 
     function time() {

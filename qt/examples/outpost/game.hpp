@@ -260,13 +260,76 @@ public:
     }
   }
 
-  /** @brief Plays @p ticks of the wave, whatever the speed. A slot may delete the game. */
+  /** @brief Starts a new game, from any state of this one.
+   *
+   * A slot may call it, and may play on at once: everybody hears of the new game
+   * when all of it is there. Only `rowsAboutToBeInserted` and
+   * `rowsAboutToBeRemoved` are no place for it, where Qt allows no change.
+   * The speed and the kind of tower to build stay: they are what the player
+   * prefers, not what happened in the game.
+   */
+  [[= qt::invocable]] void startOver()
+  {
+    const QPointer self = this;
+    creeps_.begin_clear();
+    if(self)
+    {
+      towers_.begin_clear();
+    }
+    if(not self)
+    {
+      return;
+    }
+
+    loop.stop();
+    ++round_;
+    tick_                  = 0;
+    const auto gone_creeps = creeps_.take_all();
+    const auto gone_towers = towers_.take_all();
+    change(
+        phase, Phase::building, gold, 100, lives, 20, wave, 0, spawned, 0, killed, 0, leaked, 0,
+        kills, 0, selected, nullptr);
+    if(self)
+    {
+      creeps_.end_clear();
+    }
+    if(self)
+    {
+      towers_.end_clear();
+    }
+  }
+
+  /** @brief Plays @p ticks of the wave, whatever the speed.
+   *
+   * A slot may delete the game. One that starts a new game and its first wave gets
+   * the ticks that are left.
+   */
   [[= qt::invocable]] void advance(int ticks)
   {
     const QPointer self = this;
     for(int i = 0; i < ticks and self and playing(); ++i)
     {
       step();
+    }
+  }
+
+  /** @brief Plays a new game to its end, buying along the @ref build_order. */
+  [[= qt::invocable]] void playThrough()
+  {
+    const QPointer self = this;
+    startOver();
+    auto next = build_order.begin();
+    while(self and not over())
+    {
+      while(next != build_order.end() and buy(*next))
+      {
+        ++next;
+      }
+      startWave();
+      while(self and playing())
+      {
+        advance(1);
+      }
     }
   }
 
@@ -383,6 +446,21 @@ private:
     }
   }
 
+  /** @brief whether the gold was enough for @p step */
+  auto buy(build_step const& step) -> bool
+  {
+    for(auto const& tower : towers_.all())
+    {
+      if(tower->place == step.place)
+      {
+        const int level = tower->level;
+        upgrade(tower);
+        return tower and tower->level > level;
+      }
+    }
+    return build(step.kind, step.place.column, step.place.row) != nullptr;
+  }
+
   auto is_free(cell place) const -> bool
   {
     const auto towers = towers_.all();
@@ -411,9 +489,10 @@ private:
     auto* const added = creep.get();
     connect(added, &Creep::died, this, [this, added] { kill(added); });
 
-    const QPointer self = this;
+    const QPointer self  = this;
+    const int      round = round_;
     creeps_.add(std::move(creep));
-    if(self)
+    if(self and round == round_)
     {
       change(spawned, spawned + 1);
     }
@@ -424,8 +503,9 @@ private:
   {
     const QPointer self   = this;
     const int      bounty = creep->spec.bounty;
+    const int      round  = round_;
     creeps_.remove(creep);
-    if(self and playing())
+    if(self and round == round_ and playing())
     {
       change(killed, killed + 1, kills, kills + 1, gold, gold + bounty);
     }
@@ -433,9 +513,10 @@ private:
 
   void leak(Creep* creep)
   {
-    const QPointer self = this;
+    const QPointer self  = this;
+    const int      round = round_;
     creeps_.remove(creep);
-    if(self and playing())
+    if(self and round == round_ and playing())
     {
       change(leaked, leaked + 1, lives, lives - 1);
     }
@@ -447,6 +528,7 @@ private:
   mutable Offer      frost_{*this, Tower::Kind::frost};
   mutable Offer      mortar_{*this, Tower::Kind::mortar};
   qt::timer<^^tick>  loop{this};
+  int                round_         = 0;
   int                tick_          = 0;
   int                resumed_speed_ = 1;
   bool               ranges_wanted_ = false;

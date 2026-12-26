@@ -41,7 +41,11 @@ EXAMPLES = {
     "outpost": (
         "Reflex.Outpost",
         (
-            "views 3, wave 1 lives 17 progress 1 empty true, "
+            "deleted when cleared true, by a tower true, by its timer true, "
+            "sold on a kill 3 left 0, a mortar ended wave 1, target held true let go true, "
+            "paid 5, killed 2 at the gate leaked 1 board 0, over by a hit gold 100, "
+            "lost by the last creep true, over twice 0 alive 0, deleted when over true, views 3, "
+            "wave 1 lives 17 progress 1 empty true, "
             "emptied 3 seen x 729 y 159 column 729 row 159 slowed 6 health 1 added 3 removed 3 miscounted 0, "
             "restarted progress 0, "
             "spawn alive 1 remaining 1 cleared 1 score 0 rating 0 summary 0, health 0.75, "
@@ -67,9 +71,14 @@ EXAMPLES = {
             "false false false, false false true, true false true told 4, "
             "end false true false false late true, broken true games 0 player player, "
             "best 4/90 4/5 3/7 2/60 2/10 told 6 named true, too low 6 problem false, "
-            "unnamed player, ticking false true false true restarts 3 speed 2, "
-            "speed 9 is 4 every 10, speed -1 is 0 every 0, speed 1 is 1 every 40, "
-            "over 3 ticking false, read back true kept true"
+            "unnamed player, renewed true true true aimed true kind 1 paused true, speed kept 2, "
+            "ticking true then false, "
+            "wave 1 leaked 0 told alive 6 remaining 4 cleared 7 progress 4 score 3 rating 3 canAfford 3 summary 5 canBuildHere 5 playing 2 canStart 2 over 2 rangesShown 2, "
+            "wave 10 won, "
+            "gold gold 340 lives 20 grunts 51 runners 50 brutes 23 towers 8 6 0 told rating 144 summary 164 cleared 258 gold 144, "
+            "ticking false true false true restarts 3 speed 2, speed 9 is 4 every 10, "
+            "speed -1 is 0 every 0, speed 1 is 1 every 40, over 3 ticking false, "
+            "read back true kept true"
         ),
     ),
 }
