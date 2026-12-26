@@ -6,7 +6,9 @@
 `--check` loads the headless `Check.qml` rather than the window `Main.qml`, drives
 every published shape from QML and quits. Each example must exit 0, print its one
 summary line on stdout, and print nothing on stderr: a QML resolution failure
-leaves the exit code at 0, so an empty stderr is the assertion that matters. `qmllint` then reads the `.qmltypes`
+leaves the exit code at 0, so an empty stderr is the assertion that matters. A Qt
+built with journald support writes to the journal when stderr is a pipe, so
+`QT_FORCE_STDERR_LOGGING` makes it write there. `qmllint` then reads the `.qmltypes`
 `qmltyperegistrar` generated from the reflex metatypes document and checks every
 name the QML uses against it, which is what proves the metadata rather than the
 plumbing. `QMLLINT` in the environment overrides the Qt 6 path it defaults to,
@@ -36,6 +38,15 @@ EXAMPLES = {
         "Reflex.Clock",
         "span [-5, 10] width 15 shade 2 ticks 10 observed 11 note reflex clock",
     ),
+    "outpost": (
+        "Reflex.Outpost",
+        (
+            "kept 20, views 0, add 0 of 1, count 1, row 1 y 1000, add 1 of 2, count 2, "
+            "row 2 y 2000, add 2 of 3, count 3, row 1 x 1500, row 1 y 500, "
+            "remove 1 health 20 left 2, count 2, remove 1 health 30 left 1, count 1, "
+            "remove 0 health 10 left 0, count 0, views 0"
+        ),
+    ),
 }
 
 
@@ -46,7 +57,12 @@ def run_example(build, name, expected):
         capture_output=True,
         text=True,
         timeout=60,
-        env=os.environ | {"QT_QPA_PLATFORM": "offscreen", "LC_ALL": "C.UTF-8"},
+        env=os.environ
+        | {
+            "QT_QPA_PLATFORM": "offscreen",
+            "QT_FORCE_STDERR_LOGGING": "1",
+            "LC_ALL": "C.UTF-8",
+        },
     )
     problems = []
     if result.returncode != 0:
@@ -93,8 +109,13 @@ def main():
     with tempfile.TemporaryDirectory() as raw:
         staging = pathlib.Path(raw)
         for name, (uri, expected) in EXAMPLES.items():
-            problems = run_example(args.build, name, expected)
-            problems += run_qmllint(args.build, name, uri, staging / name)
+            problems = []
+            try:
+                problems += run_example(args.build, name, expected)
+                problems += run_qmllint(args.build, name, uri, staging / name)
+            except subprocess.TimeoutExpired as expired:
+                program = pathlib.Path(expired.cmd[0]).name
+                problems.append(f"{program} did not end within {expired.timeout} s")
             failed = failed or bool(problems)
             print(f"=== {name} ===")
             print("\n".join(problems) if problems else "clean")

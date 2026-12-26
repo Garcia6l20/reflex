@@ -103,3 +103,14 @@ else:
                 """Run the QML clock example"""
                 subprocess.run([str(clock_app.output_nodes[0].path)], check=True)
 
+            outpost_app = qml_example(
+                "outpost",
+                "Reflex.Outpost",
+                sources=["main.cpp"],
+                qml_files=["Main.qml", "Check.qml"],
+            )
+
+            @qt_example.command()
+            def outpost():
+                """Run the tower defense example"""
+                subprocess.run([str(outpost_app.output_nodes[0].path)], check=True)
