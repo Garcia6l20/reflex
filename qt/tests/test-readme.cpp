@@ -1358,3 +1358,23 @@ TEST_CASE("README: include_roots shortens inputFile to an angled include")
             .inputFile
         == "qt/tests/test-readme.cpp");
 }
+
+namespace whole_value
+{
+struct [[= qt::qml{.name = "offset"}, = qt::classinfo{"QML.Creatable", "true"},
+         = qt::classinfo{"QML.CreationMethod", "structured"}]] offset : qt::gadget<offset>
+{
+  [[= qt::prop{}]] int dx = 0;
+  [[= qt::prop{}]] int dy = 0;
+};
+}
+
+TEST_CASE("README: a value type QML writes as a whole")
+{
+  const QMetaObject& mo   = whole_value::offset::staticMetaObject;
+  const auto         info = [&mo](char const* key)
+  { return std::string_view{mo.classInfo(mo.indexOfClassInfo(key)).value()}; };
+  CHECK(info("QML.Element") == "offset");
+  CHECK(info("QML.Creatable") == "true");
+  CHECK(info("QML.CreationMethod") == "structured");
+}

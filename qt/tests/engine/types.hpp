@@ -16,7 +16,8 @@ namespace qt = reflex::qt;
 namespace engine_test
 {
 /** @brief a QML value type published without a base, by `make_gadget` below */
-struct [[= qt::qml{.name = "vec2"}]] vec2
+struct [[= qt::qml{.name = "vec2"}, = qt::classinfo{"QML.Creatable", "true"},
+         = qt::classinfo{"QML.CreationMethod", "structured"}]] vec2
 {
   [[= qt::prop{}]] int dx = 0;
   [[= qt::prop{}]] int dy = 0;
@@ -39,7 +40,8 @@ struct [[= qt::publish]] [[= qt::qml{.name = "extent"}]] extent
 };
 
 /** @brief a QML value type extending another */
-struct [[= qt::qml{.name = "crate"}]] crate : qt::gadget<crate, extent>
+struct [[= qt::qml{.name = "crate"}, = qt::classinfo{"QML.Creatable", "true"},
+         = qt::classinfo{"QML.CreationMethod", "structured"}]] crate : qt::gadget<crate, extent>
 {
   [[= qt::prop{}]] int depth = 0;
 };

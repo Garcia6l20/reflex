@@ -1277,6 +1277,20 @@ struct [[= qt::qml{.name = "span"}]] span : qt::gadget<span> { };
 | `.added_in = {2, 3}` | `QML_ADDED_IN_VERSION(2, 3)` | `QML.AddedInVersion` = `515` |
 | `.removed_in = {3, 0}` | `QML_REMOVED_IN_VERSION(3, 0)` | `QML.RemovedInVersion` = `768` |
 
+QML writes a member of a value type, `probe.offset.dx = 5`. To write the whole value as
+`probe.offset = { dx: 5, dy: 6 }`, or to pass one to an invocable, the gadget carries the two class
+infos of `QML_STRUCTURED_VALUE`. Without them the engine answers `Cannot assign QJSValue to ...` when
+the line runs, and `qmllint` says nothing:
+
+```cpp
+struct [[= qt::qml{.name = "offset"}, = qt::classinfo{"QML.Creatable", "true"},
+         = qt::classinfo{"QML.CreationMethod", "structured"}]] offset : qt::gadget<offset>
+{
+  [[= qt::prop{}]] int dx = 0;
+  [[= qt::prop{}]] int dy = 0;
+};
+```
+
 A version is one integer, `major * 256 + minor`. `qt::classinfo` reaches the same table,
 so a `QML_*` macro Qt adds later can be spelled the day it appears:
 
@@ -1545,8 +1559,9 @@ type as `methodSignature()` answers it.
 - **`Q_NAMESPACE` and `Q_REVISION`.**
 - **`Q_INTERFACES` and `Q_PLUGIN_METADATA`.** `qobject_cast` to an interface answers null,
   and a plugin needs moc.
-- **Constructors.** `QMetaObject::newInstance` finds none, so `QML_CONSTRUCTIBLE_VALUE` and
-  `QML_STRUCTURED_VALUE` cannot work. QML creates ordinary types without them.
+- **Constructors.** `QMetaObject::newInstance` finds none, so `QML_CONSTRUCTIBLE_VALUE` cannot work.
+  QML creates ordinary types without them. `QML_STRUCTURED_VALUE` needs none, see
+  [value types](#qml-types).
 - **`QML_ATTACHED`, `QML_EXTENDED`, `QML_FOREIGN`, `QML_INTERFACE` and
   `QML_SEQUENTIAL_CONTAINER`.** Their class infos can be written with `qt::classinfo`,
   which is enough for the `.qmltypes` and not for the engine.

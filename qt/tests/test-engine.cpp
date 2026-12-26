@@ -14,6 +14,8 @@
 
 #include <memory>
 #include <string>
+#include <tuple>
+#include <utility>
 
 /** @file
  *
@@ -184,6 +186,45 @@ TEST_CASE("the engine reads adopted gadgets as QML value types")
   CHECK(root->property("boxVolume").toInt() == 8 * 8 * 9 + 8);
   CHECK(root->property("coverSum").toInt() == 5 * 5 + 5 + 6);
   CHECK(root->property("trunkSum").toInt() == 7 * 7 + 8 * 10 + 9);
+}
+
+TEST_CASE("QML writes a value type as a whole when its class infos allow it")
+{
+  application();
+
+  const auto errors_of = [](char const* line)
+  {
+    static QStringList warnings;
+    warnings.clear();
+    const auto previous = qInstallMessageHandler(
+        [](QtMsgType, QMessageLogContext const&, QString const& text) { warnings.push_back(text); });
+    QQmlEngine    engine;
+    QQmlComponent component(&engine);
+    component.setData("import QtQml\nimport Reflex.EngineTest\n"
+                      "Probe { property int told: 0; property var read\n"
+                      "onOffsetChanged: ++told\n"
+                      "Component.onCompleted: { "
+                          + QByteArray{line} + " } }",
+                      QUrl{QStringLiteral("qrc:/whole.qml")});
+    const std::unique_ptr<QObject> root{component.create()};
+    qInstallMessageHandler(previous);
+    REQUIRE(root != nullptr);
+    return std::pair{warnings.join(u'\n').toStdString(),
+                     root->property("read").toString().toStdString()};
+  };
+
+  auto [warnings, read] = errors_of(
+      "offset = { dx: 5, dy: 6 }; read = [offset.dx, offset.dy, told].join(' ')");
+  CHECK(warnings == "");
+  CHECK(read == "5 6 1");
+
+  std::tie(warnings, read) = errors_of(
+      "box = { width: 2, depth: 9 }; read = [box.width, box.depth].join(' ')");
+  CHECK(warnings == "");
+  CHECK(read == "2 9");
+
+  std::tie(warnings, read) = errors_of("size = { width: 2 }");
+  CHECK(warnings.contains("Cannot assign QJSValue to engine_test::extent"));
 }
 
 TEST_CASE("the engine drives a class template through a named subclass")
