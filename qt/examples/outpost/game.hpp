@@ -1,6 +1,7 @@
 #pragma once
 
 #include <outpost/creep.hpp>
+#include <outpost/scores.hpp>
 #include <outpost/shell.hpp>
 #include <outpost/tower.hpp>
 
@@ -13,6 +14,7 @@
 #include <format>
 #include <iterator>
 #include <memory>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -44,9 +46,17 @@ public:
     gold
   };
 
+  /** @brief the number of the map on the board, the first is 1 */
+  [[= qt::prop{.write = false}]] int map = 1;
+
+  /** @brief how many maps @ref openMap opens, which @ref scores tells or else @ref allow */
+  [[= qt::prop{.write = false}]] int mapsOpen = 1;
+
+  [[= qt::prop{}]] Scores* scores = nullptr;
+
   [[= qt::prop{.write = false}]] Phase phase = Phase::building;
-  [[= qt::prop{.write = false}]] int   gold  = 100;
-  [[= qt::prop{.write = false}]] int   lives = 20;
+  [[= qt::prop{.write = false}]] int   gold  = outpost::maps.front().gold;
+  [[= qt::prop{.write = false}]] int   lives = outpost::maps.front().lives;
   [[= qt::prop{.write = false}]] int   wave  = 0;
 
   /** @brief the creeps of the current wave that entered, were killed and got through */
@@ -69,10 +79,25 @@ public:
   /** @brief the tower the player looks at, one of @ref towers or null */
   [[= qt::prop{}]] Tower* selected = nullptr;
 
-  [[= qt::prop{}]] const QList<cell> path      = board_path();
-  [[= qt::prop{}]] const int         columns   = board_columns;
-  [[= qt::prop{}]] const int         rows      = board_rows;
-  [[= qt::prop{}]] const int         waveCount = int(waves.size());
+  [[= qt::prop{}]] const int columns = board_columns;
+  [[= qt::prop{}]] const int rows    = board_rows;
+
+  /** @brief every map, open or not */
+  [[= qt::prop{.constant = true}]] QList<map_spec> maps() const
+  {
+    return {outpost::maps.begin(), outpost::maps.end()};
+  }
+
+  /** @brief the roads of the @ref map, which the creeps walk and where no tower stands */
+  [[= qt::prop{}, = qt::depends<^^map>]] QList<road> roads() const
+  {
+    return roads_of(map);
+  }
+
+  [[= qt::prop{}, = qt::depends<^^map>]] int waveCount() const
+  {
+    return int(spec().waves.size());
+  }
 
   [[= qt::prop{}, = qt::depends<^^kind>]] int price() const
   {
@@ -88,7 +113,7 @@ public:
    *
    * A tower built or sold changes the gold, which announces this through @ref canAfford.
    */
-  [[= qt::prop{}, = qt::depends<^^hovered, ^^canAfford, ^^phase>]] bool canBuildHere() const
+  [[= qt::prop{}, = qt::depends<^^hovered, ^^canAfford, ^^phase, ^^map>]] bool canBuildHere() const
   {
     return canAfford() and not over() and is_free(hovered);
   }
@@ -139,14 +164,14 @@ public:
   }
 
   /** @brief the groups of the wave to come, none after the last or when the game is over */
-  [[= qt::prop{}, = qt::depends<^^wave, ^^over>]] QList<creep_group> nextWave() const
+  [[= qt::prop{}, = qt::depends<^^map, ^^wave, ^^over>]] QList<creep_group> nextWave() const
   {
     QList<creep_group> found;
-    if(not over() and wave < int(waves.size()))
+    if(not over() and wave < waveCount())
     {
-      std::ranges::copy_if(waves[wave], std::back_inserter(found), [](creep_group const& group) {
-        return group.count > 0;
-      });
+      std::ranges::copy_if(
+          spec().waves[wave], std::back_inserter(found),
+          [](creep_group const& group) { return group.count > 0; });
     }
     return found;
   }
@@ -294,42 +319,25 @@ public:
    */
   [[= qt::invocable]] void startOver()
   {
-    const QPointer self = this;
-    creeps_.begin_clear();
-    if(self)
-    {
-      towers_.begin_clear();
-    }
-    if(self)
-    {
-      shells_.begin_clear();
-    }
-    if(not self)
-    {
-      return;
-    }
+    renew({});
+  }
 
-    loop.stop();
-    ++round_;
-    tick_ = 0;
-    creeps_.remove_all();
-    towers_.remove_all();
-    shells_.remove_all();
-    change(
-        phase, Phase::building, gold, 100, lives, 20, wave, 0, spawned, 0, killed, 0, leaked, 0,
-        kills, 0, selected, nullptr);
-    if(self)
+  /** @brief Starts a new game on map number @p next, from any state as @ref startOver.
+   *
+   * A map that is not open, or that does not exist, changes nothing.
+   */
+  [[= qt::invocable]] void openMap(int next)
+  {
+    if(next >= 1 and next <= mapsOpen)
     {
-      creeps_.end_clear();
+      renew(next);
     }
-    if(self)
-    {
-      towers_.end_clear();
-    }
-    if(self)
-    {
-      shells_.end_clear();
-    }
+  }
+
+  /** @brief Opens the first @p count maps, for a game without @ref scores. */
+  void allow(int count)
+  {
+    change(mapsOpen, std::clamp(count, 1, int(outpost::maps.size())));
   }
 
   /** @brief Plays @p ticks of the wave, whatever the speed.
@@ -352,10 +360,11 @@ public:
   {
     const QPointer self = this;
     startOver();
-    auto next = build_order.begin();
+    const auto order = build_order_of(map);
+    auto       next  = order.begin();
     while(self and not over())
     {
-      while(next != build_order.end() and buy(*next))
+      while(next != order.end() and buy(*next))
       {
         ++next;
       }
@@ -384,9 +393,68 @@ public:
   }
 
 private:
+  auto spec() const -> map_spec const&
+  {
+    return outpost::maps[map - 1];
+  }
+
+  /** @brief Learns from @ref scores which maps are open. */
+  [[= qt::listener<^^scores>]] void follow()
+  {
+    disconnect(followed_);
+    if(scores != nullptr)
+    {
+      followed_ = connect(scores, &Scores::mapsOpen, this, &Game::allow);
+      allow(scores->mapsOpen);
+    }
+  }
+
+  /** @brief Starts a new game on map number @p next, or on the present one. */
+  void renew(std::optional<int> next)
+  {
+    const QPointer self = this;
+    creeps_.begin_clear();
+    if(self)
+    {
+      towers_.begin_clear();
+    }
+    if(self)
+    {
+      shells_.begin_clear();
+    }
+    if(not self)
+    {
+      return;
+    }
+
+    loop.stop();
+    ++round_;
+    tick_ = 0;
+    creeps_.remove_all();
+    towers_.remove_all();
+    shells_.remove_all();
+    const int to = next.value_or(map);
+    change(
+        map, to, phase, Phase::building, gold, outpost::maps[to - 1].gold, lives,
+        outpost::maps[to - 1].lives, wave, 0, spawned, 0, killed, 0, leaked, 0, kills, 0, selected,
+        nullptr);
+    if(self)
+    {
+      creeps_.end_clear();
+    }
+    if(self)
+    {
+      towers_.end_clear();
+    }
+    if(self)
+    {
+      shells_.end_clear();
+    }
+  }
+
   auto size_of_wave() const -> int
   {
-    return wave == 0 ? 0 : size_of(waves[wave - 1]);
+    return wave == 0 ? 0 : size_of(spec().waves[wave - 1]);
   }
 
   [[= qt::setter<^^selected>]] void select(Tower* tower)
@@ -438,7 +506,7 @@ private:
   {
     if(cleared() and phase == Phase::running and lives > 0)
     {
-      finish(wave == int(waves.size()) ? Phase::won : Phase::building);
+      finish(wave == waveCount() ? Phase::won : Phase::building);
     }
   }
 
@@ -470,11 +538,11 @@ private:
     const QPointer self  = this;
     const int      now   = tick_++;
     const int      round = round_;
-    for(creep_group const& group : waves[wave - 1])
+    for(creep_group const& group : spec().waves[wave - 1])
     {
       if(group.enters(now))
       {
-        spawn(group.creep);
+        spawn(group);
       }
       if(not self or round != round_)
       {
@@ -531,7 +599,8 @@ private:
   {
     const auto towers = towers_.all();
     return on_board(place)
-       and not path.contains(place)
+       and std::ranges::none_of(
+               roads_of(map), [&](road const& one) { return one.cells.contains(place); })
        and not std::ranges::contains(towers, place, [](auto const& tower) { return tower->place; });
   }
 
@@ -549,9 +618,9 @@ private:
     std::unreachable();
   }
 
-  void spawn(creep_spec const& kind)
+  void spawn(creep_group const& group)
   {
-    auto        creep = std::make_unique<Creep>(kind, &creeps_);
+    auto        creep = std::make_unique<Creep>(group.creep, roads_of(map)[group.road], &creeps_);
     auto* const added = creep.get();
     connect(added, &Creep::died, this, [this, added] { kill(added); });
 
@@ -606,17 +675,18 @@ private:
     }
   }
 
-  mutable CreepModel creeps_{this};
-  mutable TowerModel towers_{this};
-  mutable ShellModel shells_{this};
-  mutable Offer      gun_{*this, Tower::Kind::gun};
-  mutable Offer      frost_{*this, Tower::Kind::frost};
-  mutable Offer      mortar_{*this, Tower::Kind::mortar};
-  qt::timer<^^tick>  loop{this};
-  int                round_         = 0;
-  int                tick_          = 0;
-  int                resumed_speed_ = 1;
-  bool               ranges_wanted_ = false;
+  mutable CreepModel      creeps_{this};
+  mutable TowerModel      towers_{this};
+  mutable ShellModel      shells_{this};
+  mutable Offer           gun_{*this, Tower::Kind::gun};
+  mutable Offer           frost_{*this, Tower::Kind::frost};
+  mutable Offer           mortar_{*this, Tower::Kind::mortar};
+  qt::timer<^^tick>       loop{this};
+  int                     round_ = 0;
+  QMetaObject::Connection followed_;
+  int                     tick_          = 0;
+  int                     resumed_speed_ = 1;
+  bool                    ranges_wanted_ = false;
 };
 
 inline Tower::Tower(Game& game, Kind kind, cell place, shot_stats const& shot)
@@ -660,9 +730,9 @@ inline auto Shooter::choose() const -> Creep*
       switch(mode)
       {
         case TargetMode::first:
-          return creep->travelled() > best->travelled();
+          return creep->distance_left() < best->distance_left();
         case TargetMode::last:
-          return creep->travelled() < best->travelled();
+          return creep->distance_left() > best->distance_left();
         case TargetMode::strongest:
           return creep->health > best->health;
       }

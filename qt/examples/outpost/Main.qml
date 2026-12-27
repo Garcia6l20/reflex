@@ -8,14 +8,15 @@ Window {
     id: root
 
     property Game game: Game {
+        scores: Scores
         onOverChanged: {
             if (over)
-                Scores.record(wave, gold)
+                Scores.record(map, wave, gold, phase === Game.Phase.won)
         }
     }
 
     width: 1110
-    height: 700
+    height: 750
     visible: true
     title: "Outpost, " + game.summary
     color: "#181d22"
@@ -38,7 +39,16 @@ Window {
     }
 
     NextWave {
+        id: nextWave
+
         anchors.top: board.bottom
+        width: board.width
+        height: 50
+        game: root.game
+    }
+
+    MapPicker {
+        anchors.top: nextWave.bottom
         anchors.bottom: parent.bottom
         width: board.width
         game: root.game
@@ -82,6 +92,7 @@ Window {
         anchors.left: board.right
         anchors.right: parent.right
         anchors.margins: 12
+        map: root.game.map
     }
 
     Rectangle {
@@ -100,12 +111,22 @@ Window {
             text: root.game.summary + "\nscore " + root.game.score
         }
 
-        PushButton {
+        Row {
             anchors.horizontalCenter: parent.horizontalCenter
             anchors.bottom: parent.bottom
             anchors.bottomMargin: 12
-            text: "new game"
-            onClicked: root.game.startOver()
+            spacing: 6
+
+            PushButton {
+                text: "new game"
+                onClicked: root.game.startOver()
+            }
+
+            PushButton {
+                text: "next map"
+                visible: root.game.phase === Game.Phase.won && root.game.map < root.game.mapsOpen
+                onClicked: root.game.openMap(root.game.map + 1)
+            }
         }
     }
 

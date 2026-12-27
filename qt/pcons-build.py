@@ -113,6 +113,7 @@ else:
                     "Caption.qml",
                     "HighScores.qml",
                     "Hud.qml",
+                    "MapPicker.qml",
                     "NextWave.qml",
                     "PushButton.qml",
                     "Shop.qml",

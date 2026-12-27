@@ -203,6 +203,7 @@ QtObject {
         spend()
         draw()
         keep()
+        explore()
         startOver()
         countWave()
         lookAhead()
@@ -605,24 +606,77 @@ QtObject {
     }
 
     function keep() {
-        note("broken " + (Scores.problem !== "") + " games " + Scores.best.length + " player " + Scores.playerName)
+        note("broken " + (Scores.problem !== "") + " games " + Scores.best[0].best.length + " player " + Scores.playerName)
         note("earlier " + Scores.earlier.map(table => table.rules + ": " + table.best.map(game => game.wave + "/" + game.gold).join(" ")).join("; "))
         let told = 0
         Scores.bestChanged.connect(() => ++told)
         const name = "\"J\u00fcrgen\" \\"
         Scores.playerName = name
         for (const [wave, gold] of [[2, 10], [4, 5], [4, 90], [1, 0], [3, 7], [2, 60]])
-            Scores.record(wave, gold)
+            Scores.record(1, wave, gold, false)
         const games = []
-        for (let row = 0; row < Scores.best.length; ++row)
-            games.push(Scores.best[row].wave + "/" + Scores.best[row].gold)
-        note("best " + games.join(" ") + " told " + told + " named " + (Scores.best[0].player === name))
-        Scores.record(0, 0)
+        for (const game of Scores.best[0].best)
+            games.push(game.wave + "/" + game.gold)
+        note("best " + games.join(" ") + " told " + told + " named " + (Scores.best[0].best[0].player === name))
+        Scores.record(1, 0, 0, false)
         note("too low " + told + " problem " + (Scores.problem !== ""))
         Scores.playerName = ""
         const unnamed = Scores.playerName
         Scores.playerName = "last"
         note("unnamed " + unnamed)
+    }
+
+    property Game mapped: Game {
+        paused: true
+        hovered: ({ column: 9, row: 1 })
+    }
+
+    component RoadView: QtObject {
+        required property road modelData
+
+        readonly property int length: modelData.cells.length
+    }
+
+    property Instantiator roadViews: Instantiator {
+        model: root.mapped.roads
+
+        delegate: RoadView {}
+    }
+
+    readonly property string mapStage: {
+        const lengths = mapped.roads.map(road => road.cells.length)
+        return [mapped.map, "of", mapped.mapsOpen, "roads", ...lengths, "gold", mapped.gold, "waves", mapped.waveCount,
+                "next", mapped.nextWave.length, "free", mapped.canBuildHere].join(" ")
+    }
+
+    property MapPicker picker: MapPicker {
+        game: root.mapped
+    }
+
+    function buttons(): list<PushButton> {
+        return picker.children[0].children.filter(child => child instanceof PushButton)
+    }
+
+    function picked(): string {
+        return buttons().map(button => button.text + (button.checked ? " *" : "")).join(" | ")
+    }
+
+    function explore() {
+        const seen = [mapStage]
+        mapped.openMap(2)
+        seen.push(picked())
+        mapped.scores = Scores
+        mapped.build(Tower.Kind.mortar, 1, 2)
+        mapped.startWave()
+        mapped.advance(30)
+        buttons()[1].clicked()
+        seen.push(mapStage + " shown " + roadViews.count + " " + (roadViews.objectAt(0) as RoadView).length, picked())
+        mapped.scores = null
+        Scores.record(2, 10, 1, true)
+        seen.push("without scores " + mapped.mapsOpen)
+        mapped.scores = Scores
+        seen.push("with them " + mapped.mapsOpen)
+        note("maps " + seen.join("; "))
     }
 
     property var told: ({})

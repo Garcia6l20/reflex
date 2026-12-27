@@ -6,7 +6,9 @@ Main {
 
     required property string file
 
+    property int map: 1
     property int flying: 0
+    property int moved: 0
 
     function endInFlight() {
         game.startOver()
@@ -31,23 +33,58 @@ Main {
         game.startOver()
     }
 
+    /** where the towers of the picture stand on each map: gun, frost, mortar, another gun and the pointer */
+    readonly property var places: [
+        [[2, 2], [5, 2], [8, 2], [7, 0], [5, 5]],
+        [[6, 2], [3, 2], [7, 4], [5, 5], [2, 4]],
+        [[4, 3], [7, 3], [5, 4], [3, 1], [8, 4]]
+    ]
+
+    function tour() {
+        for (let won = 1; won < places.length; ++won)
+            Scores.record(won, 10, 0, true)
+        for (const next of [2, 3, 1, 3, 2, 1]) {
+            const [gun, frost, mortar] = places[game.map - 1]
+            game.selected = game.build(Tower.Kind.mortar, ...mortar)
+            game.build(Tower.Kind.frost, ...frost)
+            game.build(Tower.Kind.gun, ...gun)
+            game.hovered = { column: gun[0], row: gun[1] }
+            game.startWave()
+            while (game.playing && game.shells.count === 0)
+                game.advance(1)
+            flying += game.shells.count > 0 ? 1 : 0
+            game.openMap(next)
+            moved += game.map === next && game.creeps.count === 0 && game.selected === null ? 1 : 0
+        }
+    }
+
     function pose() {
         game.paused = true
         playAll()
-        game.build(Tower.Kind.gun, 2, 2)
-        game.build(Tower.Kind.frost, 5, 2)
-        const mortar = game.build(Tower.Kind.mortar, 8, 2)
+        const played = flying
+        flying = 0
+        tour()
+        if (played === 0 || flying !== 6 || moved !== 6) {
+            console.error("the tour of the maps does not hold any more")
+            Qt.exit(1)
+            return
+        }
+        game.openMap(map)
+        const [first, second, third, last, pointer] = places[map - 1]
+        game.build(Tower.Kind.gun, ...first)
+        game.build(Tower.Kind.frost, ...second)
+        const mortar = game.build(Tower.Kind.mortar, ...third)
         for (let wave = 0; wave < 4; ++wave) {
             game.startWave()
             game.advance(1000)
         }
-        game.build(Tower.Kind.gun, 7, 0)
+        game.build(Tower.Kind.gun, ...last)
         game.startWave()
         game.advance(70)
         game.kind = Tower.Kind.mortar
-        game.hovered = { column: 5, row: 5 }
+        game.hovered = { column: pointer[0], row: pointer[1] }
         game.selected = mortar
-        if (flying === 0 || game.towers.count !== 4 || !game.playing || game.selected === null) {
+        if (game.map !== map || game.towers.count !== 4 || !game.playing || game.selected === null) {
             console.error("the pose of the picture does not hold any more")
             Qt.exit(1)
             return

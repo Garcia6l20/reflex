@@ -192,12 +192,12 @@ inline auto stress_old() -> std::string
   game->set(game->speed, 0);
   game->wave = int(
       std::ranges::find_if(
-          waves,
+          maps.front().waves,
           [](wave_spec const& wave) {
             return std::ranges::count_if(wave, [](auto const& group) { return group.enters(0); })
                  > 1;
           })
-      - waves.begin());
+      - maps.front().waves.begin());
   bool first = true;
   QObject::connect(game, &Game::spawned, game, [&] {
     if(game->spawned == 1 and std::exchange(first, false))
@@ -251,10 +251,10 @@ inline auto stress_old() -> std::string
     });
     silent(landing == 0 ? "old creep" : "beside an old creep", [&](Game* game) {
       fresh(game);
-      game->creeps()->add(std::make_unique<Creep>(grunt, game->creeps()));
+      game->creeps()->add(std::make_unique<Creep>(grunt, roads_of(1).front(), game->creeps()));
       (void)game->creeps()->at(1)->walk();
       QObject::connect(game->creeps()->at(1 - landing), &Creep::x, game, [&, game](int x) {
-        if(x == board_path().back().column * cell_units)
+        if(x == roads_of(1).front().cells.back().column * cell_units)
         {
           renew(game);
         }
@@ -346,7 +346,7 @@ inline auto stress_end() -> std::string
   const auto  play = [&](ending end, auto signal, auto const& act) {
     Game game;
     game.set(game.speed, 0);
-    game.wave  = end == ending::won ? int(waves.size()) - 1 : 0;
+    game.wave  = end == ending::won ? int(maps.front().waves.size()) - 1 : 0;
     game.lives = end == ending::lost ? 1 : 20;
     QObject::connect(&game, &Game::phase, [&](Game::Phase phase) {
       said += std::format(" {}", reflex::enum_value_name(phase));
@@ -423,7 +423,7 @@ inline auto stress_boss() -> std::string
   int         pulses = 0;
   auto* const creeps = game.creeps();
   QObject::connect(tower, &Frost::pulsed, [&] { ++pulses; });
-  creeps->add(std::make_unique<Creep>(boss, creeps));
+  creeps->add(std::make_unique<Creep>(boss, roads_of(1).front(), creeps));
   auto* const giant = creeps->at(creeps->count - 1);
   game.advance(5);
   giant->slow(10);
@@ -431,7 +431,7 @@ inline auto stress_boss() -> std::string
   std::string said = std::format(
       "boss at {} slowed {} health {} pulses {}", giant->x, giant->slowed(), giant->health, pulses);
 
-  creeps->add(std::make_unique<Creep>(grunt, creeps));
+  creeps->add(std::make_unique<Creep>(grunt, roads_of(1).front(), creeps));
   auto* const small = creeps->at(creeps->count - 1);
   game.advance(1);
   said += std::format(", beside a grunt {} {} pulses {}", giant->slowed(), small->slowed(), pulses);
@@ -455,7 +455,8 @@ inline auto stress_modes() -> std::string
   {
     creeps->add(
         std::make_unique<Creep>(
-            creep_spec{.title = "target", .health = health, .speed = 300}, creeps));
+            creep_spec{.title = "target", .health = health, .speed = 300}, roads_of(1).front(),
+            creeps));
     auto* const added = creeps->at(creeps->count - 1);
     for(int step = 0; step < steps; ++step)
     {
@@ -480,12 +481,264 @@ inline auto stress_modes() -> std::string
   return said;
 }
 
+/** @brief The board changed for another one in the middle of a wave, from slots on every side. */
+inline auto stress_maps() -> std::string
+{
+  const auto armed = [] {
+    auto* const game = new Game;
+    game->set(game->speed, 0);
+    game->allow(3);
+    (void)game->build(Tower::Kind::frost, 2, 2);
+    (void)game->build(Tower::Kind::mortar, 1, 2);
+    return QPointer{game};
+  };
+  const auto fresh = [](Game const* game, int map) {
+    return game->map
+        == map
+       and game->phase
+        == Game::Phase::building
+       and game->wave
+        == 0
+       and game->gold
+        == maps[map - 1].gold
+       and game->lives
+        == maps[map - 1].lives
+       and game->roads()
+        == roads_of(map)
+       and game->empty()
+       and game->towers()->count
+        == 0
+       and game->shells()->count
+        == 0;
+  };
+  using action       = std::function<void()>;
+  using hook         = std::function<void(Game*, action const&)>;
+  const hook hooks[] = {
+      [](Game* game, action const& act) { QObject::connect(game, &Game::phase, game, act); },
+      [](Game* game, action const& act) {
+        QObject::connect(game, &Game::propertyChanged<"cleared">, game, act);
+      },
+      [](Game* game, action const& act) {
+        game->sell(game->towers()->at(1));
+        QObject::connect(game, &Game::lives, game, act);
+      },
+      [](Game* game, action const& act) { QObject::connect(game, &Game::spawned, game, act); },
+      [](Game* game, action const& act) {
+        QObject::connect(game->shells(), &QAbstractItemModel::rowsInserted, game, act);
+      },
+      [](Game* game, action const& act) {
+        QObject::connect(game->shells(), &QAbstractItemModel::rowsRemoved, game, act);
+      },
+      [](Game* game, action const& act) {
+        QObject::connect(game->shells(), &QAbstractItemModel::modelAboutToBeReset, game, act);
+      },
+      [](Game* game, action const& act) {
+        QObject::connect(game->creeps(), &QAbstractItemModel::rowsRemoved, game, act);
+      },
+  };
+
+  int opened = 0;
+  int walked = 0;
+  for(hook const& attach : hooks)
+  {
+    auto game  = armed();
+    bool acted = false;
+    attach(game, [&, game] {
+      if(not std::exchange(acted, true))
+      {
+        game->openMap(2);
+      }
+    });
+    game->startWave();
+    for(int tick = 0; tick < 1000 and not acted; ++tick)
+    {
+      game->advance(1);
+    }
+    opened += acted and fresh(game, 2);
+    game->startWave();
+    game->advance(30);
+    walked += std::ranges::all_of(game->creeps()->all(), [&](auto const& creep) {
+      const cell on{creep->x / cell_units, creep->y / cell_units};
+      return std::ranges::any_of(
+          roads_of(2), [&](road const& one) { return one.cells.contains(on); });
+    });
+    delete game;
+  }
+  std::string said = std::format("map opened inside {} walked {}", opened, walked);
+
+  for(const bool about : {false, true})
+  {
+    auto game = armed();
+    if(about)
+    {
+      QObject::connect(
+          game->creeps(), &QAbstractItemModel::modelAboutToBeReset, game,
+          [game, once = false]() mutable {
+            if(not std::exchange(once, true))
+            {
+              game->openMap(3);
+            }
+          });
+    }
+    else
+    {
+      QObject::connect(game, &Game::map, game, [game](int map) {
+        if(map == 2)
+        {
+          game->openMap(3);
+        }
+      });
+    }
+    game->startWave();
+    game->advance(30);
+    game->openMap(2);
+    said += std::format(", another {} {}", game->map, fresh(game, game->map));
+    delete game;
+  }
+
+  auto        ordered = armed();
+  std::string order;
+  bool        together = false;
+  const auto  tell     = [&](char const* name) { return [&order, name] { order += name; }; };
+  ordered->startWave();
+  ordered->advance(30);
+  (void)ordered->build(Tower::Kind::gun, 3, 2);
+  ordered->lives = 7;
+  QObject::connect(ordered, &Game::map, ordered, tell(" map"));
+  QObject::connect(ordered, &Game::phase, ordered, tell(" phase"));
+  QObject::connect(ordered, &Game::gold, ordered, tell(" gold"));
+  QObject::connect(ordered, &Game::lives, ordered, tell(" lives"));
+  QObject::connect(ordered, &Game::map, ordered, [&] {
+    together = ordered->phase
+            == Game::Phase::building
+           and ordered->gold
+            == maps[1].gold
+           and ordered->lives
+            == maps[1].lives;
+  });
+  ordered->openMap(2);
+  said += std::format(", told{} together {}", order, together);
+  delete ordered;
+
+  auto again = armed();
+  QObject::connect(
+      again->creeps(), &QAbstractItemModel::modelAboutToBeReset, again,
+      [again, once = false]() mutable {
+        if(not std::exchange(once, true))
+        {
+          again->openMap(3);
+        }
+      });
+  again->startOver();
+  said += std::format(", over then opened {} {}", again->map, fresh(again, again->map));
+  delete again;
+
+  Game quiet;
+  quiet.allow(2);
+  quiet.gold = maps[1].gold;
+  int roads  = 0;
+  int coming = 0;
+  int count  = 0;
+  int here   = 0;
+  QObject::connect(&quiet, &Game::propertyChanged<"roads">, [&] { ++roads; });
+  QObject::connect(&quiet, &Game::propertyChanged<"nextWave">, [&] { ++coming; });
+  QObject::connect(&quiet, &Game::propertyChanged<"waveCount">, [&] { ++count; });
+  QObject::connect(&quiet, &Game::propertyChanged<"canBuildHere">, [&] { ++here; });
+  quiet.openMap(2);
+  said += std::format(", before a wave told {} {} {} {}", roads, coming, count, here);
+
+  Game locked;
+  locked.set(locked.speed, 0);
+  (void)locked.build(Tower::Kind::gun, 2, 2);
+  int told = 0;
+  QObject::connect(&locked, &Game::map, [&] { ++told; });
+  for(const int map : {2, 0, -1, 4})
+  {
+    locked.openMap(map);
+  }
+  said += std::format(", locked {} towers {} told {}", locked.map, locked.towers()->count, told);
+  locked.allow(9);
+  locked.openMap(4);
+  said += std::format(", open {} on {}", locked.mapsOpen, locked.map);
+  locked.openMap(3);
+  locked.startOver();
+  said += std::format(", again on {}", locked.map);
+  return said;
+}
+
+/** @brief How many creeps enter by each road of the second map, and the one a tower picks.
+ *
+ * The first creep is the one with the least to walk, and not the one that walked most.
+ */
+inline auto stress_roads() -> std::string
+{
+  Game game;
+  game.set(game.speed, 0);
+  game.allow(2);
+  game.openMap(2);
+  int         entered[2] = {};
+  int         both       = 0;
+  auto* const creeps     = game.creeps();
+  QObject::connect(creeps, &QAbstractItemModel::rowsInserted, [&] {
+    auto* const creep = creeps->at(creeps->count - 1);
+    ++entered[creep->y == roads_of(2)[0].cells.front().row * cell_units ? 0 : 1];
+  });
+  while(not game.over())
+  {
+    game.startWave();
+    const int before[2] = {entered[0], entered[1]};
+    while(game.playing())
+    {
+      game.advance(1);
+      for(auto const& creep : creeps->all())
+      {
+        creep->hit(100000);
+      }
+    }
+    both += entered[0] > before[0] and entered[1] > before[1];
+  }
+  std::string said = std::format("roads {} {} both in {}", entered[0], entered[1], both);
+
+  game.startOver();
+  said += std::format(
+      ", on the roads {} {}", game.build(Tower::Kind::gun, 2, 1) == nullptr,
+      game.build(Tower::Kind::gun, 2, 6) == nullptr);
+  auto* const tower = game.build(Tower::Kind::gun, 1, 4);
+  game.upgrade(tower);
+  game.upgrade(tower);
+  game.startWave();
+  game.advance(1);
+  for(int row = 0; row < 2; ++row)
+  {
+    const creep_spec kind{.title = "target", .health = 500, .speed = row == 0 ? 900 : 1200};
+    creeps->add(std::make_unique<Creep>(kind, roads_of(2)[row], creeps));
+    (void)creeps->at(creeps->count - 1)->walk();
+  }
+  auto* const upper = creeps->at(creeps->count - 2);
+  auto* const lower = creeps->at(creeps->count - 1);
+  for(int row = creeps->count - 3; row >= 0; --row)
+  {
+    creeps->at(row)->hit(100000);
+  }
+  auto* const gun = qobject_cast<Gun*>(tower);
+  for(const auto mode : {Shooter::TargetMode::first, Shooter::TargetMode::last})
+  {
+    gun->set(gun->mode, mode);
+    gun->act();
+    said += std::format(
+        ", {} {}", reflex::enum_value_name(mode),
+        gun->target == upper   ? "upper"
+        : gun->target == lower ? "lower"
+                               : "none");
+  }
+  return said;
+}
+
 /** @brief The lives that one creep of each kind takes from a game that has 11 left. */
 inline auto stress_toll() -> std::string
 {
   int         told = 0;
   std::string said = "lives left";
-  const int   gate = int(board_path().size() - 1) * cell_units;
   for(creep_spec const& kind : {grunt, runner, brute, armoured, boss})
   {
     for(const int lives : {11, 1})
@@ -496,10 +749,10 @@ inline auto stress_toll() -> std::string
       game.startWave();
       game.advance(1);
       auto* const creeps = game.creeps();
-      creeps->add(std::make_unique<Creep>(kind, creeps));
+      creeps->add(std::make_unique<Creep>(kind, roads_of(1).front(), creeps));
       auto* const added = creeps->at(1);
       QObject::connect(&game, &Game::propertyChanged<"playing">, [&told] { ++told; });
-      while(added->travelled() < gate - kind.speed)
+      while(added->distance_left() > kind.speed)
       {
         (void)added->walk();
       }
@@ -617,7 +870,7 @@ inline auto stress() -> std::string
   auto* const late  = game->creeps()->at(1);
   QObject::connect(twice, &Creep::health, twice, [twice] { twice->hit(1000); });
   QObject::connect(late, &Creep::x, late, [late](int x) {
-    if(x == board_path().back().column * cell_units)
+    if(x == roads_of(1).front().cells.back().column * cell_units)
     {
       late->hit(1000);
     }
@@ -632,7 +885,7 @@ inline auto stress() -> std::string
 
   game = new Game;
   game->set(game->speed, 0);
-  game->lives = size_of(waves[0]);
+  game->lives = size_of(maps.front().waves[0]);
   game->startWave();
   game->advance(1);
   auto* const renewing = game->creeps()->at(0);
@@ -640,7 +893,7 @@ inline auto stress() -> std::string
   renewing->hit(1000);
   said += std::format(", over by a hit gold {}", game->gold);
 
-  game->lives = size_of(waves[0]);
+  game->lives = size_of(maps.front().waves[0]);
   game->startWave();
   game->advance(1000);
   said += std::format(", lost by the last creep {}", game->phase == Game::Phase::lost);
@@ -650,8 +903,7 @@ inline auto stress() -> std::string
   game->set(game->speed, 0);
   game->lives = 1;
   game->startWave();
-  const int gate = int(board_path().size() - 1) * cell_units;
-  while(game->creeps()->count == 0 or game->creeps()->at(0)->travelled() < gate - grunt.speed)
+  while(game->creeps()->count == 0 or game->creeps()->at(0)->distance_left() > grunt.speed)
   {
     game->advance(1);
   }
@@ -700,7 +952,11 @@ inline auto stress() -> std::string
         + ", "
         + stress_toll()
         + ", "
-        + stress_modes();
+        + stress_modes()
+        + ", "
+        + stress_maps()
+        + ", "
+        + stress_roads();
   return said;
 }
 } // namespace outpost

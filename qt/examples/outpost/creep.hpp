@@ -20,10 +20,11 @@ namespace outpost
 class[[= qt::qml{.uncreatable = "the game makes the creeps"}]] Creep : public qt::object<Creep>
 {
 public:
-  Creep(creep_spec const& kind, QObject* parent) : object(parent), spec{kind}, health{kind.health}
+  Creep(creep_spec const& kind, road const& way, QObject* parent)
+      : object(parent), spec{kind}, health{kind.health}, path_{way.cells}
   {
-    x = board_path().front().column * cell_units;
-    y = board_path().front().row * cell_units;
+    x = path_.front().column * cell_units;
+    y = path_.front().row * cell_units;
   }
 
   [[= qt::prop{}]] const creep_spec spec;
@@ -55,10 +56,10 @@ public:
     return slowTicks > 0;
   }
 
-  /** @brief how far along the path the creep is */
-  auto travelled() const -> int
+  /** @brief how much of its road the creep has still to walk */
+  auto distance_left() const -> int
   {
-    return travelled_;
+    return length() - travelled_;
   }
 
   /** @brief whether the creep is at most @p distance away from a point */
@@ -109,15 +110,14 @@ public:
    */
   bool walk()
   {
-    auto const& path = board_path();
-    const int   end  = int(path.size() - 1) * cell_units;
+    const int end = length();
 
     travelled_ = std::min(end, travelled_ + pace());
 
     const bool  arrived = travelled_ == end;
     const int   within  = travelled_ % cell_units;
-    cell const& from    = path[travelled_ / cell_units];
-    cell const& to      = path[std::min(travelled_ / cell_units + 1, int(path.size()) - 1)];
+    cell const& from    = path_[travelled_ / cell_units];
+    cell const& to      = path_[std::min(travelled_ / cell_units + 1, int(path_.size()) - 1)];
 
     const int to_x = from.column * cell_units + (to.column - from.column) * within;
     const int to_y = from.row * cell_units + (to.row - from.row) * within;
@@ -126,6 +126,11 @@ public:
   }
 
 private:
+  auto length() const -> int
+  {
+    return int(path_.size() - 1) * cell_units;
+  }
+
   auto pace() const -> int
   {
     if(not slowed())
@@ -135,7 +140,8 @@ private:
     return spec.traits.testFlag(creep_spec::heavy) ? spec.speed * 3 / 4 : spec.speed / 2;
   }
 
-  int travelled_ = 0;
+  const QList<cell> path_;
+  int               travelled_ = 0;
 };
 
 /** @brief the creeps alive, one row each, under the role `creep` */

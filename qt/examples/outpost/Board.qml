@@ -34,16 +34,44 @@ Rectangle {
     }
 
     Repeater {
-        model: root.game.path
+        model: root.game.roads
 
-        delegate: Rectangle {
-            required property cell modelData
+        delegate: Repeater {
+            required property road modelData
 
-            x: modelData.column * root.cellSize
-            y: modelData.row * root.cellSize
-            width: root.cellSize
-            height: root.cellSize
-            color: "#8a7a5c"
+            model: modelData.cells
+
+            delegate: Rectangle {
+                required property cell modelData
+
+                x: modelData.column * root.cellSize
+                y: modelData.row * root.cellSize
+                width: root.cellSize
+                height: root.cellSize
+                color: "#8a7a5c"
+            }
+        }
+    }
+
+    Repeater {
+        model: root.game.roads
+
+        delegate: Shape {
+            id: way
+
+            required property road modelData
+
+            ShapePath {
+                strokeColor: "#a5956f"
+                strokeWidth: 4
+                fillColor: "transparent"
+                joinStyle: ShapePath.RoundJoin
+
+                PathPolyline {
+                    path: way.modelData.cells.map(place => Qt.point((place.column + 0.5) * root.cellSize,
+                                                                    (place.row + 0.5) * root.cellSize))
+                }
+            }
         }
     }
 

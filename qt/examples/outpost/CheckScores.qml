@@ -19,6 +19,11 @@ QtObject {
             button.clicked()
             seen.push(texts() + " [" + button.text + "]")
         }
+        button.clicked()
+        scores.map = 2
+        seen.push("map 2 " + texts() + " " + button.visible)
+        scores.map = 1
+        seen.push(texts() + " [" + button.text + "]")
         summary = seen.join("; ")
     }
 }

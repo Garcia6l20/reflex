@@ -1,5 +1,7 @@
 #pragma once
 
+#include <outpost/values.hpp>
+
 #include <reflex/qt/qml.hpp>
 #include <reflex/serde/json.hpp>
 
@@ -67,7 +69,10 @@ struct[[= qt::publish, = qt::qml{.name = "score"}]] score
   bool operator==(score const&) const = default;
 };
 
-/** @brief the best games on one map under one version of the rules */
+/** @brief the best games on one map under one version of the rules
+ *
+ * In the file, a table of a map says that the map is open, even without a game.
+ */
 struct[[= qt::publish, = qt::qml{.name = "scoreTable"}]] score_table
 {
   [[= qt::prop{}]] int          map   = 0;
@@ -91,11 +96,6 @@ class[[= qt::qml{.singleton = true}]] Scores : public qt::object<Scores>
 public:
   static constexpr int kept = 5;
 
-  /** @brief the version of the balance, since games of two versions do not compare */
-  static constexpr int rules = 5;
-
-  static constexpr int map = 1;
-
   explicit Scores(QObject* parent = nullptr) : object(parent)
   {
     auto       found = read();
@@ -103,14 +103,19 @@ public:
     earlier          = earlier_tables(found.content, old.content.best);
     earlier_problem_ = old.problem;
     m_player = named(found.content.player.isEmpty() ? old.content.player : found.content.player);
-    best     = games_of(found.content, rules);
+    best     = tables_of(found.content);
+    mapsOpen = open_in(found.content, earlier);
     problem  = or_earlier(found.problem);
   }
 
-  /** @brief the best games, the best one first */
-  [[= qt::prop{.write = false}]] QList<score> best;
+  /** @brief the best games on each map in order, the best one first */
+  [[= qt::prop{.write = false}]] QList<score_table> best;
 
-  /** @brief the best games under each version of the earlier rules, the newest first, read once
+  /** @brief how many maps are open: the first one, and each after a map that was won */
+  [[= qt::prop{.write = false}]] int mapsOpen = 1;
+
+  /** @brief the best games on each map under each version of its earlier rules, the newest first,
+   * read once
    *
    * Each has its own ranking, or those of the easiest version would push the others out.
    */
@@ -121,13 +126,24 @@ public:
   /** @brief why the file could not be read or written, empty when it could */
   [[= qt::prop{.write = false}]] QString problem;
 
-  /** @brief Enters a game that ended under the name of the player. */
-  [[= qt::invocable]] void record(int wave, int gold)
+  /** @brief Enters a game that ended on an open map under the name of the player.
+   *
+   * One that was @p won opens the next map.
+   */
+  [[= qt::invocable]] void record(int map, int wave, int gold, bool won)
   {
-    const QPointer self  = this;
-    auto           games = best;
+    if(map < 1 or map > mapsOpen)
+    {
+      return;
+    }
+    const QPointer self   = this;
+    auto           tables = best;
+    auto&          games  = tables[map - 1].best;
     games.push_back({m_player, wave, gold});
-    change(best, ranked(std::move(games)));
+    games = ranked(std::move(games));
+    change(
+        best, tables, mapsOpen,
+        won ? std::max(mapsOpen, std::min(map + 1, int(maps.size()))) : mapsOpen);
     if(self)
     {
       save();
@@ -170,8 +186,8 @@ private:
     return QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + QChar(u'/') + name;
   }
 
-  /** @brief the best games of this map under @p version of the rules, in @p content */
-  static auto games_of(saved const& content, int version) -> QList<score>
+  /** @brief the best games on @p map under @p version of its rules, in @p content */
+  static auto games_of(saved const& content, int map, int version) -> QList<score>
   {
     QList<score> games;
     for(score_table const& one : content.tables)
@@ -184,23 +200,63 @@ private:
     return games;
   }
 
-  /** @brief the tables of the rules before these, @p first the games in the file of version 1 */
+  /** @brief the table of each map under its rules of today, an empty one where there is no game */
+  static auto tables_of(saved const& content) -> QList<score_table>
+  {
+    QList<score_table> found;
+    for(int map = 1; map <= int(maps.size()); ++map)
+    {
+      const int version = maps[map - 1].rules;
+      found.push_back({map, version, games_of(content, map, version)});
+    }
+    return found;
+  }
+
+  /** @brief the tables of the rules before those of today
+   *
+   * @param first the games in the file of the first version, which had one map
+   */
   static auto earlier_tables(saved const& content, QList<score> const& first) -> QList<score_table>
   {
     QList<score_table> found;
-    for(int version = rules - 1; version > 0; --version)
+    for(int map = 1; map <= int(maps.size()); ++map)
     {
-      auto games = games_of(content, version);
-      if(version == 1)
+      for(int version = maps[map - 1].rules - 1; version > 0; --version)
       {
-        games = merged(games, ranked(first));
-      }
-      if(not games.isEmpty())
-      {
-        found.push_back({map, version, games});
+        auto games = games_of(content, map, version);
+        if(map == 1 and version == 1)
+        {
+          games = merged(games, ranked(first));
+        }
+        if(not games.isEmpty())
+        {
+          found.push_back({map, version, games});
+        }
       }
     }
     return found;
+  }
+
+  /** @brief how many maps are open
+   *
+   * The versions before the maps did not tell a win from a loss in the last wave, so a
+   * game that came that far opens the second one.
+   */
+  static auto open_in(saved const& content, QList<score_table> const& earlier) -> int
+  {
+    const auto far = [](score_table const& one) {
+      return one.map == 1 and std::ranges::any_of(one.best, [](score const& game) {
+               return game.wave >= int(maps.front().waves.size());
+             });
+    };
+    int open = std::ranges::any_of(earlier, far) ? 2 : 1;
+    while(open
+          < int(maps.size())
+          and std::ranges::contains(content.tables, open + 1, &score_table::map))
+    {
+      ++open;
+    }
+    return open;
   }
 
   /** @brief @p now, or what is wrong with the file of the earlier rules */
@@ -209,17 +265,18 @@ private:
     return now.isEmpty() ? earlier_problem_ : now;
   }
 
-  /** @brief @p tables with @p games for this map and these rules, the others as they were */
-  static auto with_games(QList<score_table> tables, QList<score> const& games) -> QList<score_table>
+  /** @brief @p tables with those of @p played on the first @p open maps, the others as they were */
+  static auto with_games(QList<score_table> tables, QList<score_table> const& played, int open)
+      -> QList<score_table>
   {
-    tables.removeIf(is_current);
-    tables.push_back({map, rules, games});
+    for(score_table const& one : played.first(open))
+    {
+      tables.removeIf([&](score_table const& other) {
+        return other.map == one.map and other.rules == one.rules;
+      });
+      tables.push_back(one);
+    }
     return tables;
-  }
-
-  static auto is_current(score_table const& one) -> bool
-  {
-    return one.map == map and one.rules == rules;
   }
 
   template <typename Content> static auto parsed(QFile& source) -> Content
@@ -340,15 +397,27 @@ private:
                        : QStringLiteral("%1 cannot be written").arg(QFileInfo{file()}.path()));
       return;
     }
-    auto found = read();
-    auto games = merged(best, games_of(found.content, rules));
+    auto      found  = read();
+    const int open   = std::max(mapsOpen, open_in(found.content, earlier));
+    auto      tables = tables_of(found.content);
+    for(score_table& one : tables)
+    {
+      one.best = merged(one.best, best[one.map - 1].best);
+    }
     if(may_write_)
     {
-      const auto error = write({m_player, with_games(std::move(found.content.tables), games)});
-      found.problem    = error.isEmpty() ? found.problem : error;
+      const auto error =
+          write({name_to_keep(), with_games(std::move(found.content.tables), tables, open)});
+      found.problem = error.isEmpty() ? found.problem : error;
     }
     lock.unlock();
-    change(problem, or_earlier(found.problem), best, games);
+    change(problem, or_earlier(found.problem), best, tables, mapsOpen, open);
+  }
+
+  /** @brief the name of the player, or none while the file that may know it cannot be read */
+  auto name_to_keep() const -> QString
+  {
+    return earlier_problem_.isEmpty() or m_player != named({}) ? m_player : QString{};
   }
 
   /** @brief Writes the file as a whole, and answers what went wrong. */

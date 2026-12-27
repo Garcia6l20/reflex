@@ -42,6 +42,7 @@ public:
     int                 from     = 0;
     bool                shift    = false;
     Shooter::TargetMode mode     = Shooter::TargetMode::first;
+    int                 map      = 1;
   };
 
   /** @brief how a game ended, a better one is greater */
@@ -63,7 +64,7 @@ public:
   static auto play(pattern const& how) -> result
   {
     Game game;
-    game.set(game.speed, 0);
+    open(game, how.map);
     std::size_t built = 0;
     while(not game.over())
     {
@@ -76,12 +77,12 @@ public:
     return ending(game);
   }
 
-  /** @brief Plays every mix of towers in every way to buy upgrades, then the @ref build_order.
+  /** @brief Plays every mix of towers on @p map in every way to buy upgrades, then the build order.
    *
    * @return one line for each mix: its best game, then those of each way, on the best
    *         cells and on the shifted ones
    */
-  static auto report() -> std::string
+  static auto report(int map) -> std::string
   {
     struct way
     {
@@ -122,20 +123,27 @@ public:
       std::string each;
       for(way const& one : ways)
       {
-        const auto plain   = play({kinds, one.upgrades, one.from, false, one.mode});
-        const auto shifted = play({kinds, one.upgrades, one.from, true, one.mode});
+        const auto plain   = play({kinds, one.upgrades, one.from, false, one.mode, map});
+        const auto shifted = play({kinds, one.upgrades, one.from, true, one.mode, map});
         best               = std::max({best, plain, shifted});
         each += std::format("; {}: {}, {}", one.name, plain.text(), shifted.text());
       }
       said += std::format("{}: best {}{}\n", name, best.text(), each);
     }
     Game game;
-    game.set(game.speed, 0);
+    open(game, map);
     game.playThrough();
     return said + "build order: " + ending(game).text();
   }
 
 private:
+  static void open(Game& game, int map)
+  {
+    game.set(game.speed, 0);
+    game.allow(map);
+    game.openMap(map);
+  }
+
   static auto ending(Game const& game) -> result
   {
     return {.won = game.phase == Game::Phase::won, .wave = game.wave, .lives = game.lives};
@@ -209,7 +217,8 @@ private:
       for(int row = 0; row < board_rows; ++row)
       {
         const cell place{column, row};
-        if(not game.path.contains(place)
+        if(walked(game.map, place)
+           == 0
            and not std::ranges::contains(
                towers, place, [](auto const& tower) { return tower->place; }))
         {
@@ -222,15 +231,27 @@ private:
     return found;
   }
 
+  /** @brief how many roads of @p map lead through @p place */
+  static auto walked(int map, cell place) -> int
+  {
+    return int(std::ranges::count_if(
+        roads_of(map), [&](road const& one) { return one.cells.contains(place); }));
+  }
+
   /** @brief how many cells of the path a new tower of @p kind reaches from @p place */
   static auto covered(Game const& game, cell place, Kind kind) -> int
   {
     const int range = range_of(kind);
-    return int(std::ranges::count_if(game.path, [&](cell on) {
-      const int dx = (on.column - place.column) * cell_units;
-      const int dy = (on.row - place.row) * cell_units;
-      return dx * dx + dy * dy <= range * range;
-    }));
+    int       sum   = 0;
+    for(road const& one : roads_of(game.map))
+    {
+      sum += int(std::ranges::count_if(one.cells, [&](cell on) {
+        const int dx = (on.column - place.column) * cell_units;
+        const int dy = (on.row - place.row) * cell_units;
+        return dx * dx + dy * dy <= range * range;
+      }));
+    }
+    return sum;
   }
 
   static auto range_of(Kind kind) -> int

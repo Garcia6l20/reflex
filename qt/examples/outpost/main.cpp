@@ -121,9 +121,12 @@ static bool kept_mixed_scores()
   };
 
   outpost::Scores scores;
-  const bool      read =
-      scores.best.size() == 2 and scores.problem.isEmpty() and scores.earlier == earlier;
-  scores.record(6, 6);
+  const bool      read = scores.best.first().best.size()
+                      == 2
+                     and scores.problem.isEmpty()
+                     and scores.earlier
+                      == earlier;
+  scores.record(1, 6, 6, false);
   QFile file{outpost::Scores::file()};
   return read
      and file.open(QIODevice::ReadOnly)
@@ -132,9 +135,9 @@ static bool kept_mixed_scores()
          R"({"map":2,"rules":5,"best":[{"player":"m","wave":2,"gold":2}]},)"
          R"({"map":1,"rules":6,"best":[{"player":"n","wave":9,"gold":9}]},)"
          R"({"map":1,"rules":2,"best":[{"player":"q","wave":10,"gold":5}]},)"
-         R"({"map":2,"rules":2,"best":[{"player":"s","wave":10,"gold":7}]},)"
          R"({"map":1,"rules":5,"best":[{"player":"p","wave":6,"gold":6},)"
-         R"({"player":"r","wave":5,"gold":4},{"player":"o","wave":4,"gold":4}]}]})";
+         R"({"player":"r","wave":5,"gold":4},{"player":"o","wave":4,"gold":4}]},)"
+         R"({"map":2,"rules":2,"best":[{"player":"s","wave":10,"gold":7}]}]})";
 }
 
 /** @brief what the high scores show of the mixed file, before and after each press of the button */
@@ -160,7 +163,7 @@ static bool told_damaged_earlier_scores()
   }
   outpost::Scores scores;
   const QString   first = scores.problem;
-  scores.record(1, 1);
+  scores.record(1, 1, 1, false);
   return not first.isEmpty() and scores.problem == first;
 }
 
@@ -174,6 +177,69 @@ static bool named_unreadable_earlier_scores()
   }
   const outpost::Scores scores;
   return scores.problem.contains(QStringLiteral("scores.json")) and QDir{}.rmdir(name);
+}
+
+/** @brief how many maps each state of the files opens, and what a record changes */
+static std::string opened_maps()
+{
+  using outpost::Scores;
+  const QString old = Scores::earlier_file();
+  const auto    now = [](QByteArray const& tables) {
+    (void)put(Scores::file(), "{\"player\":\"p\",\"tables\":[" + tables + "]}");
+    return Scores{}.mapsOpen;
+  };
+  (void)QFile::remove(old);
+  (void)QFile::remove(Scores::file());
+  std::string said = std::format("open {}", Scores{}.mapsOpen);
+  for(char const* tables :
+      {R"({"map":1,"rules":3,"best":[{"player":"a","wave":10,"gold":1}]})",
+       R"({"map":1,"rules":3,"best":[{"player":"a","wave":9,"gold":1}]})",
+       R"({"map":1,"rules":5,"best":[{"player":"a","wave":10,"gold":1}]})",
+       R"({"map":2,"rules":1,"best":[]})", R"({"map":2,"rules":9,"best":[]},{"map":3,"rules":1})",
+       R"({"map":3,"rules":1,"best":[]})"})
+  {
+    said += std::format(" {}", now(tables));
+  }
+  (void)QFile::remove(Scores::file());
+  (void)put(old, earlier_scores);
+  said += std::format(" {}", Scores{}.mapsOpen);
+  (void)QFile::remove(old);
+
+  Scores        first;
+  Scores        second;
+  outpost::Game game;
+  game.set(game.scores, &first);
+  first.record(1, 10, 1, false);
+  first.record(2, 10, 1, true);
+  said += std::format(", lost {}", first.mapsOpen);
+  first.record(1, 10, 1, true);
+  said += std::format(
+      " won {} beside {} in the game {}", first.mapsOpen, second.mapsOpen, game.mapsOpen);
+  game.set(game.scores, nullptr);
+  second.record(1, 2, 1, false);
+  said += std::format(" then {} later {}", second.mapsOpen, Scores{}.mapsOpen);
+  first.record(2, 10, 7, true);
+  first.record(3, 10, 8, true);
+  said += std::format(" let go {}", game.mapsOpen);
+  game.set(game.scores, &first);
+  said += std::format(" again {}", game.mapsOpen);
+  const Scores after;
+  said += std::format(
+      " all {} games {} {} {}", after.mapsOpen, after.best[0].best.size(),
+      after.best[1].best.size(), after.best[2].best.size());
+  return said;
+}
+
+/** @brief the name of the player, found once the file of the earlier rules can be read again */
+static std::string found_name()
+{
+  const QString old = outpost::Scores::earlier_file();
+  (void)QFile::remove(outpost::Scores::file());
+  (void)QDir{}.mkdir(old);
+  outpost::Scores{}.record(1, 1, 1, false);
+  (void)QDir{}.rmdir(old);
+  (void)put(old, earlier_scores);
+  return outpost::Scores{}.m_player.toStdString();
 }
 
 /** @brief whether the broken file is still there, whole, under its other name */
@@ -194,13 +260,22 @@ int main(int argc, char** argv)
 
   if(option == "--balance")
   {
-    std::println("{}", outpost::Bot::report());
+    for(int map = 1; map <= int(outpost::maps.size()); ++map)
+    {
+      std::println("map {}, {}\n{}", map, outpost::maps[map - 1].title, outpost::Bot::report(map));
+    }
     return EXIT_SUCCESS;
   }
 
   if(shooting and argc < 3)
   {
     std::println(stderr, "--screenshot needs the name of the file to write");
+    return EXIT_FAILURE;
+  }
+  const int pictured = argc > 3 ? QByteArrayView{argv[3]}.toInt() : 1;
+  if(shooting and (pictured < 1 or pictured > int(outpost::maps.size())))
+  {
+    std::println(stderr, "--screenshot knows the maps 1 to {}", outpost::maps.size());
     return EXIT_FAILURE;
   }
 
@@ -224,7 +299,8 @@ int main(int argc, char** argv)
   if(shooting)
   {
     engine.setInitialProperties({
-        {"file", QString::fromLocal8Bit(argv[2])}
+        {"file", QString::fromLocal8Bit(argv[2])},
+        {"map",  pictured                       }
     });
   }
   engine.loadFromModule("Reflex.Outpost", checking ? "Check" : shooting ? "Screenshot" : "Main");
@@ -243,6 +319,8 @@ int main(int argc, char** argv)
                                 != nullptr
                                and read.best
                                 == shown->best
+                               and read.mapsOpen
+                                == shown->mapsOpen
                                and read.m_player
                                 == shown->m_player
                                and read.problem.isEmpty();
@@ -252,10 +330,13 @@ int main(int argc, char** argv)
       const bool            earlier = kept_earlier_scores();
       const bool            damaged = told_damaged_earlier_scores();
       const bool            named   = named_unreadable_earlier_scores();
+      const std::string     opened  = opened_maps();
+      const std::string     found   = found_name();
       std::println(
-          "{}, {}, read back {} kept {} mixed {} earlier {} damaged {} named {}, pressed {}",
+          "{}, {}, read back {} kept {} mixed {} earlier {} damaged {} named {}, pressed {}, {}, "
+          "name {}",
           stressed, check->property("summary").toString().toStdString(), same, broken, mixed,
-          earlier, damaged, named, pressed);
+          earlier, damaged, named, pressed, opened, found);
     });
   }
   if(checking or shooting)

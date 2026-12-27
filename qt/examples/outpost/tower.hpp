@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <array>
+#include <span>
 #include <vector>
 
 namespace outpost
@@ -283,8 +284,9 @@ struct build_step
   cell        place;
 };
 
-/** @brief what to buy, in order and as soon as the gold allows, to win */
-inline constexpr std::array build_order{
+namespace the_bend
+{
+inline constexpr build_step build_order[] = {
     build_step{Tower::Kind::gun,    {7, 5}},
     build_step{Tower::Kind::gun,    {7, 5}},
     build_step{Tower::Kind::gun,    {4, 5}},
@@ -301,6 +303,59 @@ inline constexpr std::array build_order{
     build_step{Tower::Kind::gun,    {4, 2}},
     build_step{Tower::Kind::mortar, {5, 5}},
 };
+} // namespace the_bend
+
+namespace two_gates
+{
+inline constexpr build_step build_order[] = {
+    build_step{Tower::Kind::gun,    {7, 5}},
+    build_step{Tower::Kind::gun,    {7, 5}},
+    build_step{Tower::Kind::gun,    {7, 5}},
+    build_step{Tower::Kind::frost,  {9, 5}},
+    build_step{Tower::Kind::mortar, {9, 4}},
+    build_step{Tower::Kind::frost,  {9, 5}},
+    build_step{Tower::Kind::gun,    {8, 5}},
+    build_step{Tower::Kind::mortar, {9, 4}},
+    build_step{Tower::Kind::frost,  {5, 7}},
+    build_step{Tower::Kind::mortar, {6, 5}},
+    build_step{Tower::Kind::mortar, {6, 5}},
+    build_step{Tower::Kind::gun,    {8, 5}},
+    build_step{Tower::Kind::frost,  {5, 7}},
+    build_step{Tower::Kind::gun,    {8, 5}},
+    build_step{Tower::Kind::frost,  {9, 5}},
+};
+} // namespace two_gates
+
+namespace the_shortcut
+{
+inline constexpr build_step build_order[] = {
+    build_step{Tower::Kind::mortar, {4, 4}},
+    build_step{Tower::Kind::gun,    {8, 3}},
+    build_step{Tower::Kind::gun,    {7, 4}},
+    build_step{Tower::Kind::mortar, {8, 6}},
+    build_step{Tower::Kind::frost,  {8, 4}},
+    build_step{Tower::Kind::frost,  {5, 3}},
+    build_step{Tower::Kind::gun,    {8, 3}},
+    build_step{Tower::Kind::gun,    {7, 4}},
+    build_step{Tower::Kind::gun,    {7, 4}},
+    build_step{Tower::Kind::mortar, {4, 4}},
+    build_step{Tower::Kind::frost,  {8, 4}},
+    build_step{Tower::Kind::gun,    {8, 3}},
+    build_step{Tower::Kind::mortar, {8, 6}},
+    build_step{Tower::Kind::mortar, {8, 6}},
+    build_step{Tower::Kind::gun,    {5, 4}},
+    build_step{Tower::Kind::mortar, {4, 4}},
+    build_step{Tower::Kind::frost,  {6, 1}},
+};
+} // namespace the_shortcut
+
+/** @brief what to buy on map number @p map, in order and as soon as the gold allows, to win */
+constexpr auto build_order_of(int map) -> std::span<build_step const>
+{
+  constexpr std::array<std::span<build_step const>, maps.size()> orders{
+      the_bend::build_order, two_gates::build_order, the_shortcut::build_order};
+  return orders[map - 1];
+}
 
 /** @brief a kind of tower in the shop */
 class[[= qt::qml{.uncreatable = "the game fills the shop"}]] Offer : public qt::object<Offer>
