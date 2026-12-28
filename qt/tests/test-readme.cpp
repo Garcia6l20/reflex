@@ -1396,8 +1396,7 @@ TEST_CASE("README: include_roots shortens inputFile to an angled include")
 
 namespace whole_value
 {
-struct [[= qt::qml{.name = "offset"}, = qt::classinfo{"QML.Creatable", "true"},
-         = qt::classinfo{"QML.CreationMethod", "structured"}]] offset : qt::gadget<offset>
+struct [[= qt::qml{.name = "offset"}]] offset : qt::gadget<offset>
 {
   [[= qt::prop{}]] int dx = 0;
   [[= qt::prop{}]] int dy = 0;

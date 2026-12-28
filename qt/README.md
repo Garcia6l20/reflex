@@ -1317,22 +1317,33 @@ struct [[= qt::qml{.name = "span"}]] span : qt::gadget<span> { };
 | `.name = "span"` on a gadget | `QML_VALUE_TYPE(span)` | `QML.Element` = `span` |
 | `.singleton = true` | `QML_SINGLETON` | `QML.Singleton` = `true` |
 | `.uncreatable = "why"` | `QML_UNCREATABLE("why")` | `QML.Creatable` = `false` and `QML.UncreatableReason` = `why` |
+| none on a gadget with a default constructor | `QML_STRUCTURED_VALUE` | `QML.Creatable` = `true` and `QML.CreationMethod` = `structured` |
+| `.structured = false` | none | leaves out the two above |
 | `.added_in = {2, 3}` | `QML_ADDED_IN_VERSION(2, 3)` | `QML.AddedInVersion` = `515` |
 | `.removed_in = {3, 0}` | `QML_REMOVED_IN_VERSION(3, 0)` | `QML.RemovedInVersion` = `768` |
 
-QML writes a member of a value type, `probe.offset.dx = 5`. To write the whole value as
-`probe.offset = { dx: 5, dy: 6 }`, or to pass one to an invocable, the gadget carries the two class
-infos of `QML_STRUCTURED_VALUE`. Without them the engine answers `Cannot assign QJSValue to ...` when
-the line runs, and `qmllint` says nothing:
+QML writes a member of a value type, `probe.offset.dx = 5`, and the whole value,
+`probe.offset = { dx: 5, dy: 6 }`. An invocable takes `{ dx: 5, dy: 6 }` as well:
 
 ```cpp
-struct [[= qt::qml{.name = "offset"}, = qt::classinfo{"QML.Creatable", "true"},
-         = qt::classinfo{"QML.CreationMethod", "structured"}]] offset : qt::gadget<offset>
+struct [[= qt::qml{.name = "offset"}]] offset : qt::gadget<offset>
 {
   [[= qt::prop{}]] int dx = 0;
   [[= qt::prop{}]] int dy = 0;
 };
 ```
+
+The members left out keep the value of the default constructor. The engine ignores a key that the
+gadget does not have or cannot write, without a message: `{ dx: 5, dyy: 6 }` leaves `dy` at `0`.
+`probe.offset = null` gives the value of the default constructor, without a message too.
+With `.structured = false` both are an error again, as is every write of the whole value from an
+object.
+
+A gadget without a default constructor, with `.uncreatable` or with `.structured = false` is written
+member by member only. So is a struct with `qt::publish` and no `qt::qml`, since QML does not know
+the type, and the two class infos by hand do not change that. The engine then answers
+`Cannot assign QJSValue to ...` when the line runs, and `qmllint` says nothing. A `qt::classinfo`
+with the key `QML.Creatable` or `QML.CreationMethod` takes the place of the one written here.
 
 A version is one integer, `major * 256 + minor`. `qt::classinfo` reaches the same table,
 so a `QML_*` macro Qt adds later can be spelled the day it appears:

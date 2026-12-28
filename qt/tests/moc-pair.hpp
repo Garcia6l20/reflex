@@ -289,7 +289,7 @@ struct twin_bare : twin_gadget
 };
 
 /** @brief a gadget extending it, matching `mirror_over_bare` */
-struct [[= mocqt::qml{.name = "overBare"}]] twin_over_bare
+struct [[= mocqt::qml{.name = "overBare", .structured = false}]] twin_over_bare
     : mocqt::gadget<twin_over_bare, twin_bare>
 {
   [[= mocqt::prop{}]] int height = 2;

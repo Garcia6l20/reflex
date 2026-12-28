@@ -143,6 +143,7 @@ class mirror_gadget
 {
   Q_GADGET
   QML_VALUE_TYPE(span)
+  QML_STRUCTURED_VALUE
 
   Q_PROPERTY(int length MEMBER length)
   Q_PROPERTY(unsigned int span_uint MEMBER span_uint)
@@ -184,6 +185,7 @@ class mirror_solid : public mirror_gadget
 {
   Q_GADGET
   QML_VALUE_TYPE(solid)
+  QML_STRUCTURED_VALUE
 
   Q_PROPERTY(int height MEMBER height)
 
@@ -314,6 +316,7 @@ class mirror_adopted
 {
   Q_GADGET
   QML_VALUE_TYPE(vec)
+  QML_STRUCTURED_VALUE
 
   Q_PROPERTY(int dx MEMBER dx)
   Q_PROPERTY(int dy MEMBER dy)
@@ -333,6 +336,7 @@ class mirror_published
 {
   Q_GADGET
   QML_VALUE_TYPE(extent)
+  QML_STRUCTURED_VALUE
 
   Q_PROPERTY(int width MEMBER width)
 
@@ -350,6 +354,7 @@ class mirror_lid : public mirror_published
 {
   Q_GADGET
   QML_VALUE_TYPE(lid)
+  QML_STRUCTURED_VALUE
   Q_PROPERTY(int height MEMBER height)
 
 public:
@@ -361,6 +366,7 @@ class mirror_sheet : public mirror_gadget
 {
   Q_GADGET
   QML_VALUE_TYPE(sheet)
+  QML_STRUCTURED_VALUE
   Q_PROPERTY(int height MEMBER height)
 
 public:
@@ -389,6 +395,7 @@ class mirror_crate : public mirror_published
 {
   Q_GADGET
   QML_VALUE_TYPE(crate)
+  QML_STRUCTURED_VALUE
 
   Q_PROPERTY(int depth MEMBER depth)
 

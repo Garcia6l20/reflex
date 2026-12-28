@@ -45,6 +45,7 @@ class qml_versioned
 {
   Q_GADGET
   QML_VALUE_TYPE(span)
+  QML_STRUCTURED_VALUE
   QML_ADDED_IN_VERSION(2, 3)
   QML_REMOVED_IN_VERSION(3, 0)
 };

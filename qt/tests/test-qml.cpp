@@ -56,6 +56,75 @@ struct [[= qt::qml{.name = ""}]] nameless : qt::object<nameless>
 {
 };
 
+namespace values
+{
+struct [[= qt::publish, = qt::qml{.name = "adopted"}]] adopted
+{
+  [[= qt::prop{}]] int x = 0;
+};
+struct [[= qt::qml{.name = "off", .structured = false}]] off : qt::gadget<off>
+{
+};
+struct [[= qt::qml{.name = "off", .uncreatable = "no"}]] uncreatable : qt::gadget<uncreatable>
+{
+};
+struct [[= qt::qml{.name = "started"}]] started : qt::gadget<started>
+{
+  explicit started(int)
+  {}
+};
+struct [[= qt::qml{.name = "off", .structured = false}]] off_over_on : qt::gadget<off_over_on, adopted>
+{
+};
+struct [[= qt::qml{.name = "both"}, = qt::classinfo{"QML.Creatable", "true"},
+         = qt::classinfo{"QML.CreationMethod", "structured"}]] both_by_hand
+    : qt::gadget<both_by_hand>
+{
+};
+struct [[= qt::qml{.name = "built"}, = qt::classinfo{"QML.CreationMethod", "construct"}]] built
+    : qt::gadget<built>
+{
+};
+struct [[= qt::qml{.name = "closed"}, = qt::classinfo{"QML.Creatable", "false"}]] closed
+    : qt::gadget<closed>
+{
+};
+struct [[= qt::qml{.name = "blank"}, = qt::classinfo{"QML.Creatable", ""}]] blank_creatable
+    : qt::gadget<blank_creatable>
+{
+};
+struct [[= qt::qml{.name = "blank"}, = qt::classinfo{"QML.CreationMethod", ""}]] blank_method
+    : qt::gadget<blank_method>
+{
+};
+struct [[= qt::qml{.name = "single", .singleton = true}]] single : qt::gadget<single>
+{
+};
+struct [[= qt::publish]] unnamed
+{
+  [[= qt::prop{}]] int x = 0;
+};
+struct [[= qt::qml{.structured = false}]] element : qt::object<element>
+{
+};
+
+struct [[= qt::qml{.structured = true}]] bad_element : qt::object<bad_element>
+{
+};
+struct [[= qt::qml{.uncreatable = "no", .structured = true}]] bad_uncreatable
+    : qt::gadget<bad_uncreatable>
+{
+};
+struct [[= qt::qml{.singleton = true, .structured = true}]] bad_single : qt::gadget<bad_single>
+{
+};
+struct [[= qt::qml{.structured = true}]] bad_started : qt::gadget<bad_started>
+{
+  explicit bad_started(int)
+  {}
+};
+}
+
 REFLEX_QT_MODULE(qml_types, m)
 {
   m.expose<plain>();
@@ -130,6 +199,8 @@ TEST_CASE("a version is encoded the way moc encodes one")
 
   CHECK(expected
         == infos{{"QML.Element", "span"},
+                 {"QML.Creatable", "true"},
+                 {"QML.CreationMethod", "structured"},
                  {"QML.AddedInVersion",
                   std::to_string(QTypeRevision::fromVersion(2, 3).toEncodedVersion<quint16>())},
                  {"QML.RemovedInVersion",
@@ -147,6 +218,36 @@ TEST_CASE("qml class infos come before the classinfo annotations")
   CHECK(class_infos_of(moc::describe<mixed>()) == expected);
 }
 
+TEST_CASE("a gadget QML can start from is structured, unless something says no")
+{
+  using namespace values;
+  const auto with = [](char const* name, infos rest)
+  {
+    rest.insert(rest.begin(), {"QML.Element", name});
+    return rest;
+  };
+  const infos on{{"QML.Creatable", "true"}, {"QML.CreationMethod", "structured"}};
+
+  CHECK(class_infos_of(qt::meta_object_of<adopted>()) == with("adopted", on));
+  CHECK(class_infos_of(moc::describe<adopted>()) == with("adopted", on));
+  CHECK(class_infos_of(both_by_hand::staticMetaObject) == with("both", on));
+  CHECK(class_infos_of(off::staticMetaObject) == with("off", {}));
+  CHECK(class_infos_of(off_over_on::staticMetaObject) == with("off", {}));
+  CHECK(class_infos_of(started::staticMetaObject) == with("started", {}));
+  CHECK(class_infos_of(uncreatable::staticMetaObject)
+        == with("off", {{"QML.Creatable", "false"}, {"QML.UncreatableReason", "no"}}));
+  CHECK(class_infos_of(built::staticMetaObject)
+        == with("built", {{"QML.Creatable", "true"}, {"QML.CreationMethod", "construct"}}));
+  CHECK(class_infos_of(closed::staticMetaObject) == with("closed", {{"QML.Creatable", "false"}}));
+  CHECK(class_infos_of(blank_creatable::staticMetaObject)
+        == with("blank", {{"QML.Creatable", ""}}));
+  CHECK(class_infos_of(blank_method::staticMetaObject)
+        == with("blank", {{"QML.Creatable", "true"}, {"QML.CreationMethod", ""}}));
+  CHECK(class_infos_of(single::staticMetaObject) == with("single", {{"QML.Singleton", "true"}}));
+  CHECK(class_infos_of(qt::meta_object_of<unnamed>()).empty());
+  CHECK(class_infos_of(element::staticMetaObject) == with("auto", {}));
+}
+
 TEST_CASE("a class carrying no qml annotation publishes no class info")
 {
   CHECK(class_infos_of(qml_none::staticMetaObject).empty());
@@ -162,6 +263,18 @@ consteval
   REFLEX_CONSTEVAL_THROWS_WITH("nameless carries an empty qml{} name; drop .name to publish it "
                                "as auto",
                                qt::detail::validate_qml(^^nameless));
+  REFLEX_CONSTEVAL_THROWS_WITH("bad_element is declared .structured = true, and is an object, which "
+                               "QML creates as an element; drop the flag",
+                               qt::detail::validate_qml(^^values::bad_element));
+  REFLEX_CONSTEVAL_THROWS_WITH("bad_uncreatable is declared .structured = true, and .uncreatable; "
+                               "drop one of the two",
+                               qt::detail::validate_qml(^^values::bad_uncreatable));
+  REFLEX_CONSTEVAL_THROWS_WITH("bad_single is declared .structured = true, and .singleton, which the "
+                               "engine creates; drop one of the two",
+                               qt::detail::validate_qml(^^values::bad_single));
+  REFLEX_CONSTEVAL_THROWS_WITH("bad_started is declared .structured = true, and has no default "
+                               "constructor to start from; add one, or drop the flag",
+                               qt::detail::validate_qml(^^values::bad_started));
 }
 
 static_assert(QQmlPrivate::QmlSingleton<lone>::Value);

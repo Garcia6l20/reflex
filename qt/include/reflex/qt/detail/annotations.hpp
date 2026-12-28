@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <tuple>
@@ -423,6 +424,20 @@ struct qml_version
   }
 };
 
+namespace detail
+{
+/** @brief a flag of an annotation that knows whether it was written */
+struct optional_flag
+{
+  bool given = false;
+  bool value = false;
+
+  constexpr optional_flag() = default;
+  constexpr optional_flag(bool flag) : given{true}, value{flag}
+  {}
+};
+}
+
 /** @brief publishes the class to QML, as the `QML_*` macros do for a moc'ed one
  *
  * One aggregate rather than one annotation per macro, so the options compose:
@@ -434,6 +449,10 @@ struct qml_version
  * struct [[= qt::qml{.name = "Gauge", .uncreatable = "ask Factory"}]] meter : qt::object<meter> { };
  * struct [[= qt::qml{.name = "span"}]] span : qt::gadget<span> { };
  * ```
+ *
+ * A gadget with a default constructor gets what `QML_STRUCTURED_VALUE` stands
+ * for, unless @ref structured says no. A `qt::classinfo` with one of its keys
+ * takes its place.
  *
  * Every field is a class info, which is all moc emits for a `QML_*` macro:
  * `QML.Element` carries @ref name, `QML.Singleton` carries @ref singleton, and
@@ -463,6 +482,12 @@ struct qml
 
   /** @brief `QML.RemovedInVersion`: the version retiring the type */
   qml_version removed_in{};
+
+  /** @brief `QML.CreationMethod`: whether QML writes the gadget whole, as `{ x: 1, y: 2 }`
+   *
+   * On by default for a gadget with a default constructor. An object type has none of it.
+   */
+  detail::optional_flag structured{};
 };
 
 namespace detail
@@ -959,6 +984,36 @@ consteval bool validate_publish(meta::info Super)
   return true;
 }
 
+/** @brief whether QML sees @p Super as a value type and not as an object */
+consteval bool is_value_type(meta::info Super)
+{
+  return not meta::is_subclass_of(Super, ^^QObject, meta::access_context::unchecked())
+     and Super != ^^QObject;
+}
+
+/** @brief whether QML may write the published gadget @p Super whole */
+consteval bool is_structured(meta::info Super, qml const& spec)
+{
+  return is_value_type(Super) and not spec.singleton and (*spec.uncreatable).empty()
+     and (not spec.structured.given or spec.structured.value)
+     and meta::is_default_constructible_type(Super);
+}
+
+/** @brief the value @p Super gives the class info @p key by hand, which may be empty */
+consteval auto class_info_by_hand(meta::info Super, std::string_view key)
+    -> std::optional<std::string_view>
+{
+  for(auto a : meta::annotations_of_with(Super, ^^qt::classinfo))
+  {
+    const auto entry = extract<qt::classinfo>(constant_of(a));
+    if(*entry.key == key)
+    {
+      return std::define_static_string(*entry.value);
+    }
+  }
+  return std::nullopt;
+}
+
 /** @brief rejects a `qml` annotation that cannot be honoured */
 consteval bool validate_qml(meta::info Super)
 {
@@ -966,11 +1021,28 @@ consteval bool validate_qml(meta::info Super)
   for(auto a : meta::annotations_of_with(Super, ^^qt::qml))
   {
     ++count;
-    REFLEX_META_CHECK(not(*extract<qt::qml>(constant_of(a)).name).empty(),
+    const auto spec = extract<qt::qml>(constant_of(a));
+    REFLEX_META_CHECK(not(*spec.name).empty(),
                       class_name_of(Super)
                           + " carries an empty qml{} name; drop .name to publish it as "
                             "auto",
                       Super);
+    if(spec.structured.given and spec.structured.value)
+    {
+      const std::string named = class_name_of(Super) + " is declared .structured = true, and ";
+      REFLEX_META_CHECK(is_value_type(Super),
+                        named + "is an object, which QML creates as an element; drop the flag",
+                        Super);
+      REFLEX_META_CHECK((*spec.uncreatable).empty(),
+                        named + ".uncreatable; drop one of the two",
+                        Super);
+      REFLEX_META_CHECK(not spec.singleton,
+                        named + ".singleton, which the engine creates; drop one of the two",
+                        Super);
+      REFLEX_META_CHECK(meta::is_default_constructible_type(Super),
+                        named + "has no default constructor to start from; add one, or drop the flag",
+                        Super);
+    }
   }
   REFLEX_META_CHECK(count <= 1,
                     class_name_of(Super)
@@ -1009,6 +1081,19 @@ consteval auto qml_class_infos_of(meta::info Super) -> std::vector<std::string>
   {
     push("QML.Creatable", "false");
     push("QML.UncreatableReason", std::string{*spec.uncreatable});
+  }
+  if(is_structured(Super, spec))
+  {
+    const auto creatable = class_info_by_hand(Super, "QML.Creatable");
+    if(not creatable)
+    {
+      push("QML.Creatable", "true");
+    }
+    if(creatable.value_or("true") == "true"
+       and not class_info_by_hand(Super, "QML.CreationMethod"))
+    {
+      push("QML.CreationMethod", "structured");
+    }
   }
   if(spec.added_in.given())
   {

@@ -24,10 +24,7 @@ inline constexpr int board_columns = 12;
 inline constexpr int board_rows    = 8;
 
 /** @brief a place on the board, in cells, which QML writes as `{ column: 1, row: 2 }` */
-struct[[
-  = qt::publish, = qt::qml{.name = "cell"}, = qt::classinfo{"QML.Creatable", "true"},
-  = qt::classinfo{"QML.CreationMethod", "structured"}
-]] cell
+struct[[= qt::publish, = qt::qml{.name = "cell"}]] cell
 {
   [[= qt::prop{}]] int column = 0;
   [[= qt::prop{}]] int row    = 0;

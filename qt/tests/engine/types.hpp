@@ -16,8 +16,7 @@ namespace qt = reflex::qt;
 namespace engine_test
 {
 /** @brief a QML value type published without a base, by `make_gadget` below */
-struct [[= qt::qml{.name = "vec2"}, = qt::classinfo{"QML.Creatable", "true"},
-         = qt::classinfo{"QML.CreationMethod", "structured"}]] vec2
+struct [[= qt::qml{.name = "vec2"}]] vec2
 {
   [[= qt::prop{}]] int dx = 0;
   [[= qt::prop{}]] int dy = 0;
@@ -28,8 +27,8 @@ struct [[= qt::qml{.name = "vec2"}, = qt::classinfo{"QML.Creatable", "true"},
   }
 };
 
-/** @brief a QML value type published by annotation */
-struct [[= qt::publish]] [[= qt::qml{.name = "extent"}]] extent
+/** @brief a QML value type published by annotation, which QML writes member by member */
+struct [[= qt::publish]] [[= qt::qml{.name = "extent", .structured = false}]] extent
 {
   [[= qt::prop{}]] int width = 0;
 
@@ -40,8 +39,7 @@ struct [[= qt::publish]] [[= qt::qml{.name = "extent"}]] extent
 };
 
 /** @brief a QML value type extending another */
-struct [[= qt::qml{.name = "crate"}, = qt::classinfo{"QML.Creatable", "true"},
-         = qt::classinfo{"QML.CreationMethod", "structured"}]] crate : qt::gadget<crate, extent>
+struct [[= qt::qml{.name = "crate"}]] crate : qt::gadget<crate, extent>
 {
   [[= qt::prop{}]] int depth = 0;
 };
@@ -66,6 +64,12 @@ consteval
 
 namespace engine_test
 {
+/** @brief a value type that QML writes member by member, over one it writes as a whole */
+struct [[= qt::qml{.name = "marker", .structured = false}]] marker : qt::gadget<marker, vec2>
+{
+  [[= qt::prop{}]] int color = 0;
+};
+
 /** @brief the one type `Main.qml` instantiates, published as `Probe` */
 class [[= qt::qml{.name = "Probe"}]] probe : public qt::object<probe>
 {
@@ -82,6 +86,15 @@ public:
 
   /** @brief an annotated struct reached as a QML value type */
   [[= qt::prop{}]] extent size{6};
+
+  /** @brief a value type that does not follow the one it extends */
+  [[= qt::prop{}]] marker mark;
+
+  /** @brief takes a value type that QML writes in place */
+  [[= qt::invocable]] int norm2_of(vec2 const& v) const
+  {
+    return v.norm2();
+  }
 
   /** @brief a gadget whose QML reads go through its base as well */
   [[= qt::prop{}]] crate box{{{6}}, 7};

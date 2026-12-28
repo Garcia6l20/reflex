@@ -188,7 +188,7 @@ TEST_CASE("the engine reads adopted gadgets as QML value types")
   CHECK(root->property("trunkSum").toInt() == 7 * 7 + 8 * 10 + 9);
 }
 
-TEST_CASE("QML writes a value type as a whole when its class infos allow it")
+TEST_CASE("QML writes a value type as a whole, unless it is declared .structured = false")
 {
   application();
 
@@ -223,8 +223,40 @@ TEST_CASE("QML writes a value type as a whole when its class infos allow it")
   CHECK(warnings == "");
   CHECK(read == "2 9");
 
+  std::tie(warnings, read) = errors_of(
+      "trunk = { width: 2, depth: 3, height: 4 }; "
+      "read = [trunk.width, trunk.depth, trunk.height].join(' ')");
+  CHECK(warnings == "");
+  CHECK(read == "2 3 4");
+
+  std::tie(warnings, read) = errors_of("offset = { dx: 5 }; read = [offset.dx, offset.dy].join(' ')");
+  CHECK(warnings == "");
+  CHECK(read == "5 0");
+
+  std::tie(warnings, read) = errors_of("read = norm2_of({ dx: 3, dy: 4 })");
+  CHECK(warnings == "");
+  CHECK(read == "25");
+
+  std::tie(warnings, read) =
+      errors_of("offset = { dx: 5, dz: 1 }; read = [offset.dx, offset.dy].join(' ')");
+  CHECK(warnings == "");
+  CHECK(read == "5 0");
+
+  std::tie(warnings, read) = errors_of("offset = null; read = [offset.dx, offset.dy].join(' ')");
+  CHECK(warnings == "");
+  CHECK(read == "0 0");
+
   std::tie(warnings, read) = errors_of("size = { width: 2 }");
   CHECK(warnings.contains("Cannot assign QJSValue to engine_test::extent"));
+
+  std::tie(warnings, read) = errors_of("size = { widht: 2 }");
+  CHECK(warnings.contains("Cannot assign QJSValue to engine_test::extent"));
+
+  std::tie(warnings, read) = errors_of("size = null");
+  CHECK(warnings.contains("Cannot assign std::nullptr_t to engine_test::extent"));
+
+  std::tie(warnings, read) = errors_of("mark = { dx: 1, color: 2 }");
+  CHECK(warnings.contains("Cannot assign QJSValue to engine_test::marker"));
 }
 
 TEST_CASE("the engine drives a class template through a named subclass")
