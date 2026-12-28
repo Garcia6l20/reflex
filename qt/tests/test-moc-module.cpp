@@ -5,6 +5,12 @@
 
 #include <doctest/doctest.h>
 
+#include <QtCore/QTimer>
+
+#include <algorithm>
+#include <initializer_list>
+#include <span>
+
 namespace moc = reflex::qt::moc;
 namespace qt  = reflex::qt;
 
@@ -86,6 +92,50 @@ REFLEX_QT_MODULE(template_types, m)
   m.expose<templated::box<unsigned, 4>>();
   m.expose<templated::holder<unsigned>>();
   m.expose<templated::heir>();
+}
+
+namespace elsewhere
+{
+struct plain : qt::object<plain>
+{
+  [[= qt::prop{}]] int p = 0;
+};
+} // namespace elsewhere
+
+namespace specialized
+{
+template <typename T> struct model : qt::object<model<T>>
+{
+  [[= qt::prop{}]] int count = 0;
+};
+template <typename T> struct sorted : qt::object<sorted<T>, model<T>>
+{
+  [[= qt::prop{}]] int key = 0;
+};
+
+struct names : qt::object<names, sorted<int>>
+{};
+struct ages : qt::object<ages, model<int>>
+{};
+struct outside : qt::object<outside, elsewhere::plain>
+{};
+struct wide : qt::gadget<wide, templated::box<int, 1>>
+{};
+struct [[= qt::publish]] adopted : templated::box<long, 2>
+{};
+struct over_qt : qt::object<over_qt, QTimer>
+{};
+} // namespace specialized
+
+REFLEX_QT_MODULE(specialized_types, m)
+{
+  m.expose<^^specialized>();
+}
+
+REFLEX_QT_MODULE(single_types, m)
+{
+  m.expose<specialized::ages>();
+  m.expose<specialized::model<int>>();
 }
 
 struct unpublished_enums : qt::object<unpublished_enums>
@@ -177,6 +227,32 @@ TEST_CASE("a class template instance enters the document under its own name")
   CHECK(heir.properties[0].type == box.qualifiedClassName);
   CHECK(heir.properties[1].type == holder.qualifiedClassName + "*");
   CHECK(heir.properties[2].type == holder.properties.back().type);
+}
+
+TEST_CASE("a base that is a specialization comes along, once, and no other base does")
+{
+  constexpr auto is = [](std::span<const reflex::meta::info> exposed,
+                         std::initializer_list<reflex::meta::info> expected) {
+    return std::ranges::equal(exposed, expected);
+  };
+  static_assert(is(moc::exposed_types<specialized_types>,
+                   {^^specialized::model<int>,
+                    ^^specialized::sorted<int>,
+                    ^^specialized::names,
+                    ^^specialized::ages,
+                    ^^specialized::outside,
+                    ^^templated::box<int, 1>,
+                    ^^specialized::wide,
+                    ^^templated::box<long, 2>,
+                    ^^specialized::adopted,
+                    ^^specialized::over_qt}));
+  static_assert(is(moc::exposed_types<single_types>,
+                   {^^specialized::model<int>, ^^specialized::ages}));
+
+  const auto  document = moc::metatypes_of<single_types>();
+  auto const& classes  = document.front().classes;
+  REQUIRE(classes.size() == 2);
+  CHECK(classes[1].superClasses.front().name == classes[0].qualifiedClassName);
 }
 
 TEST_CASE("an empty module body exposes nothing")

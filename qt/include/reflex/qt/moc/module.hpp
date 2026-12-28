@@ -78,6 +78,25 @@ consteval auto exposable_types_in(meta::info Ns) -> std::vector<meta::info>
   return found;
 }
 
+/** @brief the published base of @p T that is a specialization of a template, `meta::null` with none
+ *
+ * No namespace holds one, so `expose<^^ns>` cannot find it. Any other base has
+ * a module that names it, which may be another one.
+ */
+consteval auto specialized_base_of(meta::info T) -> meta::info
+{
+  if(not is_exposable(T))
+  {
+    return meta::null;
+  }
+  const auto own  = qt::detail::own_base_of(T, ^^qt::object);
+  const auto base = own == meta::null
+                      ? qt::detail::linked_base_of(T)
+                      : qt::detail::metaobject_owner_of(dealias(template_arguments_of(own)[1]));
+  return base != meta::null and has_template_arguments(base) and is_exposable(base) ? base
+                                                                                    : meta::null;
+}
+
 /** @brief Rejects a type the metatypes file cannot describe faithfully.
  *
  * @throws std::meta::exception when @p T is not a reflex.qt class, or when one
@@ -111,12 +130,16 @@ struct module_
 {
   std::vector<meta::info> types;
 
-  /** @brief publish the reflex.qt class @p T */
+  /** @brief publish the reflex.qt class @p T, after the bases of it that are specializations */
   template <typename T> consteval void expose()
   {
     detail::check_exposable<T>();
     if(not std::ranges::contains(types, ^^T))
     {
+      if constexpr(constexpr auto base = detail::specialized_base_of(^^T); base != meta::null)
+      {
+        expose<typename[:base:]>();
+      }
       types.push_back(^^T);
     }
   }

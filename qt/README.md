@@ -1355,7 +1355,9 @@ int main(int argc, char** argv)
 ```
 
 A namespace takes the classes declared directly in it, in declaration order. Name a nested
-one to reach into it. A class with a published member reflex.qt cannot
+one to reach into it. A base that is a specialization of a class template, such as `model<item>`,
+comes along with the class that derives it, since no namespace holds one. A property or a parameter
+of such a type does not bring it, so name it. A class with a published member reflex.qt cannot
 [access](#private-members) is a compile error.
 
 ### Building the module
