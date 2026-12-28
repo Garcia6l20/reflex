@@ -781,3 +781,54 @@ public:
     return 1;
   }
 };
+
+/** @brief overridable properties, mirroring `twin_overridable`
+ *
+ * moc writes the two keywords from 6.11 on and refuses them before.
+ */
+#if QT_VERSION >= QT_VERSION_CHECK(6, 11, 0)
+#define MIRROR_VIRTUAL VIRTUAL
+#define MIRROR_OVERRIDE OVERRIDE
+#else
+#define MIRROR_VIRTUAL
+#define MIRROR_OVERRIDE
+#endif
+class mirror_overridable : public QObject
+{
+  Q_OBJECT
+  Q_PROPERTY(int area READ area CONSTANT MIRROR_VIRTUAL)
+  Q_PROPERTY(int sides READ sides CONSTANT MIRROR_VIRTUAL)
+  Q_PROPERTY(int fixed READ fixed CONSTANT FINAL)
+
+public:
+  virtual int area() const
+  {
+    return 1;
+  }
+  virtual int sides() const
+  {
+    return 1;
+  }
+  virtual int fixed() const
+  {
+    return 1;
+  }
+};
+
+/** @brief a class overriding them, mirroring `twin_overriding` */
+class mirror_overriding : public mirror_overridable
+{
+  Q_OBJECT
+  Q_PROPERTY(int area READ area CONSTANT MIRROR_OVERRIDE)
+  Q_PROPERTY(int corners READ sides CONSTANT MIRROR_VIRTUAL)
+
+public:
+  int area() const override
+  {
+    return 2;
+  }
+  int sides() const override
+  {
+    return 2;
+  }
+};

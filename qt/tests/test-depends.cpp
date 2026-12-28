@@ -298,6 +298,56 @@ struct constant : qt::object<constant>
     return 2 * x;
   }
 };
+struct ranged : qt::object<ranged>
+{
+  [[= qt::prop{}]] int level = 1;
+  [[= qt::prop{}, = qt::depends<^^level>]] virtual int range() const
+  {
+    return level;
+  }
+};
+struct widened : qt::object<widened, ranged>
+{
+  [[= qt::prop{}]] int radius = 1;
+  [[= qt::prop{}, = qt::depends<^^radius>]] int range() const override
+  {
+    return level * radius;
+  }
+};
+struct same_input : qt::object<same_input, ranged>
+{
+  [[= qt::prop{}, = qt::depends<^^ranged::level>]] int range() const override
+  {
+    return 2 * level;
+  }
+};
+struct between : qt::object<between, ranged>
+{
+  [[= qt::prop{.notify = false}]] int range() const override
+  {
+    return 0;
+  }
+};
+struct below : qt::object<below, between>
+{
+  [[= qt::prop{}]] int radius = 1;
+  [[= qt::prop{}, = qt::depends<^^radius>]] int range() const override
+  {
+    return radius;
+  }
+};
+struct member_between : qt::object<member_between, ranged>
+{
+  [[= qt::prop{.name = "range"}]] int m_range = 4;
+};
+struct below_member : qt::object<below_member, member_between>
+{
+  [[= qt::prop{}]] int radius = 1;
+  [[= qt::prop{}, = qt::depends<^^radius>]] int range() const override
+  {
+    return radius;
+  }
+};
 struct nothing : qt::object<nothing>
 {
   [[= qt::prop{}, = qt::depends<>]] int two() const
@@ -326,6 +376,84 @@ namespace depending::bad
 
 namespace depending
 {
+struct two_ranges : qt::object<two_ranges>
+{
+  [[= qt::prop{}]] int level = 1;
+  [[= qt::prop{}, = qt::depends<^^level>]] virtual int range() const
+  {
+    return level;
+  }
+  virtual int range()
+  {
+    return 0;
+  }
+};
+struct other_range : qt::object<other_range, two_ranges>
+{
+  using two_ranges::range;
+
+  [[= qt::prop{}]] int radius = 1;
+  [[= qt::prop{}, = qt::depends<^^radius>]] int range() override
+  {
+    return radius;
+  }
+};
+struct ranged_value : qt::gadget<ranged_value>
+{
+  virtual ~ranged_value() = default;
+
+  [[= qt::prop{}]] virtual int range() const
+  {
+    return 1;
+  }
+};
+struct beside_value
+    : qt::object<beside_value>
+    , ranged_value
+{
+  [[= qt::prop{.constant = true}]] int range() const override
+  {
+    return 2;
+  }
+};
+struct unread : qt::object<unread>
+{
+  [[= qt::prop{.read = false}]] int level = 1;
+  [[= qt::getter<^^level>]] virtual int getLevel() const
+  {
+    return level;
+  }
+};
+struct constant_range : qt::object<constant_range, bad::ranged>
+{
+  [[= qt::prop{.constant = true}]] int range() const override
+  {
+    return 7;
+  }
+};
+struct named_range : qt::object<named_range, bad::ranged>
+{
+  [[= qt::prop{}]] int radius = 1;
+  [[= qt::prop{.name = "reach"}, = qt::depends<^^radius>]] int range() const override
+  {
+    return radius;
+  }
+};
+struct own_input : qt::object<own_input, bad::ranged>
+{
+  [[= qt::prop{}]] int radius = 1;
+
+  [[= qt::listener<^^radius>]] void widen()
+  {
+    announce<"range">();
+  }
+
+  int range() const override
+  {
+    return level * radius;
+  }
+};
+
 /** @brief annotated in the class and defined outside, as a header and its source are */
 struct split : qt::object<split>
 {
@@ -822,6 +950,52 @@ TEST_CASE("the message for an inherited input fits the input")
         "connect(this, &depending::bad::many::propertyChanged<\"kept\">, this",
         qtd::validate_properties(^^bad::follows_kept));
   }
+}
+
+TEST_CASE("only a getter that Qt reads through makes a property overridable")
+{
+  using enum qtd::accessor_kind;
+  using namespace depending;
+  static_assert(qtd::accessor_kind_of(^^bad::ranged, ^^bad::ranged::range) == overridable);
+  static_assert(qtd::accessor_kind_of(^^bad::below_member, ^^bad::below_member::range)
+                == overriding);
+  static_assert(qtd::accessor_kind_of(^^constant_range, ^^constant_range::range) == overriding);
+  static_assert(qtd::accessor_kind_of(^^named_range, ^^named_range::range) == overridable);
+  static_assert(qtd::accessor_kind_of(^^beside_value, ^^beside_value::range) == overridable);
+  static_assert(qtd::accessor_kind_of(^^unread, ^^unread::level) == plain);
+}
+
+TEST_CASE("an override computed from other inputs than its base says so once")
+{
+  namespace bad = depending::bad;
+  consteval
+  {
+    REFLEX_CONSTEVAL_THROWS_WITH(
+        "the property range of widened overrides the one of ranged, and both carry qt::depends; Qt "
+        "shows the override alone, which hears nothing of the inputs of the base: drop prop{} and "
+        "qt::depends from the override, and call announce<\"range\">() after a change of an input of "
+        "its own",
+        qtd::validate_properties(^^bad::widened));
+    REFLEX_CONSTEVAL_THROWS_WITH("the property range of same_input overrides the one of ranged",
+                                 qtd::validate_properties(^^bad::same_input));
+    REFLEX_CONSTEVAL_THROWS_WITH("the property range of below overrides the one of ranged",
+                                 qtd::validate_properties(^^bad::below));
+    REFLEX_CONSTEVAL_THROWS_WITH("the property range of below_member overrides the one of ranged",
+                                 qtd::validate_properties(^^bad::below_member));
+    REFLEX_CONSTEVAL_NOTHROW(qtd::validate_properties(^^bad::between));
+    REFLEX_CONSTEVAL_NOTHROW(qtd::validate_properties(^^depending::other_range));
+    REFLEX_CONSTEVAL_NOTHROW(qtd::validate_properties(^^depending::constant_range));
+    REFLEX_CONSTEVAL_NOTHROW(qtd::validate_properties(^^depending::named_range));
+  }
+
+  depending::own_input o;
+  int                  told = 0;
+  REQUIRE(QObject::connect(
+      &o, &depending::own_input::propertyChanged<"range">, [&told](int value) { told = value; }));
+  o.setProperty<"level">(3);
+  CHECK(told == 3);
+  o.setProperty<"radius">(5);
+  CHECK(told == 15);
 }
 
 TEST_CASE("a depends annotation that cannot be honoured is rejected by name")

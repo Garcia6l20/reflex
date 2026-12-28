@@ -296,3 +296,100 @@ TEST_CASE("a write and a reset from QML survive a slot deleting the object")
     CHECK(later == 0);
   }
 }
+
+namespace overriding
+{
+struct tower : qt::object<tower>
+{
+  [[= qt::prop{}]] int level = 1;
+
+  [[= qt::prop{}, = qt::depends<^^level>]] virtual int range() const
+  {
+    return level;
+  }
+};
+struct silent : qt::object<silent, tower>
+{
+  int range() const override
+  {
+    return 10 * level;
+  }
+};
+struct constant : qt::object<constant, tower>
+{
+  [[= qt::prop{.constant = true}]] int range() const override
+  {
+    return 7;
+  }
+};
+struct under_constant : qt::object<under_constant, constant>
+{
+  [[= qt::prop{.constant = true}]] int range() const override
+  {
+    return 8;
+  }
+};
+struct last : qt::object<last, tower>
+{
+  [[= qt::prop{.constant = true, .final = true}]] int range() const override
+  {
+    return 9;
+  }
+};
+struct renamed : qt::object<renamed, tower>
+{
+  [[= qt::prop{.constant = true, .name = "reach"}]] int range() const override
+  {
+    return 6;
+  }
+};
+struct repeated : qt::object<repeated, tower>
+{
+  [[= qt::prop{.name = "range"}]] int m_range = 5;
+};
+}
+
+TEST_CASE("the engine warns of a repeated property, and not of an override")
+{
+  application();
+  using namespace overriding;
+
+  static QStringList warnings;
+  const auto         read = [](QObject& object) -> int
+  {
+    warnings.clear();
+    const auto previous = qInstallMessageHandler(
+        [](QtMsgType, QMessageLogContext const&, QString const& text) { warnings.push_back(text); });
+    int value = 0;
+    {
+      QQmlEngine engine;
+      QQmlEngine::setObjectOwnership(&object, QQmlEngine::CppOwnership);
+      value = engine.newQObject(&object).property("range").toInt();
+    }
+    qInstallMessageHandler(previous);
+    return value;
+  };
+
+  silent         inherits;
+  constant       overrides;
+  under_constant twice;
+  last           ends;
+  renamed        beside;
+  CHECK(read(inherits) == 10);
+  CHECK(warnings.join(u'\n').toStdString() == "");
+  CHECK(read(overrides) == 7);
+  CHECK(warnings.join(u'\n').toStdString() == "");
+  CHECK(read(twice) == 8);
+  CHECK(warnings.join(u'\n').toStdString() == "");
+  CHECK(read(ends) == 9);
+  CHECK(warnings.join(u'\n').toStdString() == "");
+  CHECK(read(beside) == 6);
+  CHECK(warnings.join(u'\n').toStdString() == "");
+
+  repeated hides;
+  CHECK(read(hides) == 5);
+#if QT_VERSION >= QT_VERSION_CHECK(6, 11, 0)
+  CHECK(warnings.join(u'\n').toStdString().contains(
+      "overrides a member of the base object. Consider renaming it or adding final or override"));
+#endif
+}

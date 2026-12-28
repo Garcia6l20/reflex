@@ -1662,6 +1662,102 @@ consteval auto follow_advice(meta::info Base, meta::info Input, std::string cons
   return "connect(this, &" + base + "::" + signal + ", this, [this] { " + call + "; })";
 }
 
+consteval auto overridden_property_in(meta::info       Class,
+                                      meta::info       reader,
+                                      std::string_view name,
+                                      bool             object) -> meta::info
+{
+  constexpr auto ctx = meta::access_context::unchecked();
+  for(auto b : bases_of(Class, meta::access_context::unprivileged()))
+  {
+    const auto base  = dealias(type_of(b));
+    const auto found = property_named(base, name);
+    if(found != meta::null and object == meta::is_subclass_of(base, ^^qt::object, ctx))
+    {
+      const auto hidden = accessor_for<^^getter_t>(base, found);
+      if(hidden != meta::null and meta::is_virtual(hidden) and has_identifier(hidden)
+         and identifier_of(hidden) == identifier_of(reader)
+         and meta::is_const(hidden) == meta::is_const(reader))
+      {
+        return found;
+      }
+    }
+    if(const auto below = overridden_property_in(base, reader, name, object); below != meta::null)
+    {
+      return below;
+    }
+  }
+  return meta::null;
+}
+
+/** @brief the nearest property of a base that @p Property of @p Super overrides, or `meta::null`
+ *
+ * The two are published under one name, and the getter of the one overrides the
+ * getter of the other. Qt shows @p Property in place of it. A property of that
+ * name in between, which is no override, is passed over.
+ */
+consteval auto overridden_property_of(meta::info Super, meta::info Property) -> meta::info
+{
+  const auto reader = accessor_for<^^getter_t>(Super, Property);
+  if(reader == meta::null or not meta::is_override(reader) or not has_identifier(reader))
+  {
+    return meta::null;
+  }
+  return overridden_property_in(
+      Super,
+      reader,
+      published_name_of(Property),
+      meta::is_subclass_of(Super, ^^qt::object, meta::access_context::unchecked()));
+}
+
+/** @brief what `Q_PROPERTY` says of overriding, `VIRTUAL`, `OVERRIDE` or neither */
+enum class accessor_kind
+{
+  plain,
+  overridable,
+  overriding
+};
+
+/** @brief what the getter of @p Property of @p Super makes of the property
+ *
+ * The QML engine warns when a property hides an overridable one and is not
+ * overriding, and when it is overriding and hides none. moc refuses both next
+ * to `FINAL`.
+ */
+consteval auto accessor_kind_of(meta::info Super, meta::info Property) -> accessor_kind
+{
+  const auto reader = accessor_for<^^getter_t>(Super, Property);
+  const auto spec   = property_spec_of(Property);
+  if(reader == meta::null or not meta::is_virtual(reader) or not spec.read or spec.final)
+  {
+    return accessor_kind::plain;
+  }
+  return overridden_property_of(Super, Property) == meta::null ? accessor_kind::overridable
+                                                               : accessor_kind::overriding;
+}
+
+/** @brief rejects a dependent property @p Property that overrides a dependent one of a base
+ *
+ * Qt shows the override alone. The base goes on announcing its own property, for
+ * its own inputs, and nobody hears that.
+ */
+consteval void check_overridden_depends(meta::info Super, meta::info Property)
+{
+  for(auto base = overridden_property_of(Super, Property); base != meta::null;
+      base      = overridden_property_of(parent_of(base), base))
+  {
+    const std::string name{published_name_of(Property)};
+    REFLEX_META_CHECK(not meta::has_annotation(base, ^^depends_t),
+                      "the property " + name + " of " + class_name_of(Super)
+                          + " overrides the one of " + class_name_of(parent_of(base))
+                          + ", and both carry qt::depends; Qt shows the override alone, which "
+                            "hears nothing of the inputs of the base: drop prop{} and qt::depends "
+                            "from the override, and call announce<\""
+                          + name + "\">() after a change of an input of its own",
+                      Property);
+  }
+}
+
 /** @brief rejects a `depends` annotation of @p Super that cannot be honoured
  *
  * An input comes before what depends on it. In the class nothing else can be
@@ -1698,6 +1794,7 @@ consteval void check_depends(meta::info Super)
                       named + " carries qt::depends and is declared .constant = true; drop one of "
                               "the two",
                       m);
+    check_overridden_depends(Super, m);
     const auto inputs = inputs_of(m);
     REFLEX_META_CHECK(inputs.count > 0,
                       named + " carries an empty qt::depends<>; name the properties it is computed "

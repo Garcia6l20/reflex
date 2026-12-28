@@ -653,6 +653,11 @@ s.ratioChanged(s.property<"ratio">());
 - The function has to be callable with no argument. It returns something Qt can copy,
   by value or by reference, so no array and no `std::unique_ptr`. It cannot be `static`, nor a
   slot or an invocable as well. A virtual one answers the override.
+- A virtual getter publishes its property as `VIRTUAL`, and an override with a `prop{}` of the same
+  name as `OVERRIDE`, where Qt has the two, from 6.11 on. The QML engine then warns when another
+  property of a derived class, in C++ or in QML, takes the name. It also warns of an override of a
+  property that moc published as `VIRTUAL`, which reflection does not see: drop its `prop{}`, or
+  declare it `.final = true`.
 - In a gadget it has to be `const` too. An object may have one that is not, to
   [hand out a member](#handing-out-a-member).
 - **By name always works.** It is no member, so `set(area, 12)` does not compile, `connect` on it
@@ -741,8 +746,12 @@ p.set(p.width, 5);    // widthChanged(5), areaChanged(15), costChanged(150)
 - For an input of a base, declare a notifier and connect the base's property to
   `announce<"area">()`, or call that after each write when the input has no signal. The compile
   error writes the line.
-- An override with a `prop{}` of its own is a second property, and Qt shows that one. What the base
-  announces for its own does not reach it. An override without `prop{}` has no such trap.
+- An override of a property with `qt::depends` takes no annotation. What the base announces carries
+  the value of the override. For an input of its own the override calls `announce<"range">()` after a
+  change of it. `prop{}` with `qt::depends` on the override as well is a compile error: Qt shows that
+  one alone, and it hears nothing of the inputs of the base. With a notifier, a setter or
+  `.notify = false` instead it compiles and is a property of its own, and what the base announces
+  does not reach it.
 - A listener or a slot on the way may delete the object. The rest is not announced then.
 
 ### Announcing a change
@@ -1577,6 +1586,7 @@ documents and the `.qmltypes`, and a unit test compares the metaobjects. What di
   function pointer parameter is found only in the exact spelling of `methodSignature()`.
 - **The metatypes document** always qualifies an own enumeration, where moc writes what the
   author wrote. `qmltyperegistrar` resolves either.
+- **`VIRTUAL` and `OVERRIDE`** follow from the getter, where moc writes them only when told.
 - **Resetting a constant property** is a compile error, where moc accepts `RESET` next to
   `CONSTANT`.
 - **`EnumOrFlag`** is set on enumerations only. moc sets it on every type it cannot resolve.

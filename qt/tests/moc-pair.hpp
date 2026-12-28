@@ -596,3 +596,33 @@ struct twin_computed_gadget : mocqt::gadget<twin_computed_gadget>
     return 1;
   }
 };
+
+/** @brief overridable properties, matching `mirror_overridable` */
+struct twin_overridable : mocqt::object<twin_overridable>
+{
+  [[= mocqt::prop{.constant = true}]] virtual int area() const
+  {
+    return 1;
+  }
+  [[= mocqt::prop{.constant = true}]] virtual int sides() const
+  {
+    return 1;
+  }
+  [[= mocqt::prop{.constant = true, .final = true}]] virtual int fixed() const
+  {
+    return 1;
+  }
+};
+
+/** @brief a class overriding them, matching `mirror_overriding` */
+struct twin_overriding : mocqt::object<twin_overriding, twin_overridable>
+{
+  [[= mocqt::prop{.constant = true}]] int area() const override
+  {
+    return 2;
+  }
+  [[= mocqt::prop{.constant = true, .name = "corners"}]] int sides() const override
+  {
+    return 2;
+  }
+};

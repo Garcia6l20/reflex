@@ -26,6 +26,8 @@ REFLEX_QT_MODULE(pair_types, m)
   m.expose<twin_named>();
   m.expose<twin_computed>();
   m.expose<twin_computed_gadget>();
+  m.expose<twin_overridable>();
+  m.expose<twin_overriding>();
 }
 
 int main(int argc, char** argv) { return reflex::qt::moc::export_main<pair_types>(argc, argv); }

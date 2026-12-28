@@ -376,6 +376,22 @@ static auto unqualified_notifiers(std::vector<std::string> rows, std::string_vie
   return rows;
 }
 
+/** @brief the raw flags, for those `QMetaProperty` has no question for */
+static auto property_flags(QMetaObject const& meta) -> std::vector<uint>
+{
+  constexpr int count_at = 6;
+  constexpr int data_at  = 7;
+  constexpr int fields   = 5;
+  constexpr int flags_at = 2;
+
+  std::vector<uint> flags;
+  for(uint i = 0; i < meta.d.data[count_at]; ++i)
+  {
+    flags.push_back(meta.d.data[meta.d.data[data_at] + fields * i + flags_at]);
+  }
+  return flags;
+}
+
 static auto property_rows(QMetaObject const& meta) -> std::vector<std::string>
 {
   std::vector<std::string> rows;
@@ -495,6 +511,10 @@ TEST_CASE("the metaobject reflex builds is the one moc builds for the mirror")
         == method_rows(mirror_computed::staticMetaObject));
   CHECK(property_rows(twin_computed_gadget::staticMetaObject)
         == property_rows(mirror_computed_gadget::staticMetaObject));
+  CHECK(property_flags(twin_overridable::staticMetaObject)
+        == property_flags(mirror_overridable::staticMetaObject));
+  CHECK(property_flags(twin_overriding::staticMetaObject)
+        == property_flags(mirror_overriding::staticMetaObject));
   CHECK(twin_reset::staticMetaObject.property(twin_reset::staticMetaObject.propertyOffset())
             .isResettable());
 

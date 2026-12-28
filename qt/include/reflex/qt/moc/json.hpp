@@ -249,6 +249,13 @@ template <typename T> auto describe() -> class_meta
     described_property.required   = spec.required;
     described_property.type       = std::string{type_text};
 
+    if constexpr(detail::moc_accessor_kind.has_value())
+    {
+      constexpr auto kind          = qt::detail::accessor_kind_of(^^T, p);
+      described_property.override_ = kind == qt::detail::accessor_kind::overriding;
+      described_property.virtual_  = kind == qt::detail::accessor_kind::overridable;
+    }
+
     if constexpr(spec.read and reader != meta::null)
     {
       described_property.read = std::string{identifier_of(reader)};

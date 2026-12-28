@@ -31,6 +31,22 @@ consteval std::size_t string_table_bytes(std::span<const constant_string> string
   return total;
 }
 
+/** @brief the flag of a property that moc calls @p name, 0 where this Qt has none
+ *
+ * `Virtual` and `Override` are younger than the oldest Qt supported here.
+ */
+consteval uint property_flag_named(std::string_view name)
+{
+  for(auto e : enumerators_of(^^QtMocConstants::PropertyFlags))
+  {
+    if(identifier_of(e) == name)
+    {
+      return uint(extract<QtMocConstants::PropertyFlags>(e));
+    }
+  }
+  return 0;
+}
+
 /** @brief the moc string table of @p Strings, shaped as `metaObjectData` consumes it
  *
  * `QtMocHelpers::StringRefStorage` cannot take its place: it deduces every
@@ -797,6 +813,14 @@ template <typename Tag, typename Super> struct meta_strings
     if constexpr(spec.required)
     {
       flags |= QMC::Required;
+    }
+    if constexpr(constexpr auto kind = accessor_kind_of(^^Super, p); kind == accessor_kind::overridable)
+    {
+      flags |= property_flag_named("Virtual");
+    }
+    else if constexpr(kind == accessor_kind::overriding)
+    {
+      flags |= property_flag_named("Override");
     }
     if constexpr(is_enum_or_flags(declared_type_of(p)))
     {
