@@ -38,6 +38,43 @@ template <typename Notifier> inline bool index_of_notifier(void** a, Notifier no
   return true;
 }
 
+/** @brief @p index of a method, counted from the first of `QObject`, as a base is told of it
+ *
+ * Qt asks a class for the index of a signal, then its bases for as long as the
+ * answer is negative. Only the class knows the member functions it adds for the
+ * signals it inherits, and only the base may answer the index. So the class
+ * leaves this number behind, below the -1 that stands for no answer.
+ */
+constexpr int encoded_method_index(int index)
+{
+  return -2 - index;
+}
+
+/** @brief answers for @p meta_object the index a derived class left behind
+ *
+ * This leans on a private contract of Qt. `QObject::connect`, `disconnect` and
+ * `QMetaMethod::fromSignal` ask the base after the class while the index is
+ * negative, and hand every class the same variable without setting it back to
+ * -1. Were it set back, `connect` would warn "signal not found" at run time and
+ * nothing would fail to compile.
+ *
+ * @return whether there was one, for this class or for a base of it
+ */
+inline bool take_encoded_index(void** a, QMetaObject const& meta_object, int method_count) noexcept
+{
+  int& index = *static_cast<int*>(a[0]);
+  if(index >= -1)
+  {
+    return false;
+  }
+  const int local = encoded_method_index(index) - meta_object.methodOffset();
+  if(local >= 0 and local < method_count)
+  {
+    index = local;
+  }
+  return true;
+}
+
 /** @brief links the metaobject of the published class @p T, wherever it is kept */
 template <typename T> constexpr QMetaObject::SuperData super_data_of();
 
@@ -165,6 +202,22 @@ template <typename Super> struct gadget_impl
     {
       if constexpr(strings::is_object)
       {
+        if(take_encoded_index(a, Super::staticMetaObject, int(strings::method_count)))
+        {
+          return;
+        }
+        template for(constexpr auto p : define_static_array(inherited_notified_of(^^Super)))
+        {
+          using owner           = [:parent_of(p):];
+          constexpr auto signal = gadget_impl<owner>::strings::generated_index_of(p);
+          if(index_of_notifier(
+                 a, &Super::template propertyChanged<constant_string{published_name_of(p)}>, -1))
+          {
+            *static_cast<int*>(a[0]) =
+                encoded_method_index(owner::staticMetaObject.methodOffset() + int(signal));
+            return;
+          }
+        }
         template for(constexpr auto i : std::views::iota(0uz, strings::method_count))
         {
           if constexpr(strings::methods[i].kind == method_kind::signal_member

@@ -1896,6 +1896,37 @@ consteval auto reachable_property_named(meta::info Super, std::string_view name)
   return meta::null;
 }
 
+consteval void collect_inherited_notified(meta::info               Super,
+                                          meta::info               Class,
+                                          std::vector<meta::info>& found)
+{
+  for(auto b : bases_of(Class, meta::access_context::unprivileged()))
+  {
+    const auto base = dealias(type_of(b));
+    if(not meta::is_subclass_of(base, ^^qt::object, meta::access_context::unchecked()))
+    {
+      continue;
+    }
+    for(auto const& p : published_names_of(base))
+    {
+      if(property_spec_of(p.member).notifying() and notifier_for(p.member) == meta::null
+         and reachable_property_named(Super, published_name_of(p.member)) == p.member)
+      {
+        found.push_back(p.member);
+      }
+    }
+    collect_inherited_notified(Super, base, found);
+  }
+}
+
+/** @brief the properties @p Super inherits with a generated notify signal, but those it hides */
+consteval auto inherited_notified_of(meta::info Super) -> std::vector<meta::info>
+{
+  std::vector<meta::info> found;
+  collect_inherited_notified(Super, Super, found);
+  return found;
+}
+
 /** @brief rejects @p name when it is the C++ name of a property published under another one */
 consteval void check_not_renamed(meta::info Super, std::string_view name)
 {
@@ -1908,20 +1939,26 @@ consteval void check_not_renamed(meta::info Super, std::string_view name)
                     Super);
 }
 
-/** @brief the property named @p name in @p Super, rejecting a name it does not declare */
+/** @brief the property of an object published as @p name in @p Super or a base of it
+ *
+ * Rejects an unknown name, and a property of a base that is a gadget.
+ */
 consteval auto required_property_named(meta::info Super, std::string_view name) -> meta::info
 {
-  const auto p = property_named(Super, name);
+  const auto p = reachable_property_named(Super, name);
   if(p == meta::null)
   {
-    const auto found = reachable_property_named(Super, name);
-    REFLEX_META_CHECK(found == meta::null,
-                      "the property " + std::string{name} + " of " + class_name_of(Super)
-                          + " is declared by " + class_name_of(parent_of(found)) + "; write "
-                          + std::string{display_string_of(parent_of(found))}
-                          + "::propertyChanged<\"" + std::string{name} + "\">",
-                      Super);
     check_not_renamed(Super, name);
+  }
+  else
+  {
+    REFLEX_META_CHECK(meta::is_subclass_of(parent_of(p),
+                                           ^^qt::object,
+                                           meta::access_context::unchecked()),
+                      "the property " + std::string{name} + " of " + class_name_of(Super)
+                          + " is declared by " + class_name_of(parent_of(p))
+                          + ", which is a gadget and has no signals",
+                      Super);
   }
   REFLEX_META_CHECK(p != meta::null,
                     class_name_of(Super) + " declares no property named "

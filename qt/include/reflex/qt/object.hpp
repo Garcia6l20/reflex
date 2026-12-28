@@ -105,7 +105,8 @@ public:
    * Only a property whose annotation leaves `.notify` on has one, so naming a
    * property declared `.notify = false` is a compile error rather than a
    * connect target that never fires. What depends on the property is announced
-   * after it.
+   * after it. A property of a base is named on the derived class as well, and
+   * one the class publishes under the same name comes first.
    */
   template <constant_string name>
     requires(detail::notifier_carries_value(detail::required_property_named(^^Super, *name)))
@@ -143,7 +144,13 @@ private:
 
     [[maybe_unused]] static constexpr bool checked = detail::check_notifying(declared);
 
-    if constexpr(detail::has_dependents_on(^^Super, declared))
+    if constexpr(parent_of(declared) != dealias(^^Super))
+    {
+      using owner = [:parent_of(declared):];
+      static_cast<owner&>(static_cast<Super&>(*this))
+          .owner::template propertyChanged<name>(std::move(value)...);
+    }
+    else if constexpr(detail::has_dependents_on(^^Super, declared))
     {
       auto& self = static_cast<Super&>(*this);
       detail::announce_with_dependents<Super, declared>(

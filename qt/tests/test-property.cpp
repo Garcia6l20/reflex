@@ -1539,9 +1539,7 @@ TEST_CASE("a property query the class cannot answer is rejected at compile time"
     REFLEX_CONSTEVAL_THROWS_WITH("the property bare is a const member and publishes no notify "
                                  "signal",
                                  qtd::check_notifying(^^immutable::bare));
-    REFLEX_CONSTEVAL_THROWS_WITH("the property open of driving is declared by locked; write "
-                                 "locked::propertyChanged<\"open\">",
-                                 qtd::required_property_named(^^driving, "open"));
+    REFLEX_CONSTEVAL_NOTHROW(qtd::required_property_named(^^driving, "open"));
     REFLEX_CONSTEVAL_THROWS_WITH("accessed declares no property named nope",
                                  qtd::required_property_named(^^accessed, "nope"));
     REFLEX_CONSTEVAL_THROWS_WITH("accessed and its public bases declare no member named nope",
@@ -2975,6 +2973,8 @@ TEST_CASE("a derived class reaches the published name, and can take it over")
   CHECK(r.m_boost == 9);
   r.car::propertyChanged<"speed">(11);
   CHECK(seen == 11);
+  r.propertyChanged<"speed">(12);
+  CHECK(seen == 12);
 
   shadowing s;
   s.setProperty<"speed">(12);
@@ -3044,8 +3044,8 @@ TEST_CASE("a published name that cannot be used is rejected")
                                  detail::required_member_named(^^racer, "m_speed"));
     REFLEX_CONSTEVAL_THROWS_WITH("m_speed of car is published as speed; write <\"speed\">",
                                  detail::required_property_named(^^car, "m_speed"));
-    REFLEX_CONSTEVAL_THROWS_WITH("car::propertyChanged<\"speed\">",
-                                 detail::required_property_named(^^racer, "speed"));
+    REFLEX_CONSTEVAL_THROWS_WITH("m_speed of racer is published as speed; write <\"speed\">",
+                                 detail::required_property_named(^^racer, "m_speed"));
   }
   static_assert(reflex::qt::prop{true, false}.write == false);
 }

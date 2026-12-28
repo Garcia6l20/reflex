@@ -496,8 +496,12 @@ TEST_CASE("README: a reflex class derives from another reflex class")
   CHECK(base_widget::staticMetaObject.superClass() == &QObject::staticMetaObject);
 
   derived_widget w;
+  int            level = 0;
+  REQUIRE(QObject::connect(
+      &w, &derived_widget::propertyChanged<"level">, [&level](int value) { level = value; }));
   CHECK(w.setProperty("level", 3));
   CHECK(w.level == 3);
+  CHECK(level == 3);
   CHECK(w.depth == 0);
 }
 
@@ -1141,7 +1145,7 @@ struct derived_recorder : qt::object<derived_recorder, recorder>
 {
   void emit_alone()
   {
-    recorder::propertyChanged<"peak">(peak);
+    propertyChanged<"peak">(peak);
   }
 };
 struct prefixed : qt::object<prefixed>

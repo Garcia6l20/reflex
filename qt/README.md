@@ -130,7 +130,8 @@ struct derived_widget : qt::object<derived_widget, base_widget>
 };
 ```
 
-An inherited property is written and notified through the class that declares it.
+An inherited property is written like one of the class, and
+`&derived_widget::propertyChanged<"level">` names its notify signal.
 
 An object can derive a published struct as a second base,
 `struct w : qt::object<w>, vec2`. The properties of `vec2` stay in C++, and Qt does not see
@@ -818,8 +819,8 @@ struct marker : qt::object<marker>
   announced before what depends on one of the class itself.
 
 `propertyChanged<"x">(value)` emits the generated signal and announces what depends on `x`, without
-the listener of `x`. In a derived class, name the class that declares the property,
-`recorder::propertyChanged<"peak">`. `announce` needs neither the value nor the class.
+the listener of `x`. A derived class may emit the signal of a property it inherits.
+`announce` needs no value.
 
 ### Naming conventions
 

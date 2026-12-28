@@ -71,7 +71,7 @@ inline auto stress_shots() -> std::string
       shells(&QAbstractItemModel::rowsRemoved),
       shells(&QAbstractItemModel::modelAboutToBeReset),
       shells(&QAbstractItemModel::modelReset),
-      shells(&ObjectModel<Shell>::propertyChanged<"count">),
+      shells(&ShellModel::propertyChanged<"count">),
   };
 
   const auto ready = [](Game* game) {

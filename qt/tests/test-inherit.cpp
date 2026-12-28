@@ -785,3 +785,106 @@ TEST_CASE("a parent that is itself an object base is rejected by name")
         detail::published_signals<bad_parent::wrapped_timer>());
   }
 }
+
+namespace inherited_signal
+{
+namespace qt  = reflex::qt;
+namespace qtd = reflex::qt::detail;
+
+struct engine : qt::object<engine>
+{
+  [[= qt::prop{}]] int                power = 0;
+  [[= qt::prop{}]] int                heat  = 0;
+  [[= qt::prop{}]] int                load  = 0;
+  [[= qt::prop{.read = false}]] int   sink  = 0;
+  [[= qt::prop{.notify = false}]] int mute  = 0;
+
+  [[= qt::prop{}, = qt::depends<^^power>]] int twice() const
+  {
+    return 2 * power;
+  }
+
+  [[= qt::notifier<^^load>]] signal<int> loadMoved{this};
+};
+struct motor : qt::object<motor, engine>
+{
+  signal<int> spun{this};
+
+  [[= qt::prop{}]] int speed = 0;
+};
+struct turbo : qt::object<turbo, motor>
+{
+  [[= qt::prop{}]] double heat = 0;
+};
+template <typename T> struct counted : qt::object<counted<T>>
+{
+  [[= qt::prop{}]] T count{};
+};
+struct tally : qt::object<tally, counted<int>>
+{
+};
+struct [[= qt::publish]] label
+{
+  [[= qt::prop{}]] int size = 0;
+};
+struct tagged : qt::object<tagged>, label
+{
+};
+}
+
+TEST_CASE("a derived class names the notify signal of a property it inherits")
+{
+  using namespace inherited_signal;
+  turbo      t;
+  int        power = 0;
+  int        twice = 0;
+  int        speed = 0;
+  int        sinks = 0;
+  double     heat  = 0;
+  int        below = 0;
+  const auto store = [](auto& to) { return [&to](auto value) { to = value; }; };
+  REQUIRE(QObject::connect(&t, &turbo::propertyChanged<"power">, store(power)));
+  REQUIRE(QObject::connect(&t, &turbo::propertyChanged<"twice">, store(twice)));
+  REQUIRE(QObject::connect(&t, &turbo::propertyChanged<"speed">, store(speed)));
+  REQUIRE(QObject::connect(&t, &turbo::propertyChanged<"sink">, [&sinks] { ++sinks; }));
+  REQUIRE(QObject::connect(&t, &turbo::propertyChanged<"heat">, store(heat)));
+  REQUIRE(QObject::connect(&t, &motor::propertyChanged<"heat">, store(below)));
+
+  t.setProperty<"power">(3);
+  t.setProperty<"speed">(4);
+  t.setProperty<"sink">(1);
+  t.setProperty<"heat">(1.5);
+  CHECK(power == 3);
+  CHECK(twice == 6);
+  CHECK(speed == 4);
+  CHECK(sinks == 1);
+  CHECK(heat == 1.5);
+  CHECK(below == 0);
+  t.engine::setProperty<"heat">(7);
+  CHECK(below == 7);
+  CHECK(heat == 1.5);
+
+  t.propertyChanged<"power">(9);
+  CHECK(power == 9);
+  CHECK(QMetaMethod::fromSignal(&turbo::propertyChanged<"power">)
+        == QMetaMethod::fromSignal(&engine::propertyChanged<"power">));
+  CHECK(QObject::disconnect(&t, &turbo::propertyChanged<"power">, nullptr, nullptr));
+  t.setProperty<"power">(5);
+  CHECK(power == 9);
+  CHECK(twice == 10);
+
+  tally c;
+  int   count = 0;
+  REQUIRE(QObject::connect(&c, &tally::propertyChanged<"count">, store(count)));
+  c.setProperty<"count">(2);
+  CHECK(count == 2);
+
+  consteval
+  {
+    REFLEX_CONSTEVAL_THROWS_WITH("turbo declares no property named pwoer",
+                                 qtd::required_property_named(^^turbo, "pwoer"));
+    REFLEX_CONSTEVAL_THROWS_WITH("the property size of tagged is declared by label, which is a "
+                                 "gadget and has no signals",
+                                 qtd::required_property_named(^^tagged, "size"));
+  }
+}
