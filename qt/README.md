@@ -606,7 +606,7 @@ void applied()
 
 ### Computed properties
 
-`qt::prop` on a `const` member function publishes what it returns, with no member behind it:
+`qt::prop` on a member function publishes what it returns, with no member behind it:
 
 ```cpp
 struct sheet : qt::object<sheet>
@@ -649,9 +649,11 @@ s.ratioChanged(s.property<"ratio">());
 - An object has to say how a change is announced, with `qt::depends`, a notifier, a setter or a
   resetter, or say that there is none, with `.notify = false` or `.constant = true`. Anything
   else is a compile error. A gadget has no signals and needs nothing.
-- The function has to be `const` and callable with no argument. It returns something Qt can copy,
+- The function has to be callable with no argument. It returns something Qt can copy,
   by value or by reference, so no array and no `std::unique_ptr`. It cannot be `static`, nor a
   slot or an invocable as well. A virtual one answers the override.
+- In a gadget it has to be `const` too. An object may have one that is not, to
+  [hand out a member](#handing-out-a-member).
 - **By name always works.** It is no member, so `set(area, 12)` does not compile, `connect` on it
   passes no value, and as a [slot](#binding-properties) it does nothing.
   `setProperty<"area">(12)`, `propertyChanged<"area">` and `announce<"area">()` have none of these
@@ -661,6 +663,37 @@ s.ratioChanged(s.property<"ratio">());
   not found*. Linked with `--icf=all`, which gives two equal functions one address, connect by
   name.
 - `^^area` does not compile when `area` is overloaded.
+
+#### Handing out a member
+
+An object that owns another one publishes a pointer to it:
+
+```cpp
+struct engine : qt::object<engine>
+{
+  using object::object;
+
+  [[= qt::prop{}]] int power = 90;
+};
+
+struct truck : qt::object<truck>
+{
+  [[= qt::prop{.constant = true}]] engine* motor()
+  {
+    return &motor_;
+  }
+  engine const* motor() const
+  {
+    return &motor_;
+  }
+
+private:
+  engine motor_{this};
+};
+```
+
+The overload without an annotation is for C++, where a `truck const` hands out an `engine const`.
+Qt reads the other one, so `property<"motor">()` on a `truck const` is a compile error.
 
 #### Following the inputs
 

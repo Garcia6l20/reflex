@@ -1557,8 +1557,11 @@ consteval void check_computed(meta::info Property)
                     named + "takes an explicit object parameter, which is not supported; make it a "
                             "const member function",
                     Property);
-  REFLEX_META_CHECK(meta::is_const(Property),
-                    named + "not const, and Qt reads a property from a const object; add const",
+  REFLEX_META_CHECK(meta::is_const(Property)
+                        or meta::is_subclass_of(parent_of(Property),
+                                                ^^qt::object,
+                                                meta::access_context::unchecked()),
+                    named + "not const, and Qt reads a property from a const gadget; add const",
                     Property);
   REFLEX_META_CHECK(callable_with(Property, 0),
                     named + "has a required parameter; a read passes none",

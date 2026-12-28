@@ -175,6 +175,32 @@ struct only_resets : qt::object<only_resets>
   int stored = 5;
 };
 
+struct tray : qt::object<tray>
+{
+  using object::object;
+
+  [[= qt::prop{}]] int count = 3;
+};
+struct drawer : qt::object<drawer>
+{
+  [[= qt::prop{}]] int width = 2;
+
+  [[= qt::prop{.constant = true}]] tray* contents()
+  {
+    return &tray_;
+  }
+  [[= qt::prop{}, = qt::depends<^^width>]] int counted()
+  {
+    ++reads;
+    return width * tray_.count;
+  }
+
+  int reads = 0;
+
+private:
+  tray tray_{this};
+};
+
 namespace bad
 {
 struct silent : qt::object<silent>
@@ -475,6 +501,35 @@ TEST_CASE("a gadget and a published struct compute properties")
   CHECK(s.property<"area">() == 9);
 }
 
+TEST_CASE("a getter of an object may hand out a member or change one")
+{
+  using namespace computed;
+  drawer d;
+  tray*  inside = d.findChild<tray*>();
+  REQUIRE(inside != nullptr);
+  CHECK(d.QObject::property("contents").value<tray*>() == inside);
+  CHECK(d.property<"contents">() == inside);
+  CHECK(d.property<^^drawer::contents>() == inside);
+
+  int told   = 0;
+  int silent = 0;
+  REQUIRE(QObject::connect(
+      &d, &drawer::propertyChanged<"counted">, [&told](int value) { told = value; }));
+  REQUIRE(QObject::connect(&d, &drawer::counted, [&silent] { ++silent; }));
+  d.set(d.width, 5);
+  CHECK(told == 15);
+  CHECK(silent == 1);
+  CHECK(d.QObject::property("counted").toInt() == 15);
+  CHECK(d.reads > 0);
+
+  consteval
+  {
+    REFLEX_CONSTEVAL_THROWS_WITH("the property contents is read from a const object, and its "
+                                 "getter contents is not const; add const to it",
+                                 qtd::check_const_read(^^drawer::contents, ^^drawer::contents));
+  }
+}
+
 TEST_CASE("a computed property nothing announces is rejected on an object alone")
 {
   using namespace computed;
@@ -516,7 +571,8 @@ TEST_CASE("a function that cannot be read as a property is rejected by name")
         qtd::validate_properties(^^computed::bad::constant_member_setter));
     REFLEX_CONSTEVAL_THROWS_WITH("has no property of type int to connect; annotate the member",
                                  qtd::check_connectable(^^computed::hidden, ^^int));
-    REFLEX_CONSTEVAL_THROWS_WITH("computed and not const",
+    REFLEX_CONSTEVAL_THROWS_WITH("the property area of not_const is computed and not const, and Qt "
+                                 "reads a property from a const gadget; add const",
                                  qtd::validate_properties(^^computed::bad::not_const));
     REFLEX_CONSTEVAL_THROWS_WITH("computed and static",
                                  qtd::validate_properties(^^computed::bad::is_static));

@@ -217,13 +217,17 @@ public:
   }
   [[= qt::notifier<^^empty>]] signal<bool> emptyChanged{this};
 
-  [[= qt::prop{.constant = true}]] TowerModel* towers() const
+  [[= qt::prop{.constant = true}]] TowerModel* towers()
+  {
+    return &towers_;
+  }
+  TowerModel const* towers() const
   {
     return &towers_;
   }
 
   /** @brief one @ref Offer for each kind of tower */
-  [[= qt::prop{.constant = true}]] QList<Offer*> shop() const
+  [[= qt::prop{.constant = true}]] QList<Offer*> shop()
   {
     return {&gun_, &frost_, &mortar_};
   }
@@ -382,12 +386,16 @@ public:
     return loop.isActive();
   }
 
-  [[= qt::prop{.constant = true}]] CreepModel* creeps() const
+  [[= qt::prop{.constant = true}]] CreepModel* creeps()
   {
     return &creeps_;
   }
 
-  [[= qt::prop{.constant = true}]] ShellModel* shells() const
+  [[= qt::prop{.constant = true}]] ShellModel* shells()
+  {
+    return &shells_;
+  }
+  ShellModel const* shells() const
   {
     return &shells_;
   }
@@ -675,12 +683,12 @@ private:
     }
   }
 
-  mutable CreepModel      creeps_{this};
-  mutable TowerModel      towers_{this};
-  mutable ShellModel      shells_{this};
-  mutable Offer           gun_{*this, Tower::Kind::gun};
-  mutable Offer           frost_{*this, Tower::Kind::frost};
-  mutable Offer           mortar_{*this, Tower::Kind::mortar};
+  CreepModel              creeps_{this};
+  TowerModel              towers_{this};
+  ShellModel              shells_{this};
+  Offer                   gun_{*this, Tower::Kind::gun};
+  Offer                   frost_{*this, Tower::Kind::frost};
+  Offer                   mortar_{*this, Tower::Kind::mortar};
   qt::timer<^^tick>       loop{this};
   int                     round_ = 0;
   QMetaObject::Connection followed_;

@@ -24,6 +24,7 @@
 #include <source_location>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace qt = reflex::qt;
@@ -869,6 +870,36 @@ TEST_CASE("README: computed properties")
   REQUIRE(QObject::connect(&s, &sheet::ratioChanged, [&](double value) { ratio = value; }));
   s.ratioChanged(s.property<"ratio">());
   CHECK(ratio == 5);
+}
+
+struct engine : qt::object<engine>
+{
+  using object::object;
+
+  [[= qt::prop{}]] int power = 90;
+};
+
+struct truck : qt::object<truck>
+{
+  [[= qt::prop{.constant = true}]] engine* motor()
+  {
+    return &motor_;
+  }
+  engine const* motor() const
+  {
+    return &motor_;
+  }
+
+private:
+  engine motor_{this};
+};
+
+TEST_CASE("README: a computed property hands out a member")
+{
+  truck t;
+  CHECK(t.property<"motor">()->power == 90);
+  CHECK(t.QObject::property("motor").value<engine*>() == t.property<"motor">());
+  CHECK(std::as_const(t).motor()->power == 90);
 }
 
 struct recorder : qt::object<recorder>
