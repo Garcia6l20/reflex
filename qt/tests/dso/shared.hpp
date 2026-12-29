@@ -64,6 +64,27 @@ struct DSO_TEST_API ground : qt::object<ground>
   void tell();
 };
 
+/** @brief follows a @ref ground, or another of its kind, which either binary puts in place */
+struct DSO_TEST_API follower : qt::object<follower>
+{
+  [[= qt::prop{}]] ground*   on = nullptr;
+  qt::follow<^^on>           on_link{this};
+  [[= qt::prop{}]] follower* peer = nullptr;
+  qt::follow<^^peer>         peer_link{this};
+
+  [[= qt::prop{}, = qt::depends<qt::through<^^on, "level">, qt::through<^^peer, "seen">>]] int
+      seen() const
+  {
+    return on != nullptr ? on->level : peer != nullptr ? peer->seen() : -1;
+  }
+
+  void lead(ground* to_on);
+  void join(follower* to_peer);
+};
+
+/** @brief a new @ref follower, owned by the caller */
+DSO_TEST_API follower* make_follower();
+
 /** @brief a struct published by annotation, crossing inside a `QVariant` */
 struct [[= qt::publish]] DSO_TEST_API reading
 {

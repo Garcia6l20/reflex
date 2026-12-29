@@ -7,6 +7,7 @@
 
 #include <reflex/enum.hpp>
 
+#include <QtCore/qpointer.h>
 #include <QtCore/qstring.h>
 
 #include <algorithm>
@@ -25,11 +26,13 @@ class[[= qt::qml{}]] Game : public qt::object<Game>
 {
   friend qt::access<Game>;
 
+  CreepModel            creeps_{this};
+  qt::follow<^^creeps_> creeps_link_{this};
+  QPointer<Scores>      scores_;
+  qt::follow<^^scores_> scores_link_{this};
+
 public:
-  explicit Game(QObject* parent = nullptr) : object(parent)
-  {
-    connect(&creeps_, &CreepModel::count, this, [this] { announce<"empty">(); });
-  }
+  using object::object;
 
   enum class Phase
   {
@@ -49,10 +52,17 @@ public:
   /** @brief the number of the map on the board, the first is 1 */
   [[= qt::prop{.write = false}]] int map = 1;
 
-  /** @brief how many maps @ref openMap opens, which @ref scores tells or else @ref allow */
-  [[= qt::prop{.write = false}]] int mapsOpen = 1;
+  [[= qt::prop{}]] Scores* scores() const
+  {
+    return scores_;
+  }
 
-  [[= qt::prop{}]] Scores* scores = nullptr;
+  /** @brief how many maps @ref openMap opens, which @ref scores tells or else @ref allow */
+  [[= qt::prop{.compare = true},
+    = qt::depends<^^scores, qt::through<^^scores_, ^^Scores::mapsOpen>>]] int mapsOpen() const
+  {
+    return scores_ ? scores_->mapsOpen : allowed_;
+  }
 
   [[= qt::prop{.write = false}]] Phase phase = Phase::building;
   [[= qt::prop{.write = false}]] int   gold  = outpost::maps.front().gold;
@@ -211,11 +221,10 @@ public:
     return speed == 0;
   }
 
-  [[= qt::prop{}]] bool empty() const
+  [[= qt::prop{}, = qt::depends<qt::through<^^creeps_, ^^CreepModel::count>>]] bool empty() const
   {
     return creeps_.count == 0;
   }
-  [[= qt::notifier<^^empty>]] signal<bool> emptyChanged{this};
 
   [[= qt::prop{.constant = true}]] TowerModel* towers()
   {
@@ -332,7 +341,7 @@ public:
    */
   [[= qt::invocable]] void openMap(int next)
   {
-    if(next >= 1 and next <= mapsOpen)
+    if(next >= 1 and next <= mapsOpen())
     {
       renew(next);
     }
@@ -341,7 +350,8 @@ public:
   /** @brief Opens the first @p count maps, for a game without @ref scores. */
   void allow(int count)
   {
-    change(mapsOpen, std::clamp(count, 1, int(outpost::maps.size())));
+    allowed_ = std::clamp(count, 1, int(outpost::maps.size()));
+    announce<"mapsOpen">();
   }
 
   /** @brief Plays @p ticks of the wave, whatever the speed.
@@ -406,15 +416,15 @@ private:
     return outpost::maps[map - 1];
   }
 
-  /** @brief Learns from @ref scores which maps are open. */
-  [[= qt::listener<^^scores>]] void follow()
+  [[= qt::setter<^^scores>]] void setScores(Scores* next)
   {
-    disconnect(followed_);
-    if(scores != nullptr)
-    {
-      followed_ = connect(scores, &Scores::mapsOpen, this, &Game::allow);
-      allow(scores->mapsOpen);
-    }
+    scores_ = next;
+  }
+
+  /** @brief Keeps the maps open that are, for when the @ref scores are gone. */
+  [[= qt::listener<^^mapsOpen>]] void keep_open()
+  {
+    allowed_ = mapsOpen();
   }
 
   /** @brief Starts a new game on map number @p next, or on the present one. */
@@ -683,32 +693,26 @@ private:
     }
   }
 
-  CreepModel              creeps_{this};
-  TowerModel              towers_{this};
-  ShellModel              shells_{this};
-  Offer                   gun_{*this, Tower::Kind::gun};
-  Offer                   frost_{*this, Tower::Kind::frost};
-  Offer                   mortar_{*this, Tower::Kind::mortar};
-  qt::timer<^^tick>       loop{this};
-  int                     round_ = 0;
-  QMetaObject::Connection followed_;
-  int                     tick_          = 0;
-  int                     resumed_speed_ = 1;
-  bool                    ranges_wanted_ = false;
+  TowerModel        towers_{this};
+  ShellModel        shells_{this};
+  Offer             gun_{*this, Tower::Kind::gun};
+  Offer             frost_{*this, Tower::Kind::frost};
+  Offer             mortar_{*this, Tower::Kind::mortar};
+  qt::timer<^^tick> loop{this};
+  int               round_         = 0;
+  int               allowed_       = 1;
+  int               tick_          = 0;
+  int               resumed_speed_ = 1;
+  bool              ranges_wanted_ = false;
 };
 
 inline Tower::Tower(Game& game, Kind kind, cell place, shot_stats const& shot)
-    : object(game.towers()), kind{kind}, place{place}, name{name_of(kind)}, stats{shot}, game_{game}
-{
-  connect(&game, &Game::gold, this, [this] { announce<"canUpgrade">(); });
-  connect(&game, &Game::phase, this, [this] { announce<"canUpgrade">(); });
-}
+    : object(game.towers()), game_{game}, kind{kind}, place{place}, name{name_of(kind)}, stats{shot}
+{}
 
 inline Offer::Offer(Game& game, Tower::Kind kind)
-    : object(&game), kind{kind}, name{name_of(kind)}, price{price_of(kind)}, game_{game}
-{
-  connect(&game, &Game::gold, this, [this] { announce<"affordable">(); });
-}
+    : object(&game), game_{game}, kind{kind}, name{name_of(kind)}, price{price_of(kind)}
+{}
 
 inline bool Offer::affordable() const
 {

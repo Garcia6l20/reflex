@@ -42,6 +42,21 @@ void ground::tell()
   announce(quiet);
 }
 
+void follower::lead(ground* to_on)
+{
+  set(on, to_on);
+}
+
+void follower::join(follower* to_peer)
+{
+  set(peer, to_peer);
+}
+
+follower* make_follower()
+{
+  return new follower;
+}
+
 QVariant make_reading(int level)
 {
   return QVariant::fromValue(reading{level});

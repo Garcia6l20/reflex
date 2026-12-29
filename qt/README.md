@@ -793,8 +793,9 @@ p.set(p.width, 5);    // widthChanged(5), areaChanged(15), costChanged(150)
   `announce<"area">()`.
 - A signal without an argument shared by an input and its dependent is emitted once per change,
   after the listeners of both. One that carries the value is emitted for each.
-- The inputs are properties of the same class, declared above, or of
-  [a base](#following-an-input-of-a-base). Write `qt::depends` on the
+- The inputs are properties of the same class, declared above, of
+  [a base](#following-an-input-of-a-base), or of
+  [another object](#following-an-input-of-another-object). Write `qt::depends` on the
   declaration in the class, and not on a definition outside it, which other files do not see.
 - An override of a property with `qt::depends` takes no annotation. What the base announces carries
   the value of the override. For an input of its own the override calls `announce<"range">()` after a
@@ -849,6 +850,118 @@ d.resize(2, 6);       // depthChanged(2), widthChanged(6), then area, cost and v
 - Each write and each announcement asks the object for its derived dependents, about 25
   instructions. A `final` class is not asked. Declare a class `final` that is made in large numbers,
   or written often, and never derived.
+
+#### Following an input of another object
+
+`qt::through` names a property of the object that a member holds, and a `qt::follow` below that
+member makes the connection:
+
+```cpp
+class market;
+
+struct shopper : qt::object<shopper>
+{
+  [[= qt::prop{}]] market* at = nullptr;
+  qt::follow<^^at>         at_link{this};
+  [[= qt::prop{}]] int     money = 10;
+
+  [[= qt::prop{}, = qt::depends<^^money, qt::through<^^at, "price">>]] bool canBuy() const;
+};
+
+class market : public qt::object<market>
+{
+public:
+  [[= qt::prop{}]] int price = 12;
+};
+
+inline bool shopper::canBuy() const
+{
+  return at != nullptr and money >= at->price;
+}
+```
+
+```cpp
+market  near, far;
+shopper s;
+s.set(s.at, &near);           // atChanged, canBuyChanged(false)
+near.set(near.price, 8);      // canBuyChanged(true)
+far.set(far.price, 20);       // nobody follows it yet
+s.set(s.at, &far);            // atChanged, canBuyChanged(false)
+near.set(near.price, 5);      // nobody follows it any more
+```
+
+- The name is the one Qt knows, and serves for a class that is only declared so far. For a complete
+  one the reflection does as well, `qt::through<^^at, ^^market::price>`. Either is checked where the
+  constructor of the class is compiled, and the class of the holder has to be complete there.
+- The holder is a pointer, a `QPointer` or another smart pointer, a reference, or the object itself
+  as a member. It need not be a property. One `qt::follow` serves every property reached through
+  it. A class that derives another needs one of its own for what it computes.
+- A holder that is a property is an input too. When it changes, the class follows the new object
+  first, and then announces what depends on it, once and with the values of the new object. Null is
+  no object.
+- A plain assignment of the holder is not seen. Write it with `set` or `change`, or call
+  `announce(at)` after it, in the body of a constructor as well.
+- The other object announces its own change first. When it changes several of the properties
+  named, or one object is in two holders, a dependent of both is announced for each.
+- A property declared `.compare = true` is announced for the news of the other object in any case,
+  and for another object in the holder only when its value differs. Do not replace the holder
+  while that news is under way, from a slot on any signal of that object, on `destroyed` or on what
+  is announced for the news, if a compared property depends on it: the property can keep the value
+  told before.
+- When the object in a `QPointer` is destroyed, what depends on it is announced, and the pointer
+  is null by then. The holder itself is not announced. For a plain pointer nobody can tell: set it
+  to null before the object goes. When a compared property depends on it, `set(at, nullptr)` reads
+  the old object first, so a slot on `destroyed` is too late.
+- The connections end with the `qt::follow`, so a slot on `destroyed` may change the other object.
+  A `connect` of your own with `this` as the receiver is cut only after `destroyed`, when the class
+  is gone.
+- A member declared above the `qt::follow` that writes to the object from its own constructor or
+  destructor must not write what such a property depends on: the `qt::follow` does not exist there.
+- The other property needs a notify signal. One of a moc class is reached by name, and a name it does
+  not have is a warning at run time.
+- Two objects may follow each other. They stop when the values do, for a type with `operator==`.
+  Without one the announcement does not end and the program crashes.
+
+QML cannot assign a property whose type is a `QPointer`. For an object that may die first, keep the
+`QPointer` private and publish the plain pointer over it:
+
+```cpp
+class stall : public qt::object<stall>
+{
+  friend qt::access<stall>;
+
+  QPointer<market>  at_;
+  qt::follow<^^at_> at_link_{this};
+
+public:
+  [[= qt::prop{}]] market* at() const
+  {
+    return at_;
+  }
+
+  [[= qt::prop{}, = qt::depends<^^at, qt::through<^^at_, "price">>]] int price() const
+  {
+    return at_ ? at_->price : 0;
+  }
+
+private:
+  [[= qt::setter<^^at>]] void setAt(market* next)
+  {
+    at_ = next;
+  }
+};
+```
+
+```cpp
+stall s;
+auto* m = new market;
+s.setProperty<"at">(m);      // atChanged, priceChanged(12)
+m->set(m->price, 8);         // priceChanged(8)
+delete m;                    // priceChanged(0)
+```
+
+The computed property names both: `^^at` for another object, the `qt::through` for the news of the
+one that is there.
 
 #### Telling only a difference
 
@@ -1382,8 +1495,8 @@ s.metaObject()->className();  // "stack<int>"
 The base is dependent, so `signal` needs the `using` line, `set` and `announce` need `this->`, and
 the forms taking a name need `this->template`, `this->template announce<"depth">()`.
 
-A data member named in `qt::getter`, `qt::setter`, `qt::resetter`, `qt::listener`, `qt::notifier` or
-`qt::depends` needs a type that depends on a template parameter. GCC 16 takes any other one for a
+A data member named in `qt::getter`, `qt::setter`, `qt::resetter`, `qt::listener`, `qt::notifier`,
+`qt::depends` or `qt::through` needs a type that depends on a template parameter. GCC 16 takes any other one for a
 member of the template, not of the instantiation, and the class does not compile.
 `std::conditional_t<true, int, T>` is an `int` that depends on `T`, and in a `template <int N>`
 `std::conditional_t<N == 0, int, int>` is one that depends on `N`:

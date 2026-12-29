@@ -37,6 +37,7 @@ namespace reflex::qt
 template <typename Super, typename BaseT = void> class gadget;
 template <typename Super, typename ParentT> class object;
 template <typename T> struct defaulted;
+template <meta::info Holder> class follow;
 
 struct slot_t;
 struct invocable_t;
@@ -258,9 +259,47 @@ template <meta::info... Inputs> struct depends_t
  * A change of an input then announces the computed property after it, with its
  * listener and its notify signal, through any number of steps and once each.
  * The value is not compared. The inputs are properties of the same class,
- * declared above it, or of a `qt::object` it derives.
+ * declared above it, or of a `qt::object` it derives. @ref through names one of
+ * another object.
  */
 template <meta::info... Inputs> inline constexpr depends_t<Inputs...> depends{};
+
+namespace detail
+{
+/** @brief a property of another object, by its published name or by its reflection */
+struct far_ref
+{
+  constant_string name{""};
+  meta::info      property = meta::null;
+
+  consteval far_ref(char const* published) : name{published}
+  {}
+
+  consteval far_ref(meta::info reflected) : property{reflected}
+  {}
+};
+
+template <meta::info Holder, far_ref Far> struct through_t
+{
+};
+}
+
+/** @brief names in @ref depends a property of the object that the member @p Holder holds
+ *
+ * ```cpp
+ * Game*               game;
+ * qt::follow<^^game> game_link{this};
+ *
+ * [[= prop{}, = depends<^^level, through<^^game, "gold">>]] bool canUpgrade() const;
+ * ```
+ *
+ * @p Far is the name of the property, for a class that is not complete yet, or its
+ * reflection. The holder is a pointer, a smart pointer such as `QPointer`, a
+ * reference or the object itself. The class declares a @ref follow for it. A holder
+ * that is a property is an input as well.
+ */
+template <meta::info Holder, detail::far_ref Far>
+inline constexpr meta::info through = ^^detail::through_t<Holder, Far>;
 
 namespace detail
 {
@@ -691,14 +730,86 @@ struct property_ref
   }
 };
 
+/** @brief a `qt::through` in the `depends` annotation of a property */
+struct far_input
+{
+  meta::info  holder;
+  meta::info  property;
+  char const* name;
+};
+
+consteval bool is_through(meta::info Input)
+{
+  return is_type(Input) and meta::is_template_instance_of(Input, ^^through_t);
+}
+
+/** @brief whether a `qt::through` is an annotation of @p Member itself, where nothing reads it */
+consteval bool has_stray_through(meta::info Member)
+{
+  return std::ranges::any_of(annotations_of(Member),
+                             [](meta::info a)
+                             {
+                               return dealias(meta::remove_const(type_of(a)))
+                                       == dealias(^^std::meta::info)
+                                  and is_through(extract<meta::info>(a));
+                             });
+}
+
+consteval auto scan_far_inputs(meta::info Property) -> std::vector<far_input>
+{
+  std::vector<far_input> found;
+  for(auto a : meta::annotations_of_with(Property, ^^depends_t))
+  {
+    for(auto argument : template_arguments_of(type_of(a)))
+    {
+      if(const auto input = extract<meta::info>(argument); is_through(input))
+      {
+        const auto named = template_arguments_of(input);
+        const auto far   = extract<far_ref>(named[1]);
+        found.push_back({property_ref{extract<meta::info>(named[0])}.value,
+                         property_ref{far.property}.value,
+                         std::define_static_string(*far.name)});
+      }
+    }
+  }
+  return found;
+}
+
+template <meta::info Property> constexpr auto kept_far_inputs = keep(scan_far_inputs(Property));
+
+/** @brief what the computed @p Property reaches with `qt::through` */
+consteval auto far_inputs_of(meta::info Property) -> constant_list<far_input>
+{
+  return recall<constant_list<far_input>>(^^kept_far_inputs, {Property});
+}
+
+/** @brief whether @p Holder is a property that can get another object */
+consteval bool is_input_holder(meta::info Holder)
+{
+  return meta::is_nonstatic_data_member(Holder) and not is_uninstantiated(Holder)
+     and declares_property(parent_of(Holder), Holder) and not property_spec_of(Holder).constant;
+}
+
 consteval auto scan_inputs(meta::info Property) -> std::vector<meta::info>
 {
   std::vector<meta::info> found;
   for(auto a : meta::annotations_of_with(Property, ^^depends_t))
   {
-    for(auto input : template_arguments_of(type_of(a)))
+    for(auto argument : template_arguments_of(type_of(a)))
     {
-      found.push_back(property_ref{extract<meta::info>(input)}.value);
+      auto input = extract<meta::info>(argument);
+      if(is_through(input))
+      {
+        input = extract<meta::info>(template_arguments_of(input)[0]);
+        if(not is_input_holder(input))
+        {
+          continue;
+        }
+      }
+      if(const auto named = property_ref{input}.value; not std::ranges::contains(found, named))
+      {
+        found.push_back(named);
+      }
     }
   }
   return found;
@@ -706,7 +817,7 @@ consteval auto scan_inputs(meta::info Property) -> std::vector<meta::info>
 
 template <meta::info Property> constexpr auto kept_inputs = keep(scan_inputs(Property));
 
-/** @brief the properties the computed @p Property names in `qt::depends` */
+/** @brief the properties the computed @p Property names in `qt::depends`, and holders in `qt::through` */
 consteval auto inputs_of(meta::info Property) -> constant_list<meta::info>
 {
   return recall<constant_list<meta::info>>(^^kept_inputs, {Property});
@@ -1862,9 +1973,16 @@ consteval auto cure_for_input(meta::info Dependent, meta::info Input) -> std::st
 {
   const auto owner = has_parent(Input) ? parent_of(Input) : meta::null;
   if(owner == meta::null or not meta::is_type(owner) or not meta::is_class_type(owner)
-     or declares_property(owner, Input))
+     or is_uninstantiated(Input))
   {
     return "annotate it with prop{}";
+  }
+  if(declares_property(owner, Input))
+  {
+    return "name the member that holds the " + std::string{display_string_of(owner)}
+         + ", qt::through<^^holder, ^^" + std::string{display_string_of(owner)}
+         + "::" + std::string{identifier_of(Input)}
+         + ">, and declare a qt::follow<^^holder> link{this} below it";
   }
   if(const auto overridden = property_overridden_by(owner, Input); overridden != meta::null)
   {
@@ -1880,6 +1998,68 @@ consteval auto cure_for_input(meta::info Dependent, meta::info Input) -> std::st
          + "\">() when it changes, from its notify signal if it has one";
   }
   return "annotate it with prop{}";
+}
+
+/** @brief the members of @p Super that follow the object in @p Holder, one in a valid class */
+consteval auto links_of(meta::info Super, meta::info Holder) -> std::vector<meta::info>
+{
+  std::vector<meta::info> found;
+  for(auto m : meta::nonstatic_data_members_of(Super, meta::access_context::unchecked()))
+  {
+    const auto type = dealias(meta::remove_const(type_of(m)));
+    if(meta::is_template_instance_of(type, ^^qt::follow)
+       and extract<meta::info>(template_arguments_of(type)[0]) == Holder)
+    {
+      found.push_back(m);
+    }
+  }
+  return found;
+}
+
+consteval bool scan_links(meta::info Super)
+{
+  return std::ranges::any_of(
+      meta::nonstatic_data_members_of(Super, meta::access_context::unchecked()),
+      [](meta::info m)
+      {
+        return meta::is_template_instance_of(dealias(meta::remove_const(type_of(m))), ^^qt::follow);
+      });
+}
+
+/** @brief whether @p Super itself has a `qt::follow` */
+template <meta::info Super> constexpr bool has_links = scan_links(Super);
+
+/** @brief rejects a `qt::through` of @p Property that nothing in @p Super follows
+ *
+ * The class of the holder may be incomplete here. Its property is checked where the
+ * `qt::follow` is constructed.
+ */
+consteval void check_far_inputs(meta::info Super, meta::info Property)
+{
+  for(auto const& far : far_inputs_of(Property))
+  {
+    const std::string named = "the property " + meta::spelling_of(Property) + " of "
+                            + class_name_of(Super) + " depends through ";
+    check_instantiated(named, far.holder, Property);
+    REFLEX_META_CHECK(meta::is_nonstatic_data_member(far.holder)
+                          and (parent_of(far.holder) == dealias(Super)
+                               or meta::is_base_of_type(parent_of(far.holder), Super)),
+                      named + std::string{display_string_of(far.holder)}
+                          + ", which is no data member of " + class_name_of(Super)
+                          + "; name the member that holds the other object",
+                      Property);
+    const std::string holder{identifier_of(far.holder)};
+    const auto        links = links_of(Super, far.holder);
+    REFLEX_META_CHECK(not links.empty(),
+                      named + holder + ", and " + class_name_of(Super)
+                          + " does not follow it; declare qt::follow<^^" + holder + "> " + holder
+                          + "_link{this} below " + holder,
+                      Property);
+    REFLEX_META_CHECK(links.size() == 1,
+                      class_name_of(Super) + " has more than one qt::follow<^^" + holder
+                          + ">; keep one",
+                      links.back());
+  }
 }
 
 /** @brief rejects a `depends` annotation of @p Super that cannot be honoured
@@ -1919,9 +2099,13 @@ consteval void check_depends(meta::info Super)
                       named + " carries qt::depends and is declared .constant = true; drop one of "
                               "the two",
                       m);
+    REFLEX_META_CHECK(not has_stray_through(m),
+                      named + " carries a qt::through of its own; write it inside qt::depends<...>",
+                      m);
     check_overridden_depends(Super, m);
+    check_far_inputs(Super, m);
     const auto inputs = inputs_of(m);
-    REFLEX_META_CHECK(inputs.count > 0,
+    REFLEX_META_CHECK(inputs.count + far_inputs_of(m).count > 0,
                       named + " carries an empty qt::depends<>; name the properties it is computed "
                               "from",
                       m);
@@ -2811,6 +2995,19 @@ public:
     return innermost_ != nullptr;
   }
 
+  /** @brief whether one that names @p tag of @p object is running in this thread */
+  static bool runs(void const* object, char const* tag) noexcept
+  {
+    for(auto* it = innermost_; it != nullptr; it = it->outer_)
+    {
+      if(it->object_ == object and it->tag_ == tag)
+      {
+        return true;
+      }
+    }
+    return false;
+  }
+
   /** @brief Hands @p apply each one running in this thread for @p Property, its @ref last_told first. */
   template <typename Super, meta::info Property> static void for_each(auto& self, auto&& apply)
   {
@@ -2868,10 +3065,11 @@ consteval bool has_writing_accessor(meta::info Super, meta::info Property)
           or accessor_for<^^resetter_t>(Super, Property) != meta::null);
 }
 
-/** @brief whether a write of @p Super can hold a @ref last_told of @p Property */
+/** @brief whether a write or a far change can hold a @ref last_told of @p Property of @p Super */
 consteval bool has_last_told(meta::info Super, meta::info Property)
 {
-  return has_writing_accessor(Super, Property) or is_compared(Property);
+  return has_writing_accessor(Super, Property) or is_compared(Property)
+      or far_inputs_of(Property).count > 0;
 }
 
 /** @brief what @p Property is computed from, itself first, up to the compared ones or to the end */
@@ -3271,6 +3469,63 @@ template <typename Super, meta::info Property> struct steps_reached
   }
 };
 
+/** @brief whether @p Holder can get another object, which a reference and an object cannot */
+consteval bool is_replaceable(meta::info Holder)
+{
+  const auto type = dealias(type_of(Holder));
+  return not meta::is_reference_type(type) and not meta::is_const_type(type)
+     and not(meta::is_class_type(type) and meta::is_base_of_type(^^QObject, type));
+}
+
+consteval auto scan_replaceable_holders(meta::info Property) -> std::vector<meta::info>
+{
+  std::vector<meta::info> found;
+  for(auto const& far : far_inputs_of(Property))
+  {
+    if(is_replaceable(far.holder) and not std::ranges::contains(found, far.holder))
+    {
+      found.push_back(far.holder);
+    }
+  }
+  return found;
+}
+
+template <meta::info Property>
+constexpr auto replaceable_holders = keep(scan_replaceable_holders(Property));
+
+/** @brief Follows the objects that the holders of @p Property have by now.
+ *
+ * It comes before @p Property is told, whatever the reason. So a holder that changed is
+ * followed anew before anybody hears of what depends on it.
+ */
+template <typename Super, meta::info Property> void update_links(Super& self)
+{
+  if constexpr(far_inputs_of(Property).count > 0)
+  {
+    template for(constexpr auto holder : replaceable_holders<Property>)
+    {
+      static constexpr auto link = links_of(^^Super, holder).front();
+      qt::access<Super>::template member<link>(self).update(self);
+    }
+  }
+}
+
+/** @brief Has a link of @p Super to the object in @p Property, about to be told, look at it again.
+ *
+ * Only then may the object be another one at the same address. A pointer that dangles
+ * is not followed when something else is told.
+ */
+template <typename Super, meta::info Property> void renew_links(auto& self)
+{
+  if constexpr(is_backed(Property) and has_links<^^Super>)
+  {
+    template for(constexpr auto link : define_static_array(links_of(^^Super, Property)))
+    {
+      qt::access<Super>::template member<link>(self).link_.renew();
+    }
+  }
+}
+
 /** @brief Runs the listener of @p Property and, with @p Emits, emits its notify signal.
  *
  * The listener may delete the object, and nothing is emitted then.
@@ -3278,6 +3533,8 @@ template <typename Super, meta::info Property> struct steps_reached
 template <typename Super, meta::info Property, bool Emits>
 void announce_alone(auto& self, auto const& alive)
 {
+  renew_links<Super, Property>(self);
+  update_links<Super, Property>(self);
   record_told<Super, Property>(self);
   if constexpr(not Emits)
   {
@@ -3556,11 +3813,26 @@ template <meta::info Property> class held_value
   using owner = [:meta::parent_of(Property):];
 
 public:
-  /** @brief Takes the value of @p self, and keeps up with what is told of it from here on. */
+  held_value() = default;
+
+  ~held_value()
+  {
+    if(held_)
+    {
+      std::destroy_at(&running_);
+    }
+  }
+
+  /** @brief Takes the value of @p self, and keeps up with what is told of it from here on.
+   *
+   * At most once.
+   */
   void hold(owner& self)
   {
     told_.record(self);
-    running_.emplace(std::addressof(std::as_const(self)), &property_tag<Property>, &told_);
+    std::construct_at(
+        &running_, std::addressof(std::as_const(self)), &property_tag<Property>, &told_);
+    held_ = true;
   }
 
   /** @brief whether @p self has the value told last */
@@ -3570,8 +3842,19 @@ public:
   }
 
 private:
-  last_told<owner, Property>      told_;
-  std::optional<running_accessor> running_;
+  last_told<owner, Property> told_;
+
+  /** @brief Stands in for a `std::optional<running_accessor>`, zeroed until @ref hold
+   *
+   * With the optional, GCC 16.2.1 at -O3 gives a false maybe-uninitialized warning and
+   * segfaults while printing it. Go back to the optional once GCC is fixed.
+   */
+  union
+  {
+    std::array<std::byte, sizeof(running_accessor)> idle_{};
+    running_accessor                                running_;
+  };
+  bool held_ = false;
 };
 
 /** @brief a @ref held_value for each of @p Properties, the first one made first and gone last */
@@ -3660,6 +3943,29 @@ private:
     std::array<property_key, size> keys_;
     std::size_t                    count_ = 0;
   };
+
+  /** @brief @ref renew_links for the holders in @p told, in every class that follows one */
+  static void renew_followers([[maybe_unused]] Super&                    self,
+                              [[maybe_unused]] position_set<size> const& told)
+  {
+    template for(constexpr auto i : positions)
+    {
+      if constexpr(far_inputs_of(properties[i]).count > 0)
+      {
+        using owner = [:meta::parent_of(properties[i]):];
+        template for(constexpr auto holder : replaceable_holders<properties[i]>)
+        {
+          if constexpr(std::ranges::contains(properties, holder))
+          {
+            if(told[position_of<holder>()])
+            {
+              renew_links<owner, holder>(self);
+            }
+          }
+        }
+      }
+    }
+  }
 
   /** @param pending what this change still has to announce after @p Position */
   template <std::size_t Position>
@@ -3817,6 +4123,8 @@ private:
           }
           else
           {
+            using owner = [:meta::parent_of(properties[i]):];
+            update_links<owner, properties[i]>(static_cast<owner&>(self));
             pass_at<i>(self, pending, owed);
           }
         }
@@ -3836,6 +4144,7 @@ private:
                                derived_write<Super> const&  above)
   {
     auto               pending = reached_from(named);
+    renew_followers(self, pending);
     position_set<size> changed;
     position_set<size> owed;
     const auto&        alive = watch<Super>(self);
@@ -3868,6 +4177,7 @@ private:
   {
     const auto  reached = reached_from(named);
     auto        pending = reached;
+    renew_followers(self, pending);
     const auto& alive   = watch<Super>(self);
     for(const auto position : named)
     {
@@ -3956,6 +4266,7 @@ private:
     auto        changed = positions_of(told);
     auto* const old     = static_cast<held_for_base*>(kept);
     auto        pending = old != nullptr ? old->pending : beyond(writer, changed);
+    renew_followers(self, changed);
     if(stale != nullptr and stale->any())
     {
       template for(constexpr auto i : positions)

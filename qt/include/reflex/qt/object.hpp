@@ -4,6 +4,7 @@
 #include <reflex/meta.hpp>
 #include <reflex/qt/access.hpp>
 #include <reflex/qt/detail/annotations.hpp>
+#include <reflex/qt/detail/follow.hpp>
 #include <reflex/qt/detail/object_impl.hpp>
 #include <reflex/qt/detail/timer.hpp>
 #include <reflex/qt/gadget.hpp>

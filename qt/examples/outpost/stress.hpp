@@ -659,7 +659,7 @@ inline auto stress_maps() -> std::string
   said += std::format(", locked {} towers {} told {}", locked.map, locked.towers()->count, told);
   locked.allow(9);
   locked.openMap(4);
-  said += std::format(", open {} on {}", locked.mapsOpen, locked.map);
+  said += std::format(", open {} on {}", locked.mapsOpen(), locked.map);
   locked.openMap(3);
   locked.startOver();
   said += std::format(", again on {}", locked.map);

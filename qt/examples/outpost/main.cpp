@@ -208,21 +208,21 @@ static std::string opened_maps()
   Scores        first;
   Scores        second;
   outpost::Game game;
-  game.set(game.scores, &first);
+  game.setProperty<"scores">(&first);
   first.record(1, 10, 1, false);
   first.record(2, 10, 1, true);
   said += std::format(", lost {}", first.mapsOpen);
   first.record(1, 10, 1, true);
   said += std::format(
-      " won {} beside {} in the game {}", first.mapsOpen, second.mapsOpen, game.mapsOpen);
-  game.set(game.scores, nullptr);
+      " won {} beside {} in the game {}", first.mapsOpen, second.mapsOpen, game.mapsOpen());
+  game.setProperty<"scores">(nullptr);
   second.record(1, 2, 1, false);
   said += std::format(" then {} later {}", second.mapsOpen, Scores{}.mapsOpen);
   first.record(2, 10, 7, true);
   first.record(3, 10, 8, true);
-  said += std::format(" let go {}", game.mapsOpen);
-  game.set(game.scores, &first);
-  said += std::format(" again {}", game.mapsOpen);
+  said += std::format(" let go {}", game.mapsOpen());
+  game.setProperty<"scores">(&first);
+  said += std::format(" again {}", game.mapsOpen());
   const Scores after;
   said += std::format(
       " all {} games {} {} {}", after.mapsOpen, after.best[0].best.size(),

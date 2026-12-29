@@ -1181,6 +1181,53 @@ struct panel : qt::object<panel>
     return 10 * area();
   }
 };
+class market;
+
+struct shopper : qt::object<shopper>
+{
+  [[= qt::prop{}]] market* at = nullptr;
+  qt::follow<^^at>         at_link{this};
+  [[= qt::prop{}]] int     money = 10;
+
+  [[= qt::prop{}, = qt::depends<^^money, qt::through<^^at, "price">>]] bool canBuy() const;
+};
+
+class market : public qt::object<market>
+{
+public:
+  [[= qt::prop{}]] int price = 12;
+};
+
+inline bool shopper::canBuy() const
+{
+  return at != nullptr and money >= at->price;
+}
+
+class stall : public qt::object<stall>
+{
+  friend qt::access<stall>;
+
+  QPointer<market>  at_;
+  qt::follow<^^at_> at_link_{this};
+
+public:
+  [[= qt::prop{}]] market* at() const
+  {
+    return at_;
+  }
+
+  [[= qt::prop{}, = qt::depends<^^at, qt::through<^^at_, "price">>]] int price() const
+  {
+    return at_ ? at_->price : 0;
+  }
+
+private:
+  [[= qt::setter<^^at>]] void setAt(market* next)
+  {
+    at_ = next;
+  }
+};
+
 struct deep_panel : qt::object<deep_panel, panel>
 {
   [[= qt::prop{}]] int depth = 4;
@@ -1220,6 +1267,47 @@ TEST_CASE("README: following the inputs")
   heard.clear();
   d.resize(2, 6);
   CHECK(heard == std::vector{2, 6, 18, 180, 36});
+}
+
+TEST_CASE("README: following an input of another object")
+{
+  market      near;
+  market      far;
+  shopper     s;
+  std::string heard;
+  QObject::connect(&s, &shopper::at, [&] { heard += "at "; });
+  QObject::connect(
+      &s, &shopper::propertyChanged<"canBuy">, [&](bool can) { heard += can ? "yes " : "no "; });
+  s.set(s.at, &near);
+  CHECK(heard == "at no ");
+  near.set(near.price, 8);
+  CHECK(heard == "at no yes ");
+  far.set(far.price, 20);
+  CHECK(heard == "at no yes ");
+  s.set(s.at, &far);
+  CHECK(heard == "at no yes at no ");
+  near.set(near.price, 5);
+  CHECK(heard == "at no yes at no ");
+}
+
+TEST_CASE("README: a holder that QML can assign and that dies first")
+{
+  stall       s;
+  std::string heard;
+  QObject::connect(&s, &stall::propertyChanged<"at">, [&] { heard += "at "; });
+  QObject::connect(&s, &stall::propertyChanged<"price">,
+                   [&](int price) { heard += std::to_string(price) + ' '; });
+  auto* m = new market;
+  s.setProperty<"at">(m);
+  CHECK(heard == "at 12 ");
+  m->set(m->price, 8);
+  CHECK(heard == "at 12 8 ");
+  delete m;
+  CHECK(heard == "at 12 8 0 ");
+  CHECK(s.at() == nullptr);
+  market other;
+  CHECK(s.QObject::setProperty("at", QVariant::fromValue(&other)));
+  CHECK(heard == "at 12 8 0 at 12 ");
 }
 
 struct chained_recorder : qt::object<chained_recorder>

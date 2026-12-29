@@ -18,6 +18,8 @@ class Game;
 /** @brief a tower on its cell */
 class[[= qt::qml{.uncreatable = "the game builds the towers"}]] Tower : public qt::object<Tower>
 {
+  friend qt::access<Tower>;
+
 public:
   enum class Kind
   {
@@ -30,6 +32,11 @@ public:
 
   Tower(Game& game, Kind kind, cell place, shot_stats const& shot);
 
+protected:
+  Game&               game_;
+  qt::follow<^^game_> game_link_{this};
+
+public:
   [[= qt::prop{}]] const Kind    kind;
   [[= qt::prop{}]] const cell    place;
   [[= qt::prop{}]] const QString name;
@@ -67,7 +74,9 @@ public:
   [[= qt::prop{}, = qt::depends<^^level>]] int sellValue() const;
 
   /** @brief whether there is a next level and the gold for it, in a game that goes on */
-  [[= qt::prop{}, = qt::depends<^^level>]] bool canUpgrade() const;
+  [[= qt::prop{},
+      = qt::depends<^^level, qt::through<^^game_, "gold">, qt::through<^^game_, "phase">>]] bool
+      canUpgrade() const;
 
   /** @brief Goes up one level. */
   void improve()
@@ -118,8 +127,6 @@ protected:
   {
     return creep.within(range(), place.column * cell_units, place.row * cell_units);
   }
-
-  Game& game_;
 
 private:
   int wait_ = 0;
@@ -364,6 +371,11 @@ constexpr auto build_order_of(int map) -> std::span<build_step const>
 /** @brief a kind of tower in the shop */
 class[[= qt::qml{.uncreatable = "the game fills the shop"}]] Offer : public qt::object<Offer>
 {
+  friend qt::access<Offer>;
+
+  Game&               game_;
+  qt::follow<^^game_> game_link_{this};
+
 public:
   Offer(Game& game, Tower::Kind kind);
 
@@ -372,10 +384,6 @@ public:
   [[= qt::prop{}]] const int         price;
 
   /** @brief whether the game has the gold for it */
-  [[= qt::prop{}]] bool                         affordable() const;
-  [[= qt::notifier<^^affordable>]] signal<bool> affordableChanged{this};
-
-private:
-  Game& game_;
+  [[= qt::prop{}, = qt::depends<qt::through<^^game_, "gold">>]] bool affordable() const;
 };
 } // namespace outpost

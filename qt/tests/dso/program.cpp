@@ -41,6 +41,15 @@ struct top : qt::object<top, dso_test::middle>
     return gauge + refused;
   }
 };
+struct farther : qt::object<farther, dso_test::follower>
+{
+  qt::follow<^^dso_test::follower::on> range_link{this};
+
+  [[= qt::prop{}, = qt::depends<qt::through<^^dso_test::follower::on, "range">>]] int reach() const
+  {
+    return on != nullptr ? on->range() : -1;
+  }
+};
 struct [[= qt::publish]] stamped : dso_test::reading
 {
   [[= qt::prop{}]] int stamp = 2;
@@ -201,6 +210,58 @@ TEST_CASE("a write and a setter on two sides of the boundary know what the other
   CHECK(kept == std::vector{5, 6});
   g.QObject::setProperty("kept", 7);
   CHECK(kept == std::vector{5, 6, 7});
+}
+
+TEST_CASE("a follow works on whichever side the holder, the object and the owner are written")
+{
+  using dso_test::follower;
+  using dso_test::ground;
+  ground                          near;
+  top                             high;
+  const std::unique_ptr<follower> made{dso_test::make_follower()};
+  farther                         own;
+  for(follower* f : {made.get(), static_cast<follower*>(&own)})
+  {
+    std::vector<int> seen;
+    REQUIRE(QObject::connect(
+        f, &follower::propertyChanged<"seen">, [&seen](int value) { seen.push_back(value); }));
+    near.level = 1;
+    high.level = 2;
+    f->lead(&near);
+    near.raise(3);
+    f->set(f->on, &high);
+    near.raise(4);
+    high.raise(5);
+    f->lead(nullptr);
+    high.raise(6);
+    CHECK(seen == std::vector{1, 3, 2, 5, -1});
+    QObject::disconnect(f, nullptr, nullptr, nullptr);
+  }
+
+  std::vector<int> reach;
+  REQUIRE(QObject::connect(
+      &own, &farther::propertyChanged<"reach">, [&reach](int value) { reach.push_back(value); }));
+  own.lead(&near);
+  near.raise(7);
+  CHECK(reach == std::vector{40, 70});
+}
+
+TEST_CASE("two objects of a shared library that follow each other stop when the values do")
+{
+  using dso_test::follower;
+  dso_test::ground                g;
+  const std::unique_ptr<follower> made{dso_test::make_follower()};
+  follower                        own;
+  int                             told = 0;
+  REQUIRE(QObject::connect(&own, &follower::propertyChanged<"seen">, [&told] { ++told; }));
+  made->lead(&g);
+  own.join(made.get());
+  made->set(made->peer, &own);
+  told = 0;
+  g.raise(8);
+  CHECK(own.seen() == 8);
+  CHECK(told >= 1);
+  CHECK(told <= 3);
 }
 
 TEST_CASE("an adopted struct crosses the boundary in a QVariant, both ways")
