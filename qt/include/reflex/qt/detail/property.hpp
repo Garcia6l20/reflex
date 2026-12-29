@@ -449,13 +449,13 @@ template <typename T> consteval auto keep(std::vector<T> const& list) -> constan
  * operations of each apart: `-fconstexpr-ops-limit` otherwise stops a class
  * of a dozen properties with accessors.
  */
-template <typename T>
-consteval T recall(meta::info variable, std::initializer_list<meta::info> arguments)
+template <typename T, std::size_t N>
+consteval T recall(meta::info variable, meta::info const (&arguments)[N])
 {
-  std::vector<meta::info> constants;
-  for(auto a : arguments)
+  meta::info constants[N];
+  for(std::size_t i = 0; i < N; ++i)
   {
-    constants.push_back(std::meta::reflect_constant(a));
+    constants[i] = std::meta::reflect_constant(arguments[i]);
   }
   return extract<T>(substitute(variable, constants));
 }
