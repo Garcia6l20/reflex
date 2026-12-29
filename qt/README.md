@@ -247,6 +247,7 @@ struct settings : qt::object<settings>
 | `.final` | `false` | setting it adds `FINAL` |
 | `.required` | `false` | setting it adds `REQUIRED` |
 | `.name` | the C++ name | the name Qt, QML and `setProperty<"x">` know the property by |
+| `.compare` | `false` | setting it announces a [dependent](#telling-only-a-difference) only when its value differs |
 
 A `const` member is always `.constant`, spelled or not.
 
@@ -771,7 +772,8 @@ p.set(p.width, 5);    // widthChanged(5), areaChanged(15), costChanged(150)
 ```
 
 - Each dependent property is announced once per change, after its inputs, listener and signal,
-  through any number of steps. Its value is not compared with the one before.
+  through any number of steps. Its value is compared with the one before only when it
+  [asks for it](#telling-only-a-difference).
 - `set`, a reset, `announce` and `propertyChanged<"width">` on an input all announce what
   depends on it. Emitting a [signal of your own](#a-signal-of-your-own) by hand does not, nor
   does `QMetaObject::invokeMethod` on a signal.
@@ -794,6 +796,53 @@ p.set(p.width, 5);    // widthChanged(5), areaChanged(15), costChanged(150)
   `.notify = false` instead it compiles and is a property of its own, and what the base announces
   does not reach it.
 - A listener or a slot on the way may delete the object. The rest is not announced then.
+
+#### Telling only a difference
+
+Many inputs may change before a computed value does. `.compare = true` announces it only then:
+
+```cpp
+struct battery : qt::object<battery>
+{
+  [[= qt::prop{}]] int charge = 100;
+
+  [[= qt::prop{.compare = true}, = qt::depends<^^charge>]] bool low() const
+  {
+    return charge < 20;
+  }
+
+  [[= qt::prop{}, = qt::depends<^^low>]] QString icon() const
+  {
+    return low() ? "red" : "green";
+  }
+};
+```
+
+```cpp
+battery b;
+b.set(b.charge, 60);    // chargeChanged(60)
+b.set(b.charge, 10);    // chargeChanged(10), lowChanged(true), iconChanged("red")
+```
+
+- `set`, a reset and `change` read the getter before the write and once more when its turn comes. The
+  listener and the signal are left out when the two are equal, and so is what depends on this
+  property alone. Use it for a getter that costs less than the slots it saves.
+- Without a setter the member is compared first, and nothing is read when it stays. A write that runs
+  a setter reads the getter before it, whether anything changes or not.
+- The getter runs before the write, so one that throws there stops the write.
+- When a slot or the setter announces the property meanwhile, the last value told takes the place of
+  the one read before. A slot that then puts the property back to the value before the write
+  announces that value once more.
+- `announce` compares nothing, on an input or on the property itself: the change was made before, and
+  the old value is gone.
+- A plain assignment before `change` in the same function is not seen either. The value read before is
+  the one that the assignment left. Hand both to one `change`. In a setter or a resetter of an input
+  it is seen, since the write that runs it read the getter first. A direct call of the setter does
+  not.
+- A signal without an argument that several properties share is emitted once when one of them is
+  announced.
+- It is a compile error on a data member, on a property without `qt::depends`, and for a type that
+  [nothing can compare](#what-counts-as-a-change), a view and a pointer to characters included.
 
 ### Announcing a change
 

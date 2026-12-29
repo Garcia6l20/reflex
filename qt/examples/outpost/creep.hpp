@@ -51,7 +51,7 @@ public:
   }
 
   /** @brief whether the creep walks slower and takes half as much damage again */
-  [[= qt::prop{}, = qt::depends<^^slowTicks>]] bool slowed() const
+  [[= qt::prop{.compare = true}, = qt::depends<^^slowTicks>]] bool slowed() const
   {
     return slowTicks > 0;
   }

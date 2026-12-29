@@ -374,6 +374,179 @@ struct nothing : qt::object<nothing>
 }
 }
 
+namespace depending
+{
+struct siege : qt::object<siege>
+{
+  [[= qt::prop{}]] int lives   = 2;
+  [[= qt::prop{}]] int spawned = 0;
+  [[= qt::prop{}]] int gold    = 0;
+
+  int reads = 0;
+
+  [[= qt::prop{.compare = true}, = qt::depends<^^lives, ^^spawned>]] bool cleared()
+  {
+    ++reads;
+    return lives > 0 and spawned > 2;
+  }
+  [[= qt::prop{}, = qt::depends<^^cleared>]] int after()
+  {
+    return cleared() ? 1 : 0;
+  }
+  [[= qt::prop{}, = qt::depends<^^cleared, ^^gold>]] int both()
+  {
+    return after() * 10 + gold;
+  }
+  [[= qt::prop{.compare = true}, = qt::depends<^^lives>]] int half() const
+  {
+    return lives / 2;
+  }
+  [[= qt::notifier<^^gold>, = qt::notifier<^^half>]] signal<> shared{this};
+
+  [[= qt::listener<^^cleared>]] void onCleared(bool value)
+  {
+    note('l', value);
+  }
+  [[= qt::setter<^^lives>]] void setLives(int value)
+  {
+    if(body)
+    {
+      return body(*this, value);
+    }
+    lives = value;
+  }
+  [[= qt::resetter<^^spawned>]] void clearSpawned()
+  {
+    spawned = 0;
+  }
+
+  void spawn(int count)
+  {
+    change(spawned, count);
+  }
+  void settle(int to_lives, int to_spawned, int to_gold)
+  {
+    change(lives, to_lives, spawned, to_spawned, gold, to_gold);
+  }
+
+  std::function<void(siege&, int)> body;
+};
+
+struct compared_chain : qt::object<compared_chain>
+{
+  [[= qt::prop{.write = false}]] int x = 0;
+  [[= qt::prop{.write = false}]] int y = 0;
+
+  [[= qt::prop{.compare = true}, = qt::depends<^^x, ^^y>]] int sum() const
+  {
+    return x + y;
+  }
+  [[= qt::prop{.compare = true}, = qt::depends<^^sum>]] int third() const
+  {
+    return sum() / 3;
+  }
+
+  void toX(int value)
+  {
+    change(x, value);
+  }
+  void toY(int value)
+  {
+    change(y, value);
+  }
+};
+
+struct mixed_sharing : qt::object<mixed_sharing>
+{
+  [[= qt::prop{}]] int x = 4;
+  [[= qt::prop{}]] int y = 4;
+
+  [[= qt::prop{.compare = true}, = qt::depends<^^y>]] int half() const
+  {
+    return y / 2;
+  }
+  [[= qt::prop{.compare = true}, = qt::depends<^^y>]] int third() const
+  {
+    return y / 3;
+  }
+  [[= qt::notifier<^^x>, = qt::notifier<^^y>, = qt::notifier<^^half>, = qt::notifier<^^third>]]
+  signal<> any{this};
+
+  void both(int to_x, int to_y)
+  {
+    change(x, to_x, y, to_y);
+  }
+};
+
+struct valued_sharing : qt::object<valued_sharing>
+{
+  [[= qt::prop{.write = false}]] int    x = 1;
+  [[= qt::prop{.write = false}]] double y = 1;
+
+  [[= qt::prop{.compare = true}, = qt::depends<^^y>]] double floor() const
+  {
+    return int(y);
+  }
+  [[= qt::notifier<^^x>, = qt::notifier<^^y>, = qt::notifier<^^floor>]]
+  signal<qt::defaulted<int>> any{this, 42};
+
+  void both(double to_y, int to_x)
+  {
+    change(y, to_y, x, to_x);
+  }
+};
+
+namespace bad
+{
+struct compared_member : qt::object<compared_member>
+{
+  [[= qt::prop{.compare = true}]] int x = 0;
+};
+struct compared_alone : qt::object<compared_alone>
+{
+  [[= qt::prop{.notify = false, .compare = true}]] int x() const
+  {
+    return 0;
+  }
+};
+struct uncomparable
+{
+};
+struct compared_opaque : qt::object<compared_opaque>
+{
+  [[= qt::prop{}]] int x = 0;
+  [[= qt::prop{.compare = true}, = qt::depends<^^x>]] uncomparable y() const
+  {
+    return {};
+  }
+};
+struct compared_view : qt::object<compared_view>
+{
+  [[= qt::prop{}]] int x = 0;
+  [[= qt::prop{.compare = true}, = qt::depends<^^x>]] QStringView y() const
+  {
+    return {};
+  }
+};
+struct compared_pointer : qt::object<compared_pointer>
+{
+  [[= qt::prop{}]] int x = 0;
+  [[= qt::prop{.compare = true}, = qt::depends<^^x>]] QObject* y() const
+  {
+    return {};
+  }
+};
+template <typename T> struct compared_text : qt::object<compared_text<T>>
+{
+  [[= qt::prop{}]] int x = 0;
+  [[= qt::prop{.compare = true}, = qt::depends<^^x>]] T y() const
+  {
+    return {};
+  }
+};
+}
+}
+
 namespace depending::bad
 {
 [[= qt::depends<^^out_of_order::late>]] int out_of_order::area() const
@@ -974,6 +1147,250 @@ TEST_CASE("the message for an inherited input fits the input")
     REFLEX_CONSTEVAL_THROWS_WITH(
         "connect(this, &depending::bad::many::propertyChanged<\"kept\">, this",
         qtd::validate_properties(^^bad::follows_kept));
+  }
+}
+
+static void observe(depending::siege& s)
+{
+  using depending::siege;
+  QObject::connect(&s, &siege::lives, [](int value) { note('L', value); });
+  QObject::connect(&s, &siege::spawned, [](int value) { note('S', value); });
+  QObject::connect(&s, &siege::propertyChanged<"cleared">, [](bool value) { note('C', value); });
+  QObject::connect(&s, &siege::propertyChanged<"after">, [](int value) { note('A', value); });
+  QObject::connect(&s, &siege::propertyChanged<"both">, [](int value) { note('B', value); });
+  QObject::connect(&s, &siege::shared, [] { note('R', 0); });
+}
+
+TEST_CASE("a compared dependent is told when it differs, and so is what depends on it")
+{
+  depending::siege s;
+  observe(s);
+  reset_trace();
+  s.set(s.spawned, 1);
+  CHECK(trace == "S1 ");
+  trace.clear();
+  s.set(s.spawned, 3);
+  CHECK(trace == "S3 l1 C1 A1 B10 ");
+  trace.clear();
+  s.spawn(4);
+  CHECK(trace == "S4 ");
+  trace.clear();
+  s.settle(2, 5, 7);
+  CHECK(trace == "S5 R0 B17 ");
+  trace.clear();
+  s.reset(s.spawned);
+  CHECK(trace == "S0 l0 C0 A0 B7 ");
+  trace.clear();
+  s.setProperty<"lives">(4);
+  CHECK(trace == "L4 R0 ");
+  trace.clear();
+  s.announce(s.spawned);
+  CHECK(trace == "S0 l0 C0 A0 B7 ");
+  trace.clear();
+  s.announce(s.spawned, s.lives);
+  CHECK(trace == "S0 L4 l0 C0 A0 B7 R0 ");
+  trace.clear();
+  s.announce<"cleared">();
+  CHECK(trace == "l0 C0 A0 B7 ");
+}
+
+TEST_CASE("a write of the value a member has reads no compared dependent")
+{
+  depending::siege s;
+  s.set(s.spawned, 0);
+  s.spawn(0);
+  s.settle(2, 0, 0);
+  CHECK(s.reads == 0);
+  s.set(s.spawned, 1);
+  CHECK(s.reads == 2);
+}
+
+TEST_CASE("the last value told of a compared dependent is the one it has")
+{
+  using depending::siege;
+  struct row
+  {
+    char const*                      name;
+    std::function<void(siege&, int)> body;
+    std::string_view                 told;
+  };
+  const row rows[] = {
+      {"another input changed, then back",
+       [](siege& self, int)
+       {
+         self.spawn(5);
+         self.lives = 0;
+       }, "S5 l1 C1 A1 B10 L0 l0 C0 A0 B0 R0 "},
+      {"told by the setter, and it stands",
+       [](siege& self, int)
+       {
+         self.spawn(5);
+         self.lives = 1;
+       }, "S5 l1 C1 A1 B10 L1 R0 "},
+      {"assigned before change",
+       [](siege& self, int)
+       {
+         self.lives = 0;
+         self.spawn(5);
+       }, "S5 L0 R0 "},
+      {"announced by the setter",
+       [](siege& self, int)
+       {
+         self.spawned = 5;
+         self.announce<"cleared">();
+         self.lives = 1;
+       }, "l1 C1 A1 B10 L1 R0 "},
+      {"assigned, then clamped with change",
+       [](siege& self, int value)
+       {
+         self.lives = value;
+         self.settle(8, 0, 0);
+       }, "L8 R0 "},
+      {"assigned, then clamped with set",
+       [](siege& self, int value)
+       {
+         self.lives = value;
+         if(value > 8)
+         {
+           self.set(self.lives, 8);
+         }
+       }, "L8 R0 "},
+      {"assigned, another input changed, then put back",
+       [](siege& self, int)
+       {
+         self.lives = 0;
+         self.spawn(5);
+         self.lives = 2;
+       }, "S5 l1 C1 A1 B10 "},
+  };
+  for(auto const& [name, body, told] : rows)
+  {
+    CAPTURE(name);
+    siege s;
+    s.body = body;
+    observe(s);
+    reset_trace();
+    s.set(s.lives, 9);
+    CHECK(trace == told);
+  }
+}
+
+TEST_CASE("a slot that writes another input leaves a compared dependent told right")
+{
+  depending::siege s;
+  int              last = 0;
+  QObject::connect(&s, &depending::siege::propertyChanged<"cleared">, [&](bool value) { last = value; });
+  QObject::connect(&s,
+                   &depending::siege::spawned,
+                   [&](int value) { s.settle(value == 5 ? 0 : 1, value, 0); });
+  observe(s);
+  reset_trace();
+  s.spawn(5);
+  CHECK(last == s.cleared());
+  CHECK(trace == "L0 l0 C0 A0 B0 R0 S5 ");
+  trace.clear();
+  s.settle(1, 6, 0);
+  CHECK(last == s.cleared());
+  CHECK(trace == "L1 S6 l1 C1 A1 B10 ");
+}
+
+TEST_CASE("a compared dependent is told although a slot told its input")
+{
+  using depending::compared_chain;
+  compared_chain c;
+  QObject::connect(&c, &compared_chain::x, [&] { c.toY(1); });
+  QObject::connect(&c, &compared_chain::propertyChanged<"sum">, [](int value) { note('S', value); });
+  QObject::connect(&c, &compared_chain::propertyChanged<"third">, [](int value) { note('T', value); });
+  reset_trace();
+  c.toX(3);
+  CHECK(trace == "S4 T1 ");
+}
+
+TEST_CASE("a signal that a compared dependent shares is emitted when another sharer is told")
+{
+  depending::mixed_sharing m;
+  QObject::connect(&m, &depending::mixed_sharing::any, [] { note('R', 0); });
+  const auto told = [&](auto&& write)
+  {
+    reset_trace();
+    write();
+    return trace;
+  };
+  CHECK(told([&] { m.set(m.y, 5); }) == "R0 ");
+  CHECK(told([&] { m.set(m.y, 6); }) == "R0 ");
+  CHECK(told([&] { m.both(1, 7); }) == "R0 ");
+  CHECK(told([&] { m.both(2, 9); }) == "R0 ");
+  CHECK(told([&] { m.both(3, 9); }) == "R0 ");
+  CHECK(told([&] { m.both(3, 9); }) == "");
+  CHECK(told([&] { m.both(4, 8); }) == "R0 ");
+  CHECK(told([&] { m.both(5, 9); }) == "R0 ");
+
+  depending::valued_sharing v;
+  QObject::connect(&v, &depending::valued_sharing::any, [](int value) { note('A', value); });
+  CHECK(told([&] { v.both(1.5, 2); }) == "A2 ");
+  CHECK(told([&] { v.both(1.7, 2); }) == "A42 ");
+  CHECK(told([&] { v.both(2.5, 3); }) == "A3 A42 ");
+}
+
+TEST_CASE("the object may be deleted at any step of a change that compares")
+{
+  const auto deleted_at = [](char at, auto&& write)
+  {
+    auto* const s       = new depending::siege;
+    bool        deleted = false;
+    s->lives            = 0;
+    s->spawned          = 5;
+    observe(*s);
+    reset_trace();
+    on_step = [&, at](char step)
+    {
+      if(step == at)
+      {
+        deleted = true;
+        delete s;
+      }
+    };
+    write(*s);
+    CAPTURE(at);
+    CHECK(deleted);
+    CHECK(trace.find(at) == trace.find_last_of("LSlCABR"));
+    reset_trace();
+  };
+  for(char at : std::string_view{"LSlCABR"})
+  {
+    deleted_at(at, [](depending::siege& s) { s.settle(4, 6, 1); });
+  }
+  for(char at : std::string_view{"LlCABR"})
+  {
+    deleted_at(at, [](depending::siege& s) { s.set(s.lives, 4); });
+  }
+}
+
+TEST_CASE("a comparison that cannot be made is rejected by name")
+{
+  namespace bad = depending::bad;
+  consteval
+  {
+    REFLEX_CONSTEVAL_THROWS_WITH("the property x is declared .compare = true, and is a data member, "
+                                 "which set and change compare already; drop the flag",
+                                 qtd::validate_properties(^^bad::compared_member));
+    REFLEX_CONSTEVAL_THROWS_WITH("the property x is declared .compare = true, and carries no "
+                                 "qt::depends, so no input announces it",
+                                 qtd::validate_properties(^^bad::compared_alone));
+    REFLEX_CONSTEVAL_THROWS_WITH("the property y is declared .compare = true, and its type "
+                                 "depending::bad::uncomparable has no operator==",
+                                 qtd::validate_properties(^^bad::compared_opaque));
+    REFLEX_CONSTEVAL_THROWS_WITH("the property y is declared .compare = true, and its type "
+                                 "QStringView is a view of what the write may free",
+                                 qtd::validate_properties(^^bad::compared_view));
+    REFLEX_CONSTEVAL_THROWS_WITH("is a view of what the write may free; return a value that owns it",
+                                 qtd::validate_properties(^^bad::compared_text<char const*>));
+    REFLEX_CONSTEVAL_THROWS_WITH("is a view of what the write may free",
+                                 qtd::validate_properties(^^bad::compared_text<char16_t*>));
+    REFLEX_CONSTEVAL_THROWS_WITH("is a view of what the write may free",
+                                 qtd::validate_properties(^^bad::compared_text<QChar const*>));
+    REFLEX_CONSTEVAL_NOTHROW(qtd::validate_properties(^^bad::compared_pointer));
+    REFLEX_CONSTEVAL_NOTHROW(qtd::validate_properties(^^depending::siege));
   }
 }
 

@@ -151,7 +151,7 @@ public:
   }
 
   /** @brief whether nothing of the wave is left */
-  [[= qt::prop{}, = qt::depends<^^alive, ^^remaining>]] bool cleared() const
+  [[= qt::prop{.compare = true}, = qt::depends<^^alive, ^^remaining>]] bool cleared() const
   {
     return alive() == 0 and remaining() == 0;
   }
@@ -187,7 +187,7 @@ public:
     return gold + 10 * lives + 5 * kills;
   }
 
-  [[= qt::prop{}, = qt::depends<^^score>]] Rating rating() const
+  [[= qt::prop{.compare = true}, = qt::depends<^^score>]] Rating rating() const
   {
     return score() < 200 ? Rating::bronze : score() < 600 ? Rating::silver : Rating::gold;
   }

@@ -450,22 +450,43 @@ private:
       const std::array<void const*, sizeof...(Is)> members{
           std::addressof(std::get<2 * Is>(pairs))...};
 
-      const auto assign = [&](std::size_t i, auto& member, auto& value)
+      std::array<bool, sizeof...(Is)> written{};
+
+      const auto compare = [&](std::size_t i, auto const& member, auto const& value)
       {
         const auto later = std::span{members}.subspan(i + 1);
-        if(std::ranges::contains(later, members[i]) or not detail::assign_member(member, value))
+        if(std::ranges::contains(later, members[i]) or not detail::differs(member, value))
         {
           return;
         }
+        written[i] = true;
         if(targets[i] != joint::unheard)
         {
           changed[count++] = targets[i];
         }
       };
-      (assign(Is, std::get<2 * Is>(pairs), std::get<Is>(values)), ...);
-      if(count > 0)
+      (compare(Is, std::get<2 * Is>(pairs), std::get<Is>(values)), ...);
+
+      const auto assign = [&]
       {
-        joint::announce(static_cast<object&>(self), std::span{changed}.first(count));
+        ((written[Is] ? void(std::get<2 * Is>(pairs) = std::move(std::get<Is>(values))) : void()),
+         ...);
+      };
+      const auto heard = std::span{changed}.first(count);
+      if constexpr(joint::compares)
+      {
+        typename joint::held before;
+        joint::hold(static_cast<object&>(self), heard, before);
+        assign();
+        joint::announce_changed(static_cast<object&>(self), heard, before);
+      }
+      else
+      {
+        assign();
+        if(count > 0)
+        {
+          joint::announce(static_cast<object&>(self), heard);
+        }
       }
     }
   }

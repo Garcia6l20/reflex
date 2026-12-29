@@ -998,6 +998,39 @@ struct board : qt::object<board>
   }
 };
 
+struct battery : qt::object<battery>
+{
+  [[= qt::prop{}]] int charge = 100;
+
+  [[= qt::prop{.compare = true}, = qt::depends<^^charge>]] bool low() const
+  {
+    return charge < 20;
+  }
+
+  [[= qt::prop{}, = qt::depends<^^low>]] QString icon() const
+  {
+    return low() ? "red" : "green";
+  }
+};
+
+TEST_CASE("README: telling only a difference")
+{
+  battery     b;
+  QStringList told;
+  QObject::connect(&b, &battery::charge, [&](int value) { told << QString::number(value); });
+  QObject::connect(&b,
+                   &battery::propertyChanged<"low">,
+                   [&](bool value) { told << (value ? "low" : "high"); });
+  QObject::connect(
+      &b, &battery::propertyChanged<"icon">, [&](QString const& value) { told << value; });
+  b.set(b.charge, 60);
+  CHECK(told == QStringList{"60"});
+  b.set(b.charge, 10);
+  CHECK(told == QStringList{"60", "10", "low", "red"});
+  b.announce(b.charge);
+  CHECK(told == QStringList{"60", "10", "low", "red", "10", "low", "red"});
+}
+
 TEST_CASE("README: change in a setter")
 {
   const auto heard = [](auto&& write)

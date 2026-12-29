@@ -134,6 +134,13 @@ struct prop
   /** @brief The name Qt and the by-name functions know the property by, empty for the C++ one. */
   constant_string name{""};
 
+  /** @brief Whether a property with @ref depends is announced only when its value differs.
+   *
+   * `set`, `reset` and `change` read the getter before the write and after it.
+   * `announce` compares nothing.
+   */
+  bool compare = false;
+
   /** @brief Whether the property accepts a write, `constant` taken into account. */
   constexpr bool writable() const noexcept
   {
@@ -1608,6 +1615,67 @@ consteval void check_announced(meta::info Super, meta::info Property)
                     Property);
 }
 
+/** @brief whether two values of @p T compare
+ *
+ * Qt's trait and not a `requires`: the `operator==` of `std::vector<T>` is
+ * there for a `T` that has none.
+ */
+template <typename T> constexpr bool comparable = QTypeTraits::has_operator_equal_v<T>;
+
+/** @brief whether a @p T refers to storage it does not own
+ *
+ * The setter may free what a copy taken before it points at. Qt's string views
+ * answer `false` to `std::ranges::view`.
+ */
+template <typename T>
+constexpr bool is_view = std::ranges::view<T> or std::same_as<T, QStringView>
+                      or std::same_as<T, QByteArrayView> or std::same_as<T, QAnyStringView>
+                      or std::same_as<T, QLatin1StringView> or std::same_as<T, QUtf8StringView>;
+
+/** @brief whether @p Type is a pointer to characters, a text whose address says nothing of it */
+consteval bool points_to_text(meta::info Type)
+{
+  if(not meta::is_pointer_type(dealias(Type)))
+  {
+    return false;
+  }
+  constexpr std::array characters{^^char,
+                                  ^^signed char,
+                                  ^^unsigned char,
+                                  ^^wchar_t,
+                                  ^^char8_t,
+                                  ^^char16_t,
+                                  ^^char32_t,
+                                  ^^QChar,
+                                  ^^QLatin1Char};
+  return std::ranges::contains(characters,
+                               dealias(meta::remove_cv(meta::remove_pointer(dealias(Type)))));
+}
+
+/** @brief rejects `.compare = true` on a @p Property that has no value to compare */
+consteval void check_compared(meta::info Property)
+{
+  const std::string named = "the property " + std::string{published_name_of(Property)}
+                          + " is declared .compare = true, and ";
+  REFLEX_META_CHECK(not is_backed(Property),
+                    named + "is a data member, which set and change compare already; drop the flag",
+                    Property);
+  REFLEX_META_CHECK(meta::has_annotation(Property, ^^depends_t),
+                    named + "carries no qt::depends, so no input announces it; name what it is "
+                            "computed from, or drop the flag",
+                    Property);
+  const auto type = property_type_of(Property);
+  REFLEX_META_CHECK(extract<bool>(substitute(^^comparable, {type})),
+                    named + "its type " + std::string{display_string_of(type)}
+                        + " has no operator==; add one, or drop the flag",
+                    Property);
+  REFLEX_META_CHECK(not extract<bool>(substitute(^^is_view, {type})) and not points_to_text(type),
+                    named + "its type " + std::string{display_string_of(type)}
+                        + " is a view of what the write may free; return a value that owns it, or "
+                          "drop the flag",
+                    Property);
+}
+
 /** @brief rejects what @p Property's own annotation asks for and cannot have */
 consteval void check_spec_of(meta::info Property)
 {
@@ -1622,6 +1690,10 @@ consteval void check_spec_of(meta::info Property)
                         + "\", which is no identifier; use letters, digits and underscores",
                     Property);
   const auto spec = property_spec_of(Property);
+  if(spec.compare)
+  {
+    check_compared(Property);
+  }
   REFLEX_META_CHECK(spec.read or spec.write,
                     "the property " + std::string{published_name_of(Property)}
                         + " is neither readable nor writable; set .read or .write",
@@ -2188,6 +2260,26 @@ consteval bool is_observed(meta::info Super, meta::info Property)
       or has_dependents_on(Super, Property);
 }
 
+/** @brief whether a write compares @p Property before it tells it, as `.compare` asks */
+consteval bool is_compared(meta::info Property)
+{
+  return property_spec_of(Property).compare and is_observed(parent_of(Property), Property);
+}
+
+/** @brief whether another property of @p Super depends on @p Property and is compared */
+consteval bool has_compared_dependents_on(meta::info Super, meta::info Property)
+{
+  if(not has_dependents_on(Super, Property))
+  {
+    return false;
+  }
+  const auto steps = steps_of(Super, Property);
+  return std::any_of(steps.begin(),
+                     steps.end(),
+                     [&](change_step const& step)
+                     { return step.property != Property and is_compared(step.property); });
+}
+
 /** @brief whether a change of @p Property can be announced
  *
  * Writable or not: `announce` is for the change nothing else notifies.
@@ -2533,30 +2625,13 @@ template <typename Super> auto watch(auto& self)
   }
 }
 
-/** @brief whether two values of @p T compare
- *
- * Qt's trait and not a `requires`: the `operator==` of `std::vector<T>` is
- * there for a `T` that has none.
- */
-template <typename T> constexpr bool comparable = QTypeTraits::has_operator_equal_v<T>;
-
-/** @brief whether a @p T refers to storage it does not own
- *
- * The setter may free what a copy taken before it points at. Qt's string views
- * answer `false` to `std::ranges::view`.
- */
-template <typename T>
-constexpr bool is_view = std::ranges::view<T> or std::same_as<T, QStringView>
-                      or std::same_as<T, QByteArrayView> or std::same_as<T, QAnyStringView>
-                      or std::same_as<T, QLatin1StringView> or std::same_as<T, QUtf8StringView>;
-
 /** @brief a byte whose address names @p Property at run time
  *
  * Not `const`, so a linker that folds equal read-only data keeps one for each.
  */
 template <meta::info Property> inline char property_tag{};
 
-/** @brief what the write of @p Property compares with when its setter returns
+/** @brief what a write compares @p Property with, the one it writes or one that depends on it
  *
  * The value before the write, then the last one told. A type that does not
  * compare, a view and a property that is not read have none to keep: a telling
@@ -2570,6 +2645,8 @@ template <typename Super, meta::info Property> class last_told
       comparable<property_type> and not is_view<property_type> and property_spec_of(Property).read;
 
 public:
+  last_told() = default;
+
   /** @param self the object before the write */
   explicit last_told(auto& self)
   {
@@ -2609,7 +2686,7 @@ private:
   std::conditional_t<compares, std::optional<property_type>, bool> value_{};
 };
 
-/** @brief a write or a reset whose setter or resetter is running, on the stack of its thread
+/** @brief a property that a write in progress compares at its turn, on the stack of its thread
  *
  * What is told of the property meanwhile goes into its @ref last_told, for every
  * such write, one further out included.
@@ -2666,10 +2743,16 @@ consteval bool has_writing_accessor(meta::info Super, meta::info Property)
           or accessor_for<^^resetter_t>(Super, Property) != meta::null);
 }
 
-/** @brief Gives the writes of @p Property in progress the value about to be told. */
+/** @brief whether a write of @p Super can hold a @ref last_told of @p Property */
+consteval bool has_last_told(meta::info Super, meta::info Property)
+{
+  return has_writing_accessor(Super, Property) or is_compared(Property);
+}
+
+/** @brief Gives the writes in progress that compare @p Property the value about to be told. */
 template <typename Super, meta::info Property> void record_told(auto& self)
 {
-  if constexpr(has_writing_accessor(^^Super, Property))
+  if constexpr(has_last_told(^^Super, Property))
   {
     running_accessor::for_each<Super, Property>(self, [&](auto& told) { told.record(self); });
   }
@@ -2918,6 +3001,84 @@ consteval auto joint_signals(std::span<meta::info const> list) -> std::array<pos
   return shared;
 }
 
+/** @brief the positions whose set in @p sharing holds each one */
+template <std::size_t N>
+consteval auto joint_covers(std::array<position_set<N>, N> const& sharing)
+    -> std::array<position_set<N>, N>
+{
+  std::array<position_set<N>, N> covers{};
+  for(std::size_t i = 0; i < N; ++i)
+  {
+    for(std::size_t j = 0; j < N; ++j)
+    {
+      covers[i][j] = sharing[j][i];
+    }
+  }
+  return covers;
+}
+
+/** @brief the old value of a compared @p Property while a write is in progress */
+template <meta::info Property> class held_value
+{
+  using owner = [:meta::parent_of(Property):];
+
+public:
+  /** @brief Takes the value of @p self, and keeps up with what is told of it from here on. */
+  void hold(owner& self)
+  {
+    told_.record(self);
+    running_.emplace(std::addressof(std::as_const(self)), &property_tag<Property>, &told_);
+  }
+
+  /** @brief whether @p self has the value told last */
+  bool stands(owner& self) const
+  {
+    return told_.stands(self);
+  }
+
+private:
+  last_told<owner, Property>      told_;
+  std::optional<running_accessor> running_;
+};
+
+/** @brief a @ref held_value for each of @p Properties, the first one made first and gone last */
+template <meta::info... Properties> class held_values
+{
+};
+
+template <meta::info First, meta::info... Rest> class held_values<First, Rest...>
+{
+public:
+  template <meta::info Property> auto& at()
+  {
+    if constexpr(Property == First)
+    {
+      return first_;
+    }
+    else
+    {
+      return rest_.template at<Property>();
+    }
+  }
+
+private:
+  held_value<First>    first_;
+  held_values<Rest...> rest_;
+};
+
+consteval auto held_values_of(std::span<meta::info const> properties) -> meta::info
+{
+  std::vector<meta::info> compared;
+  for(auto p : properties)
+  {
+    if(is_compared(p))
+    {
+      compared.push_back(meta::reflect_constant(p));
+    }
+  }
+  return substitute(^^held_values, compared);
+}
+
 /** @brief several properties of a @p Super announced as one change
  *
  * Which ones is known by address at run time, so the order is worked out there.
@@ -2934,6 +3095,7 @@ private:
 
   static constexpr auto inputs    = joint_inputs<size>(properties);
   static constexpr auto sharing   = joint_signals<size>(properties);
+  static constexpr auto covers    = joint_covers<size>(sharing);
   static constexpr auto positions =
       std::define_static_array(std::views::iota(std::size_t(0), size));
 
@@ -2972,7 +3134,146 @@ private:
     }
   }
 
+  /** @brief the properties at the positions @p named, and what depends on them through any other */
+  static auto reached_from(std::span<std::size_t const> named) -> position_set<size>
+  {
+    position_set<size> reached;
+    for(const auto position : named)
+    {
+      reached[position] = true;
+    }
+    template for(constexpr auto i : positions)
+    {
+      if constexpr(inputs[i].any())
+      {
+        reached[i] = reached[i] or (inputs[i] & reached).any();
+      }
+    }
+    return reached;
+  }
+
+  /** @brief Notes in @p owed whether the property at @p position leaves its signal to a later one */
+  static void settle_signals([[maybe_unused]] std::size_t               position,
+                             [[maybe_unused]] position_set<size> const& pending,
+                             [[maybe_unused]] position_set<size>&       owed)
+  {
+    if constexpr(std::ranges::any_of(sharing, [](auto const& others) { return others.any(); }))
+    {
+      owed &= ~covers[position];
+      owed[position] = (sharing[position] & pending).any();
+    }
+  }
+
+  /** @brief Emits the signal that was left to the property at @p Position, itself unchanged. */
+  template <std::size_t Position>
+  static void pass_at(Super& self, position_set<size> const& pending, position_set<size>& owed)
+  {
+    template for(constexpr auto i : positions)
+    {
+      if constexpr(covers[Position][i])
+      {
+        if(owed[i] and not(sharing[i] & pending).any())
+        {
+          using owner = [:meta::parent_of(properties[i]):];
+          owed[i]     = false;
+          emit_notifier<owner, properties[i]>(static_cast<owner&>(self));
+          return;
+        }
+      }
+    }
+  }
+
 public:
+  /** @brief whether one of the properties is told only when its value differs */
+  static constexpr bool compares = std::ranges::any_of(properties, is_compared);
+
+  /** @brief the old values that @ref hold takes and @ref announce_changed compares with */
+  using held = [:held_values_of(properties):];
+
+  /** @brief Reads what @ref announce_changed compares, before the properties at @p named change. */
+  static void hold(Super& self, std::span<std::size_t const> named, held& before)
+  {
+    const auto reached = reached_from(named);
+    template for(constexpr auto i : positions)
+    {
+      if constexpr(is_compared(properties[i]))
+      {
+        if(reached[i])
+        {
+          before.template at<properties[i]>().hold(self);
+        }
+      }
+    }
+  }
+
+  /** @brief @ref announce, without what has the value in @p before and what follows from it alone
+   *
+   * A compared property is told by its value alone, whether an input was told
+   * here or not: a slot may have told the input and left this one to us.
+   *
+   * @param told whether everybody knows the properties at @p named already
+   */
+  static void announce_changed(Super&                       self,
+                               std::span<std::size_t const> named,
+                               held&                        before,
+                               bool                         told = false)
+  {
+    auto               pending = reached_from(named);
+    position_set<size> changed;
+    position_set<size> owed;
+    const auto&        alive = watch<Super>(self);
+    for(const auto position : named)
+    {
+      if(not pending[position])
+      {
+        continue;
+      }
+      if(not alive)
+      {
+        return;
+      }
+      pending[position] = false;
+      if(told)
+      {
+        continue;
+      }
+      changed[position] = true;
+      settle_signals(position, pending, owed);
+      announce_step(self, alive, pending, position);
+    }
+    template for(constexpr auto i : positions)
+    {
+      if constexpr(inputs[i].any())
+      {
+        if(pending[i])
+        {
+          if(not alive)
+          {
+            return;
+          }
+          pending[i] = false;
+          if constexpr(is_compared(properties[i]))
+          {
+            changed[i] = not before.template at<properties[i]>().stands(self);
+          }
+          else
+          {
+            changed[i] = (inputs[i] & changed).any();
+          }
+          if(changed[i])
+          {
+            settle_signals(i, pending, owed);
+            announce_at<i>(self, alive, pending);
+          }
+          else
+          {
+            pass_at<i>(self, pending, owed);
+          }
+        }
+      }
+    }
+  }
+
   /** @brief the position of a property nobody hears change, which @ref announce never takes */
   static constexpr std::size_t unheard = std::size_t(-1);
 
@@ -2987,19 +3288,8 @@ public:
   /** @brief Announces the properties at the positions @p named, then what depends on them. */
   static void announce(Super& self, std::span<std::size_t const> named)
   {
-    position_set<size> pending;
-    for(const auto position : named)
-    {
-      pending[position] = true;
-    }
-    template for(constexpr auto i : positions)
-    {
-      if constexpr(inputs[i].any())
-      {
-        pending[i] = pending[i] or (inputs[i] & pending).any();
-      }
-    }
-    const auto& alive = watch<Super>(self);
+    auto        pending = reached_from(named);
+    const auto& alive   = watch<Super>(self);
     for(const auto position : named)
     {
       if(pending[position])
@@ -3093,6 +3383,56 @@ consteval bool check_changeable_to(meta::info Property, meta::info Value)
   return true;
 }
 
+/** @brief a write of @p Property, made before it: what it tells once the value is there
+ *
+ * With a compared property among the dependents it reads their old values first.
+ */
+template <typename Super,
+          meta::info Property,
+          bool Compares = has_compared_dependents_on(^^Super, Property)>
+class pending_write
+{
+public:
+  explicit pending_write(Super&)
+  {}
+
+  /** @param alive as @ref notify_change takes it, or nothing */
+  void announce(Super& self, auto const&... alive)
+  {
+    notify_change<Super, Property>(self, alive...);
+  }
+
+  void announce_dependents(Super&)
+  {}
+};
+
+template <typename Super, meta::info Property> class pending_write<Super, Property, true>
+{
+  using joint = joint_change<Super, Property>;
+
+  static constexpr std::array named{joint::template position_of<Property>()};
+
+public:
+  explicit pending_write(Super& self)
+  {
+    joint::hold(self, named, before_);
+  }
+
+  void announce(Super& self, auto const&...)
+  {
+    joint::announce_changed(self, named, before_);
+  }
+
+  /** @brief Announces the dependents that differ, for a property whose last value told stands. */
+  void announce_dependents(Super& self)
+  {
+    joint::announce_changed(self, named, before_, true);
+  }
+
+private:
+  typename joint::held before_;
+};
+
 /** @brief Runs @p change, a setter or a resetter of @p Property, which fills @p told meanwhile. */
 template <typename Super, meta::info Property>
 void run_accessor(auto& self, last_told<Super, Property>& told, auto&& change)
@@ -3128,31 +3468,36 @@ template <typename Super, meta::info Property> void notify_after(auto& self, aut
   }
   else
   {
-    last_told<Super, Property> told{self};
-    const auto                 alive = watch<Super>(self);
+    last_told<Super, Property>     told{self};
+    pending_write<Super, Property> write{self};
+    const auto                     alive = watch<Super>(self);
     run_accessor<Super, Property>(self, told, change);
-    if(alive and not told.stands(self))
+    if(not alive)
     {
-      notify_change<Super, Property>(self, alive);
+      return;
+    }
+    if(told.stands(self))
+    {
+      write.announce_dependents(self);
+    }
+    else
+    {
+      write.announce(self, alive);
     }
   }
 }
 
-/** @brief Assigns @p value to @p member, and tells whether that changed it.
- *
- * Every assignment of a type that does not compare is a change.
- */
-template <typename T> bool assign_member(T& member, T& value)
+/** @brief whether assigning @p value changes @p member, always so for a type that does not compare */
+template <typename T> bool differs(T const& member, T const& value)
 {
   if constexpr(comparable<T> and requires { member == value; })
   {
-    if(member == value)
-    {
-      return false;
-    }
+    return not(member == value);
   }
-  member = std::move(value);
-  return true;
+  else
+  {
+    return true;
+  }
 }
 
 /** @brief Assigns @p value to the member behind @p Property, and announces a change somebody hears. */
@@ -3160,14 +3505,20 @@ template <typename Super, meta::info Property, typename T> void change_property(
 {
   [[maybe_unused]] static constexpr bool checked = valid_properties<Super>;
 
-  auto&      member  = qt::access<Super>::template member<Property>(self);
-  const bool changed = assign_member(member, value);
+  auto& member = qt::access<Super>::template member<Property>(self);
+  if(not differs<T>(member, value))
+  {
+    return;
+  }
   if constexpr(is_observed(^^Super, Property))
   {
-    if(changed)
-    {
-      notify_change<Super, Property>(self);
-    }
+    pending_write<Super, Property> write{self};
+    member = std::move(value);
+    write.announce(self);
+  }
+  else
+  {
+    member = std::move(value);
   }
 }
 
@@ -3195,8 +3546,9 @@ template <typename Super, meta::info Property, typename T> void write_property(a
         return;
       }
     }
+    pending_write<Super, Property> write{self};
     target = std::forward<T>(value);
-    notify_change<Super, Property>(self);
+    write.announce(self);
   }
 }
 
