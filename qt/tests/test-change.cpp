@@ -5,6 +5,7 @@
 
 #include <QtCore/QString>
 
+#include <cmath>
 #include <cstddef>
 #include <functional>
 #include <latch>
@@ -377,18 +378,99 @@ struct rounded : qt::object<rounded>
   [[= qt::prop{.read = false}]] int sink = 0;
   [[= qt::prop{}]] std::string_view view;
 
+  std::function<void(rounded&)> blob_body;
+
   [[= qt::setter<^^blob>]] void setBlob(opaque value)
   {
+    if(blob_body)
+    {
+      return blob_body(*this);
+    }
     change(blob, value);
+  }
+  [[= qt::prop{}]] double ratio = 0;
+  [[= qt::setter<^^ratio>]] void setRatio(double value)
+  {
+    change(ratio, value);
   }
   [[= qt::setter<^^sink>]] void setSink(int value)
   {
     change(sink, value);
   }
+  void blob_told_after()
+  {
+    change(blob, opaque{1});
+    announce(blob);
+  }
+  void blob_told_before()
+  {
+    blob = opaque{1};
+    announce(blob);
+  }
+  void blob_assigned_after()
+  {
+    change(blob, opaque{1});
+    blob = opaque{2};
+  }
+
   [[= qt::setter<^^view>]] void setView(std::string_view value)
   {
     change(view, value);
   }
+};
+
+struct board : qt::object<board>
+{
+  [[= qt::prop{}]] int                 map   = 1;
+  [[= qt::prop{.write = false}]] int   phase = 3;
+  [[= qt::prop{}, = qt::depends<^^map>]] int path() const
+  {
+    return map * 100;
+  }
+  [[= qt::setter<^^map>]] void setMap(int to)
+  {
+    if(to <= 3)
+    {
+      change(map, to, phase, 0);
+    }
+  }
+};
+
+template <bool Object>
+struct remote
+    : std::conditional_t<Object, qt::object<remote<Object>>, qt::gadget<remote<Object>>>
+{
+  std::function<void(remote&, int)> body;
+
+  [[= qt::prop{}]] int value() const
+  {
+    return far_;
+  }
+  [[= qt::setter<^^value>]] void setValue(int to)
+  {
+    far_ = to;
+    run(to);
+  }
+  [[= qt::resetter<^^value>]] void clearValue()
+  {
+    far_ = 7;
+    run(7);
+  }
+  [[= qt::listener<^^value>]] void onValue(int to)
+  {
+    note('v', to);
+  }
+
+private:
+  void run(int to)
+  {
+    if(const auto once = std::exchange(body, nullptr))
+    {
+      once(*this, to);
+    }
+  }
+
+  int far_ = 0;
 };
 
 static void observe(geared& g)
@@ -497,7 +579,7 @@ TEST_CASE("change assigns a property nobody hears and announces nothing")
   CHECK(trace == "x6 X6 D6 ");
 }
 
-TEST_CASE("a setter announces once, whatever it writes with and whoever calls it")
+TEST_CASE("a setter announces what it writes, in one order whoever calls it")
 {
   struct row
   {
@@ -508,12 +590,15 @@ TEST_CASE("a setter announces once, whatever it writes with and whoever calls it
   };
   const row rows[] = {
       {&geared::plain, "l10 S10 T20 ", "", ""},
-      {&geared::told, "l10 S10 T20 l10 S10 T20 ", "l10 S10 T20 ", "l4 S4 T8 "},
+      {&geared::told, "l10 S10 T20 ", "l10 S10 T20 ", "l4 S4 T8 "},
       {&geared::changed, "l10 S10 T20 ", "", "l4 S4 T8 "},
       {&geared::changed_by_name, "l10 S10 T20 ", "", "l4 S4 T8 "},
       {&geared::changed_in_a_helper, "l10 S10 T20 ", "", "l4 S4 T8 "},
-      {&geared::changed_pair, "G5 l10 S10 T20 ", "", "l4 S4 G2 T8 "},
-      {&geared::changed_twice, "l11 S11 T22 ", "l11 S11 T22 ", "l4 S4 T8 l5 S5 T10 "},
+      {&geared::changed_pair, "l10 S10 G5 T20 ", "", "l4 S4 G2 T8 "},
+      {&geared::changed_twice,
+       "l10 S10 T20 l11 S11 T22 ",
+       "l10 S10 T20 l11 S11 T22 ",
+       "l4 S4 T8 l5 S5 T10 "},
   };
   for(auto const& [body, written, unchanged, direct] : rows)
   {
@@ -643,6 +728,173 @@ TEST_CASE("a setter that throws after change tells what it changed, then throws"
   CHECK_THROWS_AS(h.setSpeed(6), double);
 }
 
+TEST_CASE("a setter that replaces a whole board tells it in the order of its list")
+{
+  const auto heard = [](auto&& write)
+  {
+    board b;
+    QObject::connect(&b, &board::phase, [&b](int value) { note('p', value * 1000 + b.map); });
+    QObject::connect(&b, &board::map, [](int value) { note('m', value); });
+    QObject::connect(&b, &board::propertyChanged<"path">, [](int value) { note('r', value); });
+    reset_trace();
+    write(b);
+    return trace;
+  };
+  CHECK(heard([](board& b) { b.setMap(2); }) == "m2 p2 r200 ");
+  CHECK(heard([](board& b) { b.set(b.map, 2); }) == "m2 p2 r200 ");
+  CHECK(heard([](board& b) { b.setProperty<"map">(2); }) == "m2 p2 r200 ");
+  CHECK(heard([](board& b) { b.QObject::setProperty("map", 2); }) == "m2 p2 r200 ");
+  CHECK(heard([](board& b) { b.set(b.map, 4); }) == "");
+}
+
+TEST_CASE("the last value told in a setter is the one it leaves")
+{
+  struct row
+  {
+    char const*                       name;
+    std::function<void(geared&, int)> body;
+    std::string_view                  written;
+  };
+  const row rows[] = {
+      {"assigned after change",
+       [](geared& self, int value)
+       {
+         self.changed(value);
+         self.plain(value + 1);
+       }, "l4 S4 T8 l5 S5 T10 "},
+      {"back to the value before the write",
+       [](geared& self, int value)
+       {
+         self.changed(value);
+         self.plain(0);
+       }, "l4 S4 T8 l0 S0 T0 "},
+      {"another value announced in between",
+       [](geared& self, int value)
+       {
+         self.changed(value);
+         self.told(9);
+         self.plain(value);
+       }, "l4 S4 T8 l9 S9 T18 l4 S4 T8 "},
+      {"change after announce",
+       [](geared& self, int value)
+       {
+         self.told(9);
+         self.changed(value);
+       }, "l9 S9 T18 l4 S4 T8 "},
+  };
+  for(auto const& [name, body, written] : rows)
+  {
+    CAPTURE(name);
+    geared g;
+    g.body = body;
+    observe(g);
+    reset_trace();
+    g.set(g.speed, 4);
+    CHECK(trace == written);
+  }
+}
+
+TEST_CASE("a listener that corrects the value a setter told is told once")
+{
+  geared g;
+  observe(g);
+  reset_trace();
+  on_step = [&g](char step)
+  {
+    if(step == 'l')
+    {
+      g.plain(3);
+    }
+  };
+  g.set(g.speed, 8);
+  CHECK(g.speed == 3);
+  CHECK(trace == "l8 S3 T6 ");
+  reset_trace();
+}
+
+TEST_CASE("a slot that sets the property leaves its last value as the last one told")
+{
+  for(const bool returns : {false, true})
+  {
+    CAPTURE(returns);
+    geared g;
+    bool   nested = false;
+    observe(g);
+    QObject::connect(&g,
+                     &geared::speed,
+                     [&]
+                     {
+                       if(not std::exchange(nested, true))
+                       {
+                         g.set(g.speed, 3);
+                       }
+                     });
+    g.body = [&nested, returns](geared& self, int value)
+    {
+      if(nested)
+      {
+        return self.plain(value);
+      }
+      self.changed(value);
+      if(returns)
+      {
+        self.plain(value);
+      }
+    };
+    reset_trace();
+    g.set(g.speed, 8);
+    CHECK(g.speed == (returns ? 8 : 3));
+    CHECK(trace == (returns ? "l8 S8 l3 S3 T6 T6 l8 S8 T16 " : "l8 S8 l3 S3 T6 T6 "));
+  }
+}
+
+TEST_CASE("the write of a property without a member adds nothing to what its setter told")
+{
+  const auto check = []<bool Object>(std::bool_constant<Object>)
+  {
+    using far        = remote<Object>;
+    const auto heard = [](auto body, bool resets = false)
+    {
+      far r;
+      r.body = body;
+      reset_trace();
+      if(resets)
+      {
+        r.template resetProperty<"value">();
+      }
+      else
+      {
+        r.template setProperty<"value">(5);
+      }
+      return trace;
+    };
+    CHECK(heard([](far&, int) {}) == "v5 ");
+    CHECK(heard([](far& self, int) { self.template announce<"value">(); }) == "v5 ");
+    CHECK(heard([](far& self, int to) { self.template setProperty<"value">(to + 1); }) == "v6 ");
+    CHECK(heard([](far& self, int) { self.template resetProperty<"value">(); }) == "v7 ");
+    CHECK(heard([](far& self, int) { self.template announce<"value">(); }, true) == "v7 ");
+    CHECK(heard([](far& self, int to)
+                {
+                  self.template setProperty<"value">(to + 1);
+                  self.setValue(to);
+                })
+          == "v6 v5 ");
+  };
+  check(std::true_type{});
+  check(std::false_type{});
+}
+
+TEST_CASE("NaN told in a setter is told again by the write")
+{
+  rounded r;
+  int     heard = 0;
+  QObject::connect(&r, &rounded::ratio, [&] { ++heard; });
+  r.set(r.ratio, 2.0);
+  CHECK(heard == 1);
+  r.set(r.ratio, std::nan(""));
+  CHECK(heard == 3);
+}
+
 TEST_CASE("the first member of a gadget is told apart from the gadget")
 {
   reset_trace();
@@ -663,7 +915,7 @@ TEST_CASE("a write further out is found past a nested one, during it and after")
   reset_trace();
   g.set(g.speed, 4);
   CHECK(g.speed == 4);
-  CHECK(trace == "G5 l4 S4 T8 ");
+  CHECK(trace == "l10 S10 T20 G5 l4 S4 T8 ");
 }
 
 TEST_CASE("announce of several properties in a setter tells at once")
@@ -677,7 +929,7 @@ TEST_CASE("announce of several properties in a setter tells at once")
   };
   reset_trace();
   g.set(g.speed, 4);
-  CHECK(trace == "l4 S4 G0 T8 l4 S4 T8 ");
+  CHECK(trace == "l4 S4 T8 l4 S4 G0 T8 ");
 }
 
 TEST_CASE("change in the setter of a type nothing can compare announces once")
@@ -695,7 +947,50 @@ TEST_CASE("change in the setter of a type nothing can compare announces once")
   CHECK(heard == 3);
 }
 
-TEST_CASE("every way to write a property leaves the announcement of change to the write")
+TEST_CASE("a telling of a type nothing can compare stands until the end of the setter")
+{
+  rounded r;
+  int     heard = 0;
+  QObject::connect(&r, &rounded::blob, [&] { ++heard; });
+  const auto count = [&](auto body)
+  {
+    heard       = 0;
+    r.blob_body = body;
+    r.set(r.blob, opaque{});
+    return heard;
+  };
+  CHECK(count([](rounded&) {}) == 1);
+  CHECK(count(&rounded::blob_told_after) == 2);
+  CHECK(count(&rounded::blob_told_before) == 1);
+  CHECK(count(&rounded::blob_assigned_after) == 1);
+}
+
+TEST_CASE("the object may be deleted at any step of a change in its setter")
+{
+  for(char at : std::string_view{"lSGT"})
+  {
+    CAPTURE(at);
+    auto* const g       = new geared;
+    bool        deleted = false;
+    observe(*g);
+    g->body = &geared::changed_pair;
+    reset_trace();
+    on_step = [&, at](char step)
+    {
+      if(step == at)
+      {
+        deleted = true;
+        delete g;
+      }
+    };
+    g->set(g->speed, 4);
+    CHECK(deleted);
+    CHECK(trace.find(at) == trace.find_last_of("lSGT"));
+  }
+  reset_trace();
+}
+
+TEST_CASE("every way to write a property announces a change in its setter once")
 {
   geared g;
   observe(g);
@@ -740,7 +1035,7 @@ TEST_CASE("a write that comes back through the slot of another property ends")
   reset_trace();
   g.set(g.speed, 8);
   CHECK(g.speed == 3);
-  CHECK(trace == "G4 G1 l3 S3 T6 l3 S3 T6 ");
+  CHECK(trace == "l8 S8 G4 l3 S3 G1 T6 T6 ");
 
   geared h;
   observe(h);
@@ -749,7 +1044,7 @@ TEST_CASE("a write that comes back through the slot of another property ends")
   reset_trace();
   h.set(h.speed, 8);
   CHECK(h.speed == 3);
-  CHECK(trace == "G4 l3 S3 T6 ");
+  CHECK(trace == "l8 S8 G4 l3 S3 T6 T6 ");
 }
 
 TEST_CASE("a listener told by a write may change the property")
@@ -821,6 +1116,47 @@ TEST_CASE("a write in one thread leaves change alone in another")
   writer.join();
   CHECK(g.speed == 4);
   CHECK(heard == 2);
+}
+
+TEST_CASE("the setters of two threads may return in any order")
+{
+  geared        g;
+  geared        h;
+  int           heard = 0;
+  std::latch    inside{1};
+  std::latch    done{1};
+  QObject::connect(&h, &geared::speed, [&] { ++heard; });
+  g.body = [&](geared& self, int value)
+  {
+    inside.count_down();
+    done.wait();
+    self.changed(value);
+  };
+  std::jthread writer{[&] { g.set(g.speed, 4); }};
+  inside.wait();
+  h.body = [&](geared& self, int value)
+  {
+    done.count_down();
+    writer.join();
+    self.changed(value);
+  };
+  h.set(h.speed, 5);
+  CHECK(heard == 1);
+}
+
+TEST_CASE("a change of another object says nothing to the write of this one")
+{
+  geared g;
+  geared other;
+  observe(g);
+  g.body = [&other](geared& self, int value)
+  {
+    self.plain(value);
+    other.changed(value);
+  };
+  reset_trace();
+  g.set(g.speed, 4);
+  CHECK(trace == "l4 l4 S4 T8 ");
 }
 
 TEST_CASE("change does not run the setter, so a setter may use it")

@@ -21,10 +21,12 @@
 #include <concepts>
 #include <cstddef>
 #include <initializer_list>
+#include <optional>
 #include <ranges>
 #include <span>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -2530,6 +2532,148 @@ template <typename Super> auto watch(auto& self)
   }
 }
 
+/** @brief whether two values of @p T compare
+ *
+ * Qt's trait and not a `requires`: the `operator==` of `std::vector<T>` is
+ * there for a `T` that has none.
+ */
+template <typename T> constexpr bool comparable = QTypeTraits::has_operator_equal_v<T>;
+
+/** @brief whether a @p T refers to storage it does not own
+ *
+ * The setter may free what a copy taken before it points at. Qt's string views
+ * answer `false` to `std::ranges::view`.
+ */
+template <typename T>
+constexpr bool is_view = std::ranges::view<T> or std::same_as<T, QStringView>
+                      or std::same_as<T, QByteArrayView> or std::same_as<T, QAnyStringView>
+                      or std::same_as<T, QLatin1StringView> or std::same_as<T, QUtf8StringView>;
+
+/** @brief a byte whose address names @p Property at run time
+ *
+ * Not `const`, so a linker that folds equal read-only data keeps one for each.
+ */
+template <meta::info Property> inline char property_tag{};
+
+/** @brief what the write of @p Property compares with when its setter returns
+ *
+ * The value before the write, then the last one told. A type that does not
+ * compare, a view and a property that is not read have none to keep: a telling
+ * stands there until the end, whatever is assigned after it.
+ */
+template <typename Super, meta::info Property> class last_told
+{
+  using property_type = [:property_type_of(Property):];
+
+  static constexpr bool compares =
+      comparable<property_type> and not is_view<property_type> and property_spec_of(Property).read;
+
+public:
+  /** @param self the object before the write */
+  explicit last_told(auto& self)
+  {
+    if constexpr(compares)
+    {
+      record(self);
+    }
+  }
+
+  /** @brief Takes the value that @p self is about to tell. */
+  void record(auto& self)
+  {
+    if constexpr(compares)
+    {
+      value_.emplace(read_property<Super, Property>(self));
+    }
+    else
+    {
+      value_ = true;
+    }
+  }
+
+  /** @brief whether the write of @p self has nothing left to tell */
+  bool stands(auto& self) const
+  {
+    if constexpr(compares)
+    {
+      return value_.has_value() and *value_ == read_property<Super, Property>(self);
+    }
+    else
+    {
+      return value_;
+    }
+  }
+
+private:
+  std::conditional_t<compares, std::optional<property_type>, bool> value_{};
+};
+
+/** @brief a write or a reset whose setter or resetter is running, on the stack of its thread
+ *
+ * What is told of the property meanwhile goes into its @ref last_told, for every
+ * such write, one further out included.
+ */
+class running_accessor
+{
+public:
+  /** @param tag names the property, since a gadget shares its address with its first member
+   *  @param told the @ref last_told of the property that @p tag names, which outlives the object */
+  running_accessor(void const* object, char const* tag, void* told)
+      : object_{object}, tag_{tag}, told_{told}, outer_{innermost_}
+  {
+    innermost_ = this;
+  }
+
+  ~running_accessor()
+  {
+    innermost_ = outer_;
+  }
+
+  running_accessor(running_accessor const&)            = delete;
+  running_accessor& operator=(running_accessor const&) = delete;
+
+  /** @brief Hands @p apply the @ref last_told of each one running in this thread for @p Property. */
+  template <typename Super, meta::info Property> static void for_each(auto& self, auto&& apply)
+  {
+    for(auto* it = innermost_; it != nullptr; it = it->outer_)
+    {
+      if(it->tag_ == &property_tag<Property>
+         and it->object_ == std::addressof(static_cast<Super const&>(self)))
+      {
+        apply(*static_cast<last_told<Super, Property>*>(it->told_));
+      }
+    }
+  }
+
+private:
+  static inline constinit thread_local running_accessor* innermost_ = nullptr;
+
+  void const*       object_;
+  char const*       tag_;
+  void*             told_;
+  running_accessor* outer_;
+};
+
+/** @brief whether a setter or a resetter of @p Super serves @p Property, and the write tells it
+ *
+ * A property with `depends` is told by its inputs.
+ */
+consteval bool has_writing_accessor(meta::info Super, meta::info Property)
+{
+  return not meta::has_annotation(Property, ^^depends_t)
+     and (accessor_for<^^setter_t>(Super, Property) != meta::null
+          or accessor_for<^^resetter_t>(Super, Property) != meta::null);
+}
+
+/** @brief Gives the writes of @p Property in progress the value about to be told. */
+template <typename Super, meta::info Property> void record_told(auto& self)
+{
+  if constexpr(has_writing_accessor(^^Super, Property))
+  {
+    running_accessor::for_each<Super, Property>(self, [&](auto& told) { told.record(self); });
+  }
+}
+
 /** @brief Runs the listener of @p Property and, with @p Emits, emits its notify signal.
  *
  * The listener may delete the object, and nothing is emitted then.
@@ -2537,6 +2681,7 @@ template <typename Super> auto watch(auto& self)
 template <typename Super, meta::info Property, bool Emits>
 void announce_alone(auto& self, auto const& alive)
 {
+  record_told<Super, Property>(self);
   if constexpr(not Emits)
   {
     run_listener<Super, Property>(self);
@@ -2550,6 +2695,7 @@ void announce_alone(auto& self, auto const& alive)
     run_listener<Super, Property>(self);
     if(alive)
     {
+      record_told<Super, Property>(self);
       emit_notifier<Super, Property>(self);
     }
   }
@@ -2943,176 +3089,45 @@ consteval bool check_changeable_to(meta::info Property, meta::info Value)
   return true;
 }
 
-/** @brief whether two values of @p T compare
- *
- * Qt's trait and not a `requires`: the `operator==` of `std::vector<T>` is
- * there for a `T` that has none.
- */
-template <typename T> constexpr bool comparable = QTypeTraits::has_operator_equal_v<T>;
-
-/** @brief whether a @p T refers to storage it does not own
- *
- * The setter may free what a copy taken before it points at. Qt's string views
- * answer `false` to `std::ranges::view`.
- */
-template <typename T>
-constexpr bool is_view = std::ranges::view<T> or std::same_as<T, QStringView>
-                      or std::same_as<T, QByteArrayView> or std::same_as<T, QAnyStringView>
-                      or std::same_as<T, QLatin1StringView> or std::same_as<T, QUtf8StringView>;
-
-/** @brief a byte whose address names @p Property at run time
- *
- * Not `const`, so a linker that folds equal read-only data keeps one for each.
- */
-template <meta::info Property> inline char property_tag{};
-
-/** @brief a write or a reset whose setter or resetter is running, on the stack of its thread
- *
- * `change` on the same property leaves the announcement to it. Such a write
- * found further out counts as well: it announces when its setter returns.
- */
-class running_accessor
-{
-public:
-  /** @param tag names the property, since a gadget shares its address with its first member
-   *  @param alive the guard of the object, null for a gadget. A new object may take its address.
-   *  @param deferred set when `change` leaves an announcement to the write */
-  running_accessor(void const*         member,
-                   char const*         tag,
-                   object_watch const* alive,
-                   bool&               deferred)
-      : member_{member}, tag_{tag}, alive_{alive}, deferred_{deferred}, outer_{innermost_}
-  {
-    innermost_ = this;
-  }
-
-  ~running_accessor()
-  {
-    innermost_ = outer_;
-  }
-
-  running_accessor(running_accessor const&)            = delete;
-  running_accessor& operator=(running_accessor const&) = delete;
-
-  /** @brief the one running in this thread for the property @p tag stored in @p member, or null */
-  static auto find(void const* member, char const* tag) -> running_accessor*
-  {
-    for(auto* it = innermost_; it != nullptr; it = it->outer_)
-    {
-      if(it->member_ == member and it->tag_ == tag and (it->alive_ == nullptr or *it->alive_))
-      {
-        return it;
-      }
-    }
-    return nullptr;
-  }
-
-  /** @brief Leaves a change that was made to this write, which then announces whatever it compares. */
-  void defer()
-  {
-    deferred_ = true;
-  }
-
-private:
-  static inline constinit thread_local running_accessor* innermost_ = nullptr;
-
-  void const*         member_;
-  char const*         tag_;
-  object_watch const* alive_;
-  bool&               deferred_;
-  running_accessor*   outer_;
-};
-
-/** @brief whether a setter or a resetter of @p Super serves @p Property */
-consteval bool has_writing_accessor(meta::info Super, meta::info Property)
-{
-  return accessor_for<^^setter_t>(Super, Property) != meta::null
-      or accessor_for<^^resetter_t>(Super, Property) != meta::null;
-}
-
-/** @brief Announces a change left to a write whose setter threw. */
+/** @brief Runs @p change, a setter or a resetter of @p Property, which fills @p told meanwhile. */
 template <typename Super, meta::info Property>
-[[gnu::cold, gnu::noinline]] void notify_deferred(auto& self, auto const& alive)
+void run_accessor(auto& self, last_told<Super, Property>& told, auto&& change)
 {
-  notify_change<Super, Property>(self, alive);
-}
-
-/** @brief Runs @p change, a setter or a resetter of @p Property.
- *
- * When it throws, what `change` left to the write is announced before the
- * exception goes on. An exception from a slot told then takes its place.
- *
- * @return whether `change` left an announcement to the write
- */
-template <typename Super, meta::info Property>
-bool run_accessor(auto& self, auto const& alive, auto&& change)
-{
-  if constexpr(is_backed(Property))
+  if constexpr(has_writing_accessor(^^Super, Property))
   {
-    object_watch const* guard = nullptr;
-    if constexpr(std::same_as<std::remove_cvref_t<decltype(alive)>, object_watch>)
-    {
-      guard = &alive;
-    }
-    bool deferred = false;
-    try
-    {
-      const running_accessor running{
-          std::addressof(qt::access<Super>::template member<Property>(self)),
-          &property_tag<Property>,
-          guard,
-          deferred};
-      change();
-    }
-    catch(...)
-    {
-      if(deferred and alive)
-      {
-        notify_deferred<Super, Property>(self, alive);
-      }
-      throw;
-    }
-    return deferred;
+    const running_accessor running{
+        std::addressof(static_cast<Super const&>(self)),
+        &property_tag<Property>,
+        &told};
+    change();
   }
   else
   {
     change();
-    return false;
   }
 }
 
 /** @brief Runs @p change, a member function of @p Super's, and notifies what it did to @p Property.
  *
- * The property is read before and after. Without a listener or a notify signal
- * there is nobody to tell and nothing is read. Nor is there when @p change sets
- * another property and a slot of that one deletes the object.
+ * The property is read before and after, and compared with the last value told
+ * when @p change told one. Without a listener or a notify signal there is nobody
+ * to tell and nothing is read. Nor is there when a slot told on the way deletes
+ * the object.
  *
  * A property with `depends` is announced by its inputs, which @p change writes.
  */
 template <typename Super, meta::info Property> void notify_after(auto& self, auto&& change)
 {
-  using property_type = [:property_type_of(Property):];
-
   if constexpr(not is_observed(^^Super, Property) or meta::has_annotation(Property, ^^depends_t))
   {
     change();
   }
-  else if constexpr(comparable<property_type> and not is_view<property_type>
-                    and property_spec_of(Property).read)
-  {
-    const property_type before = read_property<Super, Property>(self);
-    const auto          alive  = watch<Super>(self);
-    const bool deferred = run_accessor<Super, Property>(self, alive, change);
-    if(alive and (deferred or not(before == read_property<Super, Property>(self))))
-    {
-      notify_change<Super, Property>(self, alive);
-    }
-  }
   else
   {
-    const auto alive = watch<Super>(self);
-    run_accessor<Super, Property>(self, alive, change);
-    if(alive)
+    last_told<Super, Property> told{self};
+    const auto                 alive = watch<Super>(self);
+    run_accessor<Super, Property>(self, told, change);
+    if(alive and not told.stands(self))
     {
       notify_change<Super, Property>(self, alive);
     }
@@ -3136,20 +3151,6 @@ template <typename T> bool assign_member(T& member, T& value)
   return true;
 }
 
-/** @brief the write in progress that announces a change of @p Property in its member @p member */
-template <typename Super, meta::info Property>
-auto write_in_progress(auto const& member) -> running_accessor*
-{
-  if constexpr(has_writing_accessor(^^Super, Property))
-  {
-    return running_accessor::find(std::addressof(member), &property_tag<Property>);
-  }
-  else
-  {
-    return nullptr;
-  }
-}
-
 /** @brief Assigns @p value to the member behind @p Property, and announces a change somebody hears. */
 template <typename Super, meta::info Property, typename T> void change_property(auto& self, T& value)
 {
@@ -3161,14 +3162,7 @@ template <typename Super, meta::info Property, typename T> void change_property(
   {
     if(changed)
     {
-      if(auto* const write = write_in_progress<Super, Property>(member))
-      {
-        write->defer();
-      }
-      else
-      {
-        notify_change<Super, Property>(self);
-      }
+      notify_change<Super, Property>(self);
     }
   }
 }

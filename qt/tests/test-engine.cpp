@@ -259,6 +259,36 @@ TEST_CASE("QML writes a value type as a whole, unless it is declared .structured
   CHECK(warnings.contains("Cannot assign QJSValue to engine_test::marker"));
 }
 
+namespace
+{
+struct board : reflex::qt::object<board>
+{
+  [[= reflex::qt::prop{}]] int               map   = 1;
+  [[= reflex::qt::prop{.write = false}]] int phase = 3;
+
+  [[= reflex::qt::setter<^^map>]] void setMap(int to)
+  {
+    change(map, to, phase, 0);
+  }
+};
+}
+
+TEST_CASE("a write from QML tells what its setter changes in the order of the setter")
+{
+  application();
+
+  QJSEngine   engine;
+  board       b;
+  QStringList told;
+  QObject::connect(&b, &board::phase, [&](int value) { told << QString("phase %1").arg(value); });
+  QObject::connect(&b, &board::map, [&](int value) { told << QString("map %1").arg(value); });
+  QJSEngine::setObjectOwnership(&b, QJSEngine::CppOwnership);
+  engine.globalObject().setProperty("board", engine.newQObject(&b));
+
+  CHECK_FALSE(engine.evaluate("board.map = 2").isError());
+  CHECK(told.join(u' ').toStdString() == "map 2 phase 0");
+}
+
 TEST_CASE("the engine drives a class template through a named subclass")
 {
   application();

@@ -314,14 +314,49 @@ struct cursor : qt::object<cursor>
   member given twice takes its last value, at its last place.
 - A property with no listener, no signal and nothing that depends on it is assigned, and nobody is
   told.
-- In the setter or the resetter of the property, it leaves the announcement to the write that runs
-  them. The write announces when they return, so the property is announced once, with its last
-  value. When they throw, it announces what was changed and lets the exception go on, or the one a
-  slot throws at that moment in its place. The other properties of the same call are announced at
-  once. A setter that runs an event loop, for a dialog, delays it until it returns.
+- In the setter or the resetter of the property it announces [at once as well](#change-in-a-setter),
+  and the write that runs them does not repeat it.
 - The setter and `set` have to be compiled into the same library when the build hides its symbols.
   A setter in another [shared library](#shared-libraries) announces a second time.
 - In a class template, write `this->change(...)`.
+
+#### `change` in a setter
+
+A setter often changes more than its own property. `change` announces them in the order of its list,
+whether C++ calls the setter by its name, `set` runs it or QML writes the property:
+
+```cpp
+struct board : qt::object<board>
+{
+  [[= qt::prop{}]] int                 map   = 1;
+  [[= qt::prop{.write = false}]] int   phase = 3;
+  [[= qt::prop{}, = qt::depends<^^map>]] int roads() const
+  {
+    return map * 100;
+  }
+
+  [[= qt::setter<^^map>]] void setMap(int to)
+  {
+    change(map, to, phase, 0);    // mapChanged, phaseChanged, then roadsChanged
+  }
+};
+```
+
+- When the setter returns, the write compares the property with the last value told, whoever told it,
+  and announces it only when it differs. A plain assignment after `change` is announced there.
+- The property is compared as its getter returns it. When the getter hides the difference, as one
+  that rounds does, nobody is told, and a dependent that reads the member goes stale. Such a setter
+  writes its last value with `change`.
+- Each `change` that alters the property announces it. A setter that calls `change` twice lets a slot
+  hear the value in between. Work out the last value first, then call `change` once.
+- The slots run in the middle of the setter, and one of them may delete the object. A setter that
+  goes on after `change` takes a `QPointer` to the object first and asks it before it touches a
+  member.
+- When the setter throws, what `change` did is announced already. A plain assignment before the
+  exception is not announced. When a listener or a slot throws inside `change`, the rest of the list
+  is assigned and not announced.
+- Where [nothing can be compared](#what-counts-as-a-change), a plain assignment after `change`,
+  `announce` or a nested `set` is not announced. Write the last value with `change`.
 
 #### A name of its own
 
@@ -582,7 +617,9 @@ to it, `undefined` included. A constant one may not.
 A write or a reset that leaves the value unchanged notifies nobody. Without a setter the
 new value is compared with the member. With a setter, and on a reset, the property is read
 before and after the function, through its getter if it has one, so a clamping setter at
-its limit is silent. The two reads are left out when nothing listens to the property.
+its limit is silent. The two reads are left out when nothing listens to the property. After a
+[`change` in the function](#change-in-a-setter), the last value told takes the place of the one read
+before.
 
 Where nothing can be compared, every write notifies:
 
@@ -594,9 +631,13 @@ Where nothing can be compared, every write notifies:
 A pointer is compared as a pointer: a setter that changes what a `std::shared_ptr` points at
 notifies nobody.
 
-A setter that calls `announce` on its own property is counted on top: two notifications for one
-change. One that calls `set` on it recurses without end. [`change`](#changing-a-read-only-property)
-is the write to use there, and in a function that applies the value later:
+NaN never equals itself, so a write that leaves a `double` at NaN through a setter always notifies,
+after a `change` in that setter a second time.
+
+A setter that calls `announce` on its own property notifies once: the write does not repeat it. One
+that emits the notify signal itself is counted on top, two notifications for one change. One that
+calls `set` on it recurses without end. [`change`](#changing-a-read-only-property) is the write to
+use there, and in a function that applies the value later:
 
 ```cpp
 void applied()
@@ -786,10 +827,9 @@ struct recorder : qt::object<recorder>
   time. By name it takes any property, a computed or an inherited one included.
 - What [depends](#following-the-inputs) on the property is announced with it. With
   `qt::depends<^^peak>` on `margin`, in place of the notifier, `announce(peak)` does for both.
-- It reads the value and does not compare: called twice, it announces twice. A setter that
-  announces its own property does so twice as well, since the write announces it after. A
-  listener that announces its own property calls itself without end, where `set` stops at the same
-  value.
+- It reads the value and does not compare: called twice, it announces twice. The write whose setter
+  announces the property does [not repeat](#change-in-a-setter) it. A listener that announces its own
+  property calls itself without end, where `set` stops at the same value.
 - The property needs a listener, a notify signal or a property that depends on it, and cannot be
   constant. On a gadget that means a listener.
 

@@ -306,13 +306,13 @@ TEST_CASE("a slot deleting the object inside a setter or a resetter ends the wri
   CHECK(outer == 0);
 }
 
-TEST_CASE("a setter announcing its own property announces it twice")
+TEST_CASE("a setter announcing its own property announces it once")
 {
   announced::loud_setter s;
   int                    count = 0;
   REQUIRE(QObject::connect(&s, &announced::loud_setter::level, [&](int) { ++count; }));
   s.set(s.level, 3);
-  CHECK(count == 2);
+  CHECK(count == 1);
 }
 
 TEST_CASE("announce runs the listener of a gadget and of a published struct")

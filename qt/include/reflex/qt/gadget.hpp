@@ -321,9 +321,10 @@ protected:
    * ```
    *
    * The write a class does on its own state, on a property declared
-   * `.write = false` above all. It runs no setter, unlike @ref set, and in the
-   * setter of the property it leaves the announcement to the write. The property
-   * is found the way @ref set finds it, with the same mistakes fatal at run time.
+   * `.write = false` above all. It runs no setter, unlike @ref set. In the setter
+   * of the property it announces at once too, and the write says nothing more when
+   * that value stands. The property is found the way @ref set finds it, with the
+   * same mistakes fatal at run time. A slot may delete the object.
    */
   template <typename T> void change(this auto& self, T& member, std::type_identity_t<T> value)
   {
@@ -410,19 +411,10 @@ private:
     return position;
   }
 
-  /** @brief who announces a member `change` assigns */
-  struct change_target
+  /** @brief where @p Joint has the property stored in @p member, `unheard` when nobody hears it */
+  template <typename Joint> static auto target_at(auto& self, auto& member) -> std::size_t
   {
-    /** @brief its place in the @ref detail::joint_change, `unheard` when nobody hears it */
-    std::size_t position;
-    /** @brief the write in progress that announces it instead, or null */
-    detail::running_accessor* write;
-  };
-
-  /** @brief the @ref change_target of the property stored in @p member, found as @ref change_at does */
-  template <typename Joint> static auto target_at(auto& self, auto& member) -> change_target
-  {
-    change_target target{Joint::unheard, nullptr};
+    std::size_t position = Joint::unheard;
     change_at<detail::change::assign>(self,
                                       member,
                                       [&]<typename Owner, meta::info P>(Owner&)
@@ -431,11 +423,10 @@ private:
                                             detail::valid_properties<Owner>;
                                         if constexpr(detail::is_announceable(P))
                                         {
-                                          target = {Joint::template position_of<P>(),
-                                                    detail::write_in_progress<Owner, P>(member)};
+                                          position = Joint::template position_of<P>();
                                         }
                                       });
-    return target;
+    return position;
   }
 
   template <std::size_t... Is>
@@ -466,14 +457,9 @@ private:
         {
           return;
         }
-        const auto [position, write] = targets[i];
-        if(write != nullptr)
+        if(targets[i] != joint::unheard)
         {
-          write->defer();
-        }
-        else if(position != joint::unheard)
-        {
-          changed[count++] = position;
+          changed[count++] = targets[i];
         }
       };
       (assign(Is, std::get<2 * Is>(pairs), std::get<Is>(values)), ...);

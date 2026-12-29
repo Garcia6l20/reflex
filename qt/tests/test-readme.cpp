@@ -983,6 +983,40 @@ TEST_CASE("README: changing a read-only property")
   CHECK(heard == std::vector{3, 4, 7, 0, 4, 0, 0});
 }
 
+struct board : qt::object<board>
+{
+  [[= qt::prop{}]] int                 map   = 1;
+  [[= qt::prop{.write = false}]] int   phase = 3;
+  [[= qt::prop{}, = qt::depends<^^map>]] int roads() const
+  {
+    return map * 100;
+  }
+
+  [[= qt::setter<^^map>]] void setMap(int to)
+  {
+    change(map, to, phase, 0);
+  }
+};
+
+TEST_CASE("README: change in a setter")
+{
+  const auto heard = [](auto&& write)
+  {
+    board            b;
+    std::vector<int> told;
+    const auto       hear = [&](int value) { told.push_back(value); };
+    QObject::connect(&b, &board::propertyChanged<"roads">, hear);
+    QObject::connect(&b, &board::phase, hear);
+    QObject::connect(&b, &board::map, hear);
+    write(b);
+    return told;
+  };
+  const std::vector expected{2, 0, 200};
+  CHECK(heard([](board& b) { b.setMap(2); }) == expected);
+  CHECK(heard([](board& b) { b.set(b.map, 2); }) == expected);
+  CHECK(heard([](board& b) { b.QObject::setProperty("map", 2); }) == expected);
+}
+
 struct announcing_parent : QObject
 {
   void announce()

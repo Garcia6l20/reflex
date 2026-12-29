@@ -2211,9 +2211,9 @@ TEST_CASE("a setter that notifies by itself is counted next to the write")
   CHECK(manual == 3);
 
   s.set(s.nested, 20);
-  CHECK(nested == 2);
+  CHECK(nested == 1);
   s.set(s.nested, 20);
-  CHECK(nested == 2);
+  CHECK(nested == 1);
 
   s.set(s.later, 7);
   CHECK(later == 0);
