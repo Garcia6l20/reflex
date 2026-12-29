@@ -893,6 +893,55 @@ template <typename T> struct templated : reflex::qt::object<templated<T>>
   }
 };
 
+template <typename T> struct templated_getter : reflex::qt::object<templated_getter<T>>
+{
+  [[= prop{}]] int p1 = 0;
+
+  [[= reflex::qt::getter<^^p1>]] int readP1() const
+  {
+    return p1;
+  }
+};
+
+template <typename T> struct templated_setter : reflex::qt::object<templated_setter<T>>
+{
+  [[= prop{}]] int p1 = 0;
+
+  [[= reflex::qt::setter<^^p1>]] void writeP1(int)
+  {}
+};
+
+template <typename T> struct templated_resetter : reflex::qt::object<templated_resetter<T>>
+{
+  [[= prop{}]] int p1 = 0;
+
+  [[= reflex::qt::resetter<^^p1>]] void clearP1()
+  {}
+};
+
+template <typename T> struct templated_listener : reflex::qt::object<templated_listener<T>>
+{
+  [[= prop{}]] int p1 = 0;
+
+  [[= reflex::qt::listener<^^p1>]] void hearP1()
+  {}
+};
+
+template <typename T> struct templated_notifier : reflex::qt::object<templated_notifier<T>>
+{
+  [[= prop{}]] int p1 = 0;
+
+  [[= reflex::qt::notifier<^^p1>]] typename templated_notifier::template signal<int> p1Moved{this};
+};
+
+template <int N> struct valued : reflex::qt::gadget<valued<N>>
+{
+  [[= prop{}]] std::conditional_t<N == 0, int, int> p1 = 0;
+
+  [[= reflex::qt::setter<^^p1>]] void writeP1(int)
+  {}
+};
+
 template <typename T>
 struct[[= reflex::qt::naming::qt_style]] templated_style : reflex::qt::object<templated_style<T>>
 {
@@ -1340,6 +1389,39 @@ TEST_CASE("a bad accessor on a class template names the instance")
                                  qtd::validate_properties(^^bad::templated_style<int>));
     REFLEX_CONSTEVAL_THROWS_WITH("templated<int> declares no property named nope",
                                  qtd::required_property_named(^^bad::templated<int>, "nope"));
+  }
+}
+
+TEST_CASE("an annotation of a class template that names a member of a fixed type says the way out")
+{
+  consteval
+  {
+    REFLEX_CONSTEVAL_THROWS_WITH("the getter readP1 names bad::templated_getter<T>::p1, "
+                                 "which GCC leaves a member of the template, since its type "
+                                 "depends on no template parameter; declare it with one that does, "
+                                 "such as std::conditional_t<true, int, T>",
+                                 qtd::validate_properties(^^bad::templated_getter<double>));
+    REFLEX_CONSTEVAL_THROWS_WITH("the setter writeP1 names bad::templated_setter<T>::p1, "
+                                 "which GCC leaves a member of the template, since its type "
+                                 "depends on no template parameter; declare it with one that does, "
+                                 "such as std::conditional_t<true, int, T>",
+                                 qtd::validate_properties(^^bad::templated_setter<double>));
+    REFLEX_CONSTEVAL_THROWS_WITH("the resetter clearP1 names bad::templated_resetter<T>::p1, "
+                                 "which GCC leaves a member of the template, since its type "
+                                 "depends on no template parameter; declare it with one that does, "
+                                 "such as std::conditional_t<true, int, T>",
+                                 qtd::validate_properties(^^bad::templated_resetter<double>));
+    REFLEX_CONSTEVAL_THROWS_WITH("the listener hearP1 names bad::templated_listener<T>::p1, "
+                                 "which GCC leaves a member of the template, since its type "
+                                 "depends on no template parameter; declare it with one that does, "
+                                 "such as std::conditional_t<true, int, T>",
+                                 qtd::validate_properties(^^bad::templated_listener<double>));
+    REFLEX_CONSTEVAL_THROWS_WITH("the notifier p1Moved names bad::templated_notifier<T>::p1, "
+                                 "which GCC leaves a member of the template, since its type "
+                                 "depends on no template parameter; declare it with one that does, "
+                                 "such as std::conditional_t<true, int, T>",
+                                 qtd::validate_properties(^^bad::templated_notifier<double>));
+    REFLEX_CONSTEVAL_NOTHROW(qtd::validate_properties(^^bad::valued<3>));
   }
 }
 

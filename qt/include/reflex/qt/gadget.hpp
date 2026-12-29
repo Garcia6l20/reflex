@@ -421,7 +421,7 @@ private:
                                       {
                                         [[maybe_unused]] static constexpr bool checked =
                                             detail::valid_properties<Owner>;
-                                        if constexpr(detail::is_announceable(P))
+                                        if constexpr(detail::may_be_heard(P))
                                         {
                                           position = Joint::template position_of<P>();
                                         }
@@ -473,21 +473,14 @@ private:
          ...);
       };
       const auto heard = std::span{changed}.first(count);
-      if constexpr(joint::compares)
-      {
-        typename joint::held before;
-        joint::hold(static_cast<object&>(self), heard, before);
-        assign();
-        joint::announce_changed(static_cast<object&>(self), heard, before);
-      }
-      else
+      if(heard.empty())
       {
         assign();
-        if(count > 0)
-        {
-          joint::announce(static_cast<object&>(self), heard);
-        }
+        return;
       }
+      const typename joint::write write{static_cast<object&>(self), heard};
+      assign();
+      write.announce(static_cast<object&>(self));
     }
   }
 

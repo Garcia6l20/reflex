@@ -55,6 +55,7 @@ namespace reflex::qt
 template <typename Super, typename ParentT> class object : public ParentT, public gadget<Super>
 {
   template <typename, typename...> friend class detail::signal_decl;
+  friend struct detail::dependents_access;
 
   using inherited_names = std::conditional_t<
       meta::is_subclass_of(^^ParentT, ^^qt::object, meta::access_context::unchecked()),
@@ -138,6 +139,16 @@ protected:
   void timerEvent(QTimerEvent* event) override;
 
 private:
+  /** @brief what the class of the object tells when a property of a base changes, null with nothing
+   *
+   * Called where a base announces, so it answers for the class whose constructor or
+   * destructor runs, and never for one further down.
+   */
+  virtual auto reflex_qt_dependents() const -> detail::derived_dependents const*
+  {
+    return detail::derived_dependents_of<Super>();
+  }
+
   template <constant_string name> void notify(auto&... value)
   {
     static constexpr auto declared = detail::required_property_named(^^Super, *name);
@@ -150,17 +161,25 @@ private:
       static_cast<owner&>(static_cast<Super&>(*this))
           .owner::template propertyChanged<name>(std::move(value)...);
     }
-    else if constexpr(detail::has_dependents_on(^^Super, declared))
-    {
-      auto& self = static_cast<Super&>(*this);
-      detail::announce_with_dependents<Super, declared>(
-          self,
-          detail::watch<Super>(self),
-          [&] { detail::emit_generated<Super, declared>(*this, value...); });
-    }
     else
     {
-      detail::emit_generated<Super, declared>(*this, value...);
+      using reached = detail::steps_reached<Super, declared>;
+
+      auto&                              self = static_cast<Super&>(*this);
+      const detail::derived_write<Super> above{self, reached{}, false};
+      const auto                         emission = [&]
+      { detail::emit_generated<Super, declared>(*this, value...); };
+
+      if constexpr(detail::has_dependents_on(^^Super, declared))
+      {
+        detail::announce_with_dependents<Super, declared>(
+            self, detail::watch<Super>(self), emission);
+      }
+      else
+      {
+        emission();
+      }
+      above.announce(reached{});
     }
   }
 

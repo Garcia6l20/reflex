@@ -77,7 +77,7 @@ public:
     strengthen();
     if(self)
     {
-      announce(level, stats);
+      announce(level);
     }
   }
 
@@ -85,10 +85,18 @@ public:
   virtual void act() = 0;
 
 protected:
-  /** @brief Changes the stats for the level just reached, which @ref improve announces. */
+  /** @brief Changes the stats for the level just reached. */
   virtual void strengthen()
   {
-    stats.damage += (stats.damage + 1) / 2;
+    change(stats, stronger());
+  }
+
+  /** @brief the stats at the level just reached */
+  auto stronger() const -> shot_stats
+  {
+    auto next = stats;
+    next.damage += (next.damage + 1) / 2;
+    return next;
   }
 
   /** @brief Loads for one tick.
@@ -226,11 +234,8 @@ public:
 
   [[= qt::prop{.write = false}]] int radius;
 
-  /** @brief the damage in a second to all the creeps a shot covers, one per cell
-   *
-   * Every change of @ref stats comes with one of @ref radius, which announces this.
-   */
-  [[= qt::prop{}, = qt::depends<^^radius>]] int splashPerSecond() const
+  /** @brief the damage in a second to all the creeps a shot covers, one per cell */
+  [[= qt::prop{}, = qt::depends<^^radius, ^^damagePerSecond>]] int splashPerSecond() const
   {
     return damagePerSecond() * (cell_units + 2 * radius) / cell_units;
   }
@@ -248,8 +253,7 @@ public:
 protected:
   void strengthen() override
   {
-    Tower::strengthen();
-    change(radius, radius + cell_units / 4);
+    change(stats, stronger(), radius, radius + cell_units / 4);
   }
 
   void shoot(Creep& creep) override;

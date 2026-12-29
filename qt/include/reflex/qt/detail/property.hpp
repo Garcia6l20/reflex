@@ -22,6 +22,7 @@
 #include <concepts>
 #include <cstddef>
 #include <initializer_list>
+#include <memory>
 #include <optional>
 #include <ranges>
 #include <span>
@@ -257,7 +258,7 @@ template <meta::info... Inputs> struct depends_t
  * A change of an input then announces the computed property after it, with its
  * listener and its notify signal, through any number of steps and once each.
  * The value is not compared. The inputs are properties of the same class,
- * declared above it.
+ * declared above it, or of a `qt::object` it derives.
  */
 template <meta::info... Inputs> inline constexpr depends_t<Inputs...> depends{};
 
@@ -635,25 +636,30 @@ consteval bool declares_property(meta::info Super, meta::info Property)
   return false;
 }
 
-consteval auto scan_inputs(meta::info Property) -> std::vector<meta::info>
+/** @brief whether @p Member belongs to a class template itself, and to no instance of it
+ *
+ * GCC 16 keeps it so in the annotations of an instance when its type depends on
+ * no parameter of the template. Only that class has no size.
+ */
+consteval bool is_uninstantiated(meta::info Member)
 {
-  std::vector<meta::info> found;
-  for(auto a : meta::annotations_of_with(Property, ^^depends_t))
-  {
-    for(auto input : template_arguments_of(type_of(a)))
-    {
-      found.push_back(extract<meta::info>(input));
-    }
-  }
-  return found;
+  return has_parent(Member) and is_type(parent_of(Member)) and is_class_type(parent_of(Member))
+     and size_of(parent_of(Member)) == 0;
 }
 
-template <meta::info Property> constexpr auto kept_inputs = keep(scan_inputs(Property));
-
-/** @brief the properties the computed @p Property names in `qt::depends` */
-consteval auto inputs_of(meta::info Property) -> constant_list<meta::info>
+/** @brief rejects a @p Named that @ref is_uninstantiated, which @p Carrier names in its annotation
+ *
+ * @param naming the start of the message, up to the name
+ */
+consteval void check_instantiated(std::string const& naming, meta::info Named, meta::info Carrier)
 {
-  return recall<constant_list<meta::info>>(^^kept_inputs, {Property});
+  REFLEX_META_CHECK(not is_uninstantiated(Named),
+                    naming + std::string{display_string_of(Named)}
+                        + ", which GCC leaves a member of the template, since its type depends on no "
+                          "template parameter; declare it with one that does, such as "
+                          "std::conditional_t<true, "
+                        + std::string{display_string_of(type_of(Named))} + ", T>",
+                    Carrier);
 }
 
 /** @brief a property as a template argument, in the one spelling @ref properties_of gives it
@@ -669,7 +675,8 @@ struct property_ref
 
   consteval property_ref(meta::info raw) : value{raw}
   {
-    if(not has_parent(raw) or not is_type(parent_of(raw)) or not is_class_type(parent_of(raw)))
+    if(not has_parent(raw) or not is_type(parent_of(raw)) or not is_class_type(parent_of(raw))
+       or is_uninstantiated(raw))
     {
       return;
     }
@@ -683,6 +690,27 @@ struct property_ref
     }
   }
 };
+
+consteval auto scan_inputs(meta::info Property) -> std::vector<meta::info>
+{
+  std::vector<meta::info> found;
+  for(auto a : meta::annotations_of_with(Property, ^^depends_t))
+  {
+    for(auto input : template_arguments_of(type_of(a)))
+    {
+      found.push_back(property_ref{extract<meta::info>(input)}.value);
+    }
+  }
+  return found;
+}
+
+template <meta::info Property> constexpr auto kept_inputs = keep(scan_inputs(Property));
+
+/** @brief the properties the computed @p Property names in `qt::depends` */
+consteval auto inputs_of(meta::info Property) -> constant_list<meta::info>
+{
+  return recall<constant_list<meta::info>>(^^kept_inputs, {Property});
+}
 
 /** @brief the declared signal notifying @p Property, `meta::null` when it is generated
  *
@@ -1205,6 +1233,7 @@ template <meta::info Accessor> consteval void check_accessors_of(meta::info Supe
     const std::string noun{accessor_noun<Accessor>()};
     const std::string named = noun + " " + meta::spelling_of(fn);
 
+    check_instantiated("the " + named + " names ", p, fn);
     REFLEX_META_CHECK(declares_property(Super, p),
                       "the " + named + " names " + std::string{display_string_of(p)}
                           + ", which is no property of " + class_name_of(Super)
@@ -1350,6 +1379,7 @@ consteval void check_notifier_annotations(meta::info Super)
     {
       const std::string named = "the notifier " + std::string{identifier_of(m)};
       REFLEX_META_CHECK(is_signal(m), named + " is not a signal<...> data member", m);
+      check_instantiated(named + " names ", p, m);
       REFLEX_META_CHECK(declares_property(Super, p),
                         named + " names " + std::string{display_string_of(p)}
                             + ", which is no property of " + class_name_of(Super)
@@ -1705,38 +1735,6 @@ consteval void check_spec_of(meta::info Property)
                     Property);
 }
 
-/** @brief how a class deriving @p Base follows its property @p Input, as the end of a message
- *
- * @param published the name of the computed property to announce
- */
-consteval auto follow_advice(meta::info Base, meta::info Input, std::string const& published)
-    -> std::string
-{
-  const std::string base{display_string_of(Base)};
-  const std::string call     = "announce<\"" + published + "\">()";
-  const auto        declared = notifier_for(Input);
-  const bool        emits =
-      property_spec_of(Input).notifying()
-      and meta::is_subclass_of(Base, ^^qt::object, meta::access_context::unchecked())
-      and (declared == meta::null or is_public(declared));
-  if(not emits)
-  {
-    return "call " + call + " after each write of " + std::string{identifier_of(Input)}
-         + ", which has no signal to connect to";
-  }
-
-  std::string signal = "propertyChanged<\"" + std::string{published_name_of(Input)} + "\">";
-  if(declared != meta::null)
-  {
-    signal = identifier_of(declared);
-  }
-  else if(is_public(Input) and observed_through_member(Input))
-  {
-    signal = identifier_of(Input);
-  }
-  return "connect(this, &" + base + "::" + signal + ", this, [this] { " + call + "; })";
-}
-
 consteval auto overridden_property_in(meta::info       Class,
                                       meta::info       reader,
                                       std::string_view name,
@@ -1833,10 +1831,62 @@ consteval void check_overridden_depends(meta::info Super, meta::info Property)
   }
 }
 
+/** @brief the property of a base that @p Function of @p Class overrides, itself none, or `meta::null` */
+consteval auto property_overridden_by(meta::info Class, meta::info Function) -> meta::info
+{
+  if(not is_function(Function) or not has_identifier(Function) or not meta::is_override(Function))
+  {
+    return meta::null;
+  }
+  for(auto b : bases_of(Class, meta::access_context::unprivileged()))
+  {
+    const auto base = dealias(type_of(b));
+    for(auto p : properties_of(base))
+    {
+      if(is_function(p) and meta::is_virtual(p) and has_identifier(p)
+         and identifier_of(p) == identifier_of(Function))
+      {
+        return p;
+      }
+    }
+    if(const auto below = property_overridden_by(base, Function); below != meta::null)
+    {
+      return below;
+    }
+  }
+  return meta::null;
+}
+
+/** @brief what to do about @p Input, which is no property @p Dependent can name in `qt::depends` */
+consteval auto cure_for_input(meta::info Dependent, meta::info Input) -> std::string
+{
+  const auto owner = has_parent(Input) ? parent_of(Input) : meta::null;
+  if(owner == meta::null or not meta::is_type(owner) or not meta::is_class_type(owner)
+     or declares_property(owner, Input))
+  {
+    return "annotate it with prop{}";
+  }
+  if(const auto overridden = property_overridden_by(owner, Input); overridden != meta::null)
+  {
+    return "it overrides one, so name that, ^^" + std::string{display_string_of(parent_of(overridden))}
+         + "::" + std::string{identifier_of(overridden)};
+  }
+  if(meta::is_subclass_of(owner, ^^QObject, meta::access_context::unchecked())
+     and not names_itself(owner))
+  {
+    return std::string{display_string_of(owner)}
+         + " is no reflex.qt class; leave it out, and call announce<\""
+         + std::string{published_name_of(Dependent)}
+         + "\">() when it changes, from its notify signal if it has one";
+  }
+  return "annotate it with prop{}";
+}
+
 /** @brief rejects a `depends` annotation of @p Super that cannot be honoured
  *
- * An input comes before what depends on it. In the class nothing else can be
- * written. An annotation on a definition outside it can name anything, and only
+ * An input is a property of the class, or of a base that is an object and tells
+ * the class of a change. An input comes before what depends on it. In the class
+ * nothing else can be written. An annotation on a definition outside it can name anything, and only
  * the files that see the definition would know.
  */
 consteval void check_depends(meta::info Super)
@@ -1878,32 +1928,34 @@ consteval void check_depends(meta::info Super)
     for(auto input : inputs)
     {
       const std::string input_name{display_string_of(input)};
-      const auto        owner = has_parent(input) ? parent_of(input) : meta::null;
-      const bool        inherited =
+      check_instantiated(named + " depends on ", input, m);
+      const auto owner = has_parent(input) ? parent_of(input) : meta::null;
+      const bool inherited =
           owner != meta::null and meta::is_type(owner) and meta::is_class_type(owner)
           and owner != dealias(Super) and meta::is_base_of_type(owner, Super)
           and declares_property(owner, input);
-      if(inherited)
-      {
-        REFLEX_META_ERROR(named + " depends on " + std::string{identifier_of(input)}
-                              + ", a property of its base " + std::string{display_string_of(owner)}
-                              + ", which announces nothing of a derived class; annotate a signal "
-                                "with qt::notifier<^^"
-                              + name + "> in place of qt::depends, and "
-                              + follow_advice(owner, input, std::string{published_name_of(m)}),
-                          m);
-      }
-      REFLEX_META_CHECK(declares_property(Super, input),
+      REFLEX_META_CHECK(not inherited or meta::is_subclass_of(owner, ^^qt::object, ctx),
+                        named + " depends on " + std::string{identifier_of(input)}
+                            + ", a property of its base " + std::string{display_string_of(owner)}
+                            + ", which is no qt::object and announces nothing; leave it out, and "
+                              "call announce<\""
+                            + std::string{published_name_of(m)} + "\">() after each write of "
+                            + std::string{identifier_of(input)}
+                            + ". With no other input, annotate a signal with qt::notifier<^^" + name
+                            + "> in place of qt::depends",
+                        m);
+      REFLEX_META_CHECK(inherited or declares_property(Super, input),
                         named + " depends on " + input_name + ", which is no property of "
-                            + class_name_of(Super) + "; annotate it with prop{}",
+                            + class_name_of(Super) + "; " + cure_for_input(m, input),
                         m);
       REFLEX_META_CHECK(not property_spec_of(input).constant,
                         named + " depends on " + std::string{identifier_of(input)}
                             + ", which is constant and never changes; drop it from qt::depends",
                         m);
       const auto list = properties_of(Super);
-      REFLEX_META_CHECK(std::ranges::find(list.begin(), list.end(), input)
-                            < std::ranges::find(list.begin(), list.end(), m),
+      REFLEX_META_CHECK(inherited
+                            or std::ranges::find(list.begin(), list.end(), input)
+                                   < std::ranges::find(list.begin(), list.end(), m),
                         named + " depends on " + std::string{identifier_of(input)}
                             + ", which is not declared above it; write qt::depends on the "
                               "declaration in the class, below its inputs",
@@ -2260,10 +2312,27 @@ consteval bool is_observed(meta::info Super, meta::info Property)
       or has_dependents_on(Super, Property);
 }
 
+/** @brief whether a class deriving the object @p Super may depend on a property of it */
+consteval bool may_be_derived(meta::info Super)
+{
+  return meta::is_subclass_of(Super, ^^qt::object, meta::access_context::unchecked())
+     and not meta::is_final_type(Super);
+}
+
+/** @brief whether a change of @p Property has anybody to tell, a class deriving its own included
+ *
+ * Writable or not: `announce` is for the change nothing else notifies.
+ */
+consteval bool may_be_heard(meta::info Property)
+{
+  return not property_spec_of(Property).constant
+     and (may_be_derived(parent_of(Property)) or is_observed(parent_of(Property), Property));
+}
+
 /** @brief whether a write compares @p Property before it tells it, as `.compare` asks */
 consteval bool is_compared(meta::info Property)
 {
-  return property_spec_of(Property).compare and is_observed(parent_of(Property), Property);
+  return property_spec_of(Property).compare and may_be_heard(Property);
 }
 
 /** @brief whether another property of @p Super depends on @p Property and is compared */
@@ -2278,15 +2347,6 @@ consteval bool has_compared_dependents_on(meta::info Super, meta::info Property)
                      steps.end(),
                      [&](change_step const& step)
                      { return step.property != Property and is_compared(step.property); });
-}
-
-/** @brief whether a change of @p Property can be announced
- *
- * Writable or not: `announce` is for the change nothing else notifies.
- */
-consteval bool is_announceable(meta::info Property)
-{
-  return not property_spec_of(Property).constant and is_observed(parent_of(Property), Property);
 }
 
 /** @brief what the member handed to `set`, `reset`, `announce` or `change` has to be */
@@ -2314,7 +2374,7 @@ consteval bool allows(meta::info Property, change Change)
   case change::reset:
     return is_resettable(Property);
   case change::announce:
-    return is_announceable(Property);
+    return may_be_heard(Property);
   case change::assign:
     return is_assignable(Property);
   }
@@ -2406,7 +2466,9 @@ consteval bool check_changeable(meta::info Super, meta::info type, change Change
     case change::reset:
       return "give the property a qt::resetter";
     case change::announce:
-      return "the property needs a qt::listener or a notify signal, and cannot be constant";
+      return may_be_derived(Super)
+               ? "annotate the member with prop{}, and not as .constant"
+               : "the property needs a qt::listener or a notify signal, and cannot be constant";
     case change::assign:
       return "annotate the member with prop{}, and not as .constant";
     }
@@ -2631,6 +2693,34 @@ template <typename Super> auto watch(auto& self)
  */
 template <meta::info Property> inline char property_tag{};
 
+/** @brief the dependents told last with a value of an input that nobody was told */
+class stale_dependents
+{
+public:
+  /** @param dependent the @ref property_tag of a property about to be told */
+  void note(char const* dependent, bool stale)
+  {
+    std::erase(tags_, dependent);
+    if(stale)
+    {
+      tags_.push_back(dependent);
+    }
+  }
+
+  bool any() const noexcept
+  {
+    return not tags_.empty();
+  }
+
+  bool holds(char const* dependent) const
+  {
+    return std::ranges::contains(tags_, dependent);
+  }
+
+private:
+  std::vector<char const*> tags_;
+};
+
 /** @brief what a write compares @p Property with, the one it writes or one that depends on it
  *
  * The value before the write, then the last one told. A type that does not
@@ -2641,10 +2731,11 @@ template <typename Super, meta::info Property> class last_told
 {
   using property_type = [:property_type_of(Property):];
 
+public:
+  /** @brief whether a value of it can be kept over a write and compared after it */
   static constexpr bool compares =
       comparable<property_type> and not is_view<property_type> and property_spec_of(Property).read;
 
-public:
   last_told() = default;
 
   /** @param self the object before the write */
@@ -2691,13 +2782,17 @@ private:
  * What is told of the property meanwhile goes into its @ref last_told, for every
  * such write, one further out included.
  */
-class running_accessor
+class __attribute__((visibility("default"))) running_accessor
 {
 public:
   /** @param tag names the property, since a gadget shares its address with its first member
-   *  @param told the @ref last_told of the property that @p tag names, which outlives the object */
-  running_accessor(void const* object, char const* tag, void* told)
-      : object_{object}, tag_{tag}, told_{told}, outer_{innermost_}
+   *  @param told the @ref last_told of the property that @p tag names, which outlives the object
+   *  @param noted takes what is told too early, null when nothing depends on the property */
+  running_accessor(void const*       object,
+                   char const*       tag,
+                   void*             told,
+                   stale_dependents* noted = nullptr)
+      : object_{object}, tag_{tag}, told_{told}, noted_{noted}, outer_{innermost_}
   {
     innermost_ = this;
   }
@@ -2710,7 +2805,13 @@ public:
   running_accessor(running_accessor const&)            = delete;
   running_accessor& operator=(running_accessor const&) = delete;
 
-  /** @brief Hands @p apply the @ref last_told of each one running in this thread for @p Property. */
+  /** @brief whether a write that keeps a value is in progress in this thread */
+  static bool any() noexcept
+  {
+    return innermost_ != nullptr;
+  }
+
+  /** @brief Hands @p apply each one running in this thread for @p Property, its @ref last_told first. */
   template <typename Super, meta::info Property> static void for_each(auto& self, auto&& apply)
   {
     for(auto* it = innermost_; it != nullptr; it = it->outer_)
@@ -2718,9 +2819,32 @@ public:
       if(it->tag_ == &property_tag<Property>
          and it->object_ == std::addressof(static_cast<Super const&>(self)))
       {
-        apply(*static_cast<last_told<Super, Property>*>(it->told_));
+        apply(*static_cast<last_told<Super, Property>*>(it->told_), *it);
       }
     }
+  }
+
+  /** @brief takes what is told too early, or null */
+  auto noted() const noexcept -> stale_dependents*
+  {
+    return noted_;
+  }
+
+  /** @brief whether the write of this one has nothing left to tell of @p Property
+   *
+   * It made those it compares right before this one, so they come first further out.
+   */
+  template <typename Super, meta::info Property> bool stands(auto& self) const
+  {
+    for(auto* it = this; it != nullptr; it = it->outer_)
+    {
+      if(it->tag_ == &property_tag<Property>
+         and it->object_ == std::addressof(static_cast<Super const&>(self)))
+      {
+        return static_cast<last_told<Super, Property>*>(it->told_)->stands(self);
+      }
+    }
+    return true;
   }
 
 private:
@@ -2729,6 +2853,7 @@ private:
   void const*       object_;
   char const*       tag_;
   void*             told_;
+  stale_dependents* noted_;
   running_accessor* outer_;
 };
 
@@ -2749,14 +2874,402 @@ consteval bool has_last_told(meta::info Super, meta::info Property)
   return has_writing_accessor(Super, Property) or is_compared(Property);
 }
 
+/** @brief what @p Property is computed from, itself first, up to the compared ones or to the end */
+consteval auto scan_reached_inputs(meta::info Property, bool past_compared)
+    -> std::vector<meta::info>
+{
+  std::vector<meta::info> reached{Property};
+  for(std::size_t i = 0; i < reached.size(); ++i)
+  {
+    if(i > 0 and not past_compared and is_compared(reached[i]))
+    {
+      continue;
+    }
+    for(auto input : inputs_of(reached[i]))
+    {
+      if(not std::ranges::contains(reached, input))
+      {
+        reached.push_back(input);
+      }
+    }
+  }
+  return reached;
+}
+
+/** @brief the inputs of @p Property whose write keeps @ref stale_dependents */
+consteval auto scan_noting_inputs(meta::info Property) -> std::vector<meta::info>
+{
+  auto reached = scan_reached_inputs(Property, true);
+  std::erase_if(reached,
+                [&](meta::info p)
+                {
+                  const auto owner = parent_of(p);
+                  return p == Property or not has_writing_accessor(owner, p)
+                      or not meta::is_subclass_of(
+                          owner, ^^qt::object, meta::access_context::unchecked());
+                });
+  return reached;
+}
+
+template <meta::info Property> constexpr auto noting_inputs = keep(scan_noting_inputs(Property));
+
+/** @brief those that say whether @p Property is told too early: @p Input, and compared ones of it */
+consteval auto scan_deciding_inputs(meta::info Property, meta::info Input) -> std::vector<meta::info>
+{
+  auto reached = scan_reached_inputs(Property, false);
+  std::erase_if(reached,
+                [&](meta::info p)
+                {
+                  return p != Input
+                     and (p == Property or not is_compared(p)
+                          or not std::ranges::contains(scan_reached_inputs(p, true), Input));
+                });
+  return reached;
+}
+
+template <meta::info Property, meta::info Input>
+constexpr auto deciding_inputs = keep(scan_deciding_inputs(Property, Input));
+
+/** @brief whether @p Property is told too early for @p write, which runs an accessor of @p Input */
+template <meta::info Property, meta::info Input>
+bool is_early_for(running_accessor const& write, auto& self)
+{
+  bool early = false;
+  template for(constexpr auto p : deciding_inputs<Property, Input>)
+  {
+    using owner = [:parent_of(p):];
+    if constexpr(last_told<owner, p>::compares)
+    {
+      early = early or not write.stands<owner, p>(static_cast<owner&>(self));
+    }
+  }
+  return early;
+}
+
+/** @brief Notes in the writes that run an accessor of an input whether @p Property is told too early.
+ *
+ * Each is asked with the values it told itself: a nested one started from others.
+ */
+template <meta::info Property> [[gnu::noinline]] void note_dependent(auto& self)
+{
+  template for(constexpr auto input : noting_inputs<Property>)
+  {
+    using owner = [:parent_of(input):];
+    running_accessor::for_each<owner, input>(
+        static_cast<owner&>(self),
+        [&](auto&, running_accessor const& write)
+        {
+          if(auto* const noted = write.noted(); noted != nullptr)
+          {
+            noted->note(&property_tag<Property>, is_early_for<Property, input>(write, self));
+          }
+        });
+  }
+}
+
 /** @brief Gives the writes in progress that compare @p Property the value about to be told. */
 template <typename Super, meta::info Property> void record_told(auto& self)
 {
+  if constexpr(not is_compared(Property) and noting_inputs<Property>.count > 0)
+  {
+    if(running_accessor::any()) [[unlikely]]
+    {
+      note_dependent<Property>(self);
+    }
+  }
   if constexpr(has_last_told(^^Super, Property))
   {
-    running_accessor::for_each<Super, Property>(self, [&](auto& told) { told.record(self); });
+    running_accessor::for_each<Super, Property>(self,
+                                                [&](auto& told, auto&) { told.record(self); });
   }
 }
+
+/** @brief a property known at run time, by the metaobject of its class and its place there
+ *
+ * A class has one metaobject across shared libraries, which a @ref property_tag need not have.
+ */
+struct property_key
+{
+  QMetaObject const* owner = nullptr;
+  std::size_t        index = 0;
+
+  friend bool operator==(property_key const&, property_key const&) = default;
+};
+
+/** @brief the @ref property_key of @p Property, an empty one when its class is no object */
+template <meta::info Property> consteval auto key_of() -> property_key
+{
+  using owner = [:parent_of(Property):];
+  if constexpr(meta::is_subclass_of(^^owner, ^^qt::object, meta::access_context::unchecked()))
+  {
+    const auto list = properties_of(^^owner);
+    return {&owner::staticMetaObject,
+            std::size_t(std::ranges::find(list.begin(), list.end(), Property) - list.begin())};
+  }
+  else
+  {
+    return {};
+  }
+}
+
+/** @brief the old values of compared properties of a derived class, while a base is written */
+class held_dependents
+{
+public:
+  virtual ~held_dependents() = default;
+};
+
+/** @brief how a class tells its properties that depend on one of a base, for a write made there */
+struct derived_dependents
+{
+  /** @brief Reads what @ref announce compares, before the properties @p reached change.
+   *
+   * @param writer the class that announces them with its own dependents and those of its bases
+   * @param held receives the old values, null for an announcement, which compares nothing
+   * @return whether anything beyond @p writer depends on @p reached
+   */
+  bool (*begin)(QObject&                          self,
+                QMetaObject const*                writer,
+                std::span<property_key const>     reached,
+                std::unique_ptr<held_dependents>* held);
+
+  /** @brief Announces what depends on the properties @p told, each once and after its inputs.
+   *
+   * @param held what @ref begin left there, or null, and then nothing is compared
+   * @param stale those to announce in any case, or null
+   */
+  void (*announce)(QObject&                      self,
+                   QMetaObject const*            writer,
+                   std::span<property_key const> told,
+                   held_dependents*              held,
+                   stale_dependents const*       stale);
+};
+
+/** @brief whether a property of @p Super itself depends on one of a base */
+consteval bool scan_inherited_inputs(meta::info Super)
+{
+  const auto list = properties_of(Super);
+  return std::any_of(list.begin(),
+                     list.end(),
+                     [](meta::info p)
+                     {
+                       const auto inputs = inputs_of(p);
+                       return std::any_of(inputs.begin(),
+                                          inputs.end(),
+                                          [&](meta::info input)
+                                          { return parent_of(input) != parent_of(p); });
+                     });
+}
+
+template <meta::info Super> constexpr bool has_inherited_inputs = scan_inherited_inputs(Super);
+
+/** @brief @p Super or its nearest base with a property that depends on a base, or `meta::null` */
+consteval auto find_following(meta::info Super) -> meta::info
+{
+  if(not meta::is_subclass_of(Super, ^^qt::object, meta::access_context::unchecked()))
+  {
+    return meta::null;
+  }
+  if(recall<bool>(^^has_inherited_inputs, {Super}))
+  {
+    return Super;
+  }
+  for(auto b : bases_of(Super, meta::access_context::unprivileged()))
+  {
+    if(const auto found = find_following(dealias(type_of(b))); found != meta::null)
+    {
+      return found;
+    }
+  }
+  return meta::null;
+}
+
+/** @brief the properties of the bases of @p Super that a class on the way to it depends on */
+consteval auto inherited_inputs_of(meta::info Super) -> std::vector<meta::info>
+{
+  std::vector<meta::info> found;
+  const auto              collect = [&found](this auto const& self, meta::info from) -> void
+  {
+    for(auto b : bases_of(from, meta::access_context::unprivileged()))
+    {
+      self(dealias(type_of(b)));
+    }
+    for(auto p : properties_of(from))
+    {
+      for(auto input : inputs_of(p))
+      {
+        if(parent_of(input) != from and not std::ranges::contains(found, input))
+        {
+          const auto list = properties_of(parent_of(input));
+          found.push_back(*std::ranges::find(list.begin(), list.end(), input));
+        }
+      }
+    }
+  };
+  collect(Super);
+  return found;
+}
+
+template <typename Super, meta::info... Keys> struct joint_change;
+
+consteval auto inherited_change_of(meta::info Super) -> meta::info
+{
+  std::vector<meta::info> arguments{Super};
+  for(auto input : inherited_inputs_of(Super))
+  {
+    arguments.push_back(meta::reflect_constant(input));
+  }
+  return substitute(^^joint_change, arguments);
+}
+
+/** @brief what an object of class @p Super answers a write of a base, null with nothing to tell */
+template <typename Super> auto derived_dependents_of() -> derived_dependents const*
+{
+  static constexpr auto following = find_following(dealias(^^Super));
+  if constexpr(following == meta::null)
+  {
+    return nullptr;
+  }
+  else
+  {
+    using joint = [:inherited_change_of(following):];
+    return &joint::from_bases;
+  }
+}
+
+/** @brief asks an object for the @ref derived_dependents of the class it is by now */
+struct dependents_access
+{
+  template <typename Super> static auto of(Super& self) -> derived_dependents const*
+  {
+    using base = [:own_base_of(^^Super, ^^qt::object):];
+    return static_cast<base const&>(self).reflex_qt_dependents();
+  }
+};
+
+/** @brief what the classes deriving a writer add to one write, out of line since few have any */
+class derived_state
+{
+public:
+  derived_state(QObject&                         self,
+                QMetaObject const*               writer,
+                derived_dependents const&        dependents,
+                std::unique_ptr<held_dependents> held)
+      : self_{self}, writer_{writer}, dependents_{dependents}, alive_{&self}, held_{std::move(held)}
+  {}
+
+  [[gnu::noinline]] ~derived_state()
+  {}
+
+  derived_state(derived_state const&)            = delete;
+  derived_state& operator=(derived_state const&) = delete;
+
+  /** @brief A state for @p self, or null when nothing beyond @p writer depends on @p reached.
+   *
+   * @param compares whether the values are read now, before a write, and compared after it
+   */
+  [[gnu::noinline]] static auto open(QObject&                      self,
+                                     QMetaObject const*            writer,
+                                     derived_dependents const&     dependents,
+                                     std::span<property_key const> reached,
+                                     bool                          compares)
+      -> std::unique_ptr<derived_state>
+  {
+    std::unique_ptr<held_dependents> held;
+    if(not dependents.begin(self, writer, reached, compares ? &held : nullptr))
+    {
+      return nullptr;
+    }
+    return std::make_unique<derived_state>(self, writer, dependents, std::move(held));
+  }
+
+  /** @brief Announces what depends on @p told, unless the object is gone. */
+  [[gnu::noinline]] void announce(std::span<property_key const> told,
+                                  stale_dependents const*       stale) const
+  {
+    if(alive_)
+    {
+      dependents_.announce(self_, writer_, told, held_.get(), stale);
+    }
+  }
+
+private:
+  QObject&                         self_;
+  QMetaObject const*               writer_;
+  derived_dependents const&        dependents_;
+  object_watch                     alive_;
+  std::unique_ptr<held_dependents> held_;
+};
+
+/** @brief what classes deriving @p Super add to one write or announcement made by @p Super
+ *
+ * False when they add nothing. It holds a guard of its own, taken before the first
+ * listener or slot runs.
+ */
+template <typename Super, bool Derivable = may_be_derived(^^Super)> class derived_write
+{
+public:
+  /** @param reached gives the keys of the properties that may change, asked only when needed
+   *  @param compares as @ref derived_state::open takes it */
+  derived_write(Super& self, auto const& reached, bool compares)
+  {
+    auto const* const dependents = dependents_access::of(self);
+    if(dependents != derived_dependents_of<Super>()) [[unlikely]]
+    {
+      state_ =
+          derived_state::open(self, &Super::staticMetaObject, *dependents, reached(), compares);
+    }
+  }
+
+  explicit operator bool() const noexcept
+  {
+    return state_ != nullptr;
+  }
+
+  /** @brief Announces what depends on the keys that @p told gives. */
+  void announce(auto const& told, stale_dependents const* stale = nullptr) const
+  {
+    if(state_ != nullptr) [[unlikely]]
+    {
+      state_->announce(told(), stale);
+    }
+  }
+
+private:
+  std::unique_ptr<derived_state> state_;
+};
+
+template <typename Super> class derived_write<Super, false>
+{
+public:
+  derived_write(Super&, auto const&, bool)
+  {}
+
+  explicit constexpr operator bool() const noexcept
+  {
+    return false;
+  }
+
+  void announce(auto const&, stale_dependents const* = nullptr) const
+  {}
+};
+
+/** @brief the keys of @p Property and of what depends on it in @p Super */
+template <typename Super, meta::info Property>
+inline constexpr auto step_keys = []<std::size_t... I>(std::index_sequence<I...>)
+{
+  return std::array<property_key, sizeof...(I)>{
+      key_of<steps_of(^^Super, Property).begin()[I].property>()...};
+}(std::make_index_sequence<steps_of(^^Super, Property).count>{});
+
+/** @brief @ref step_keys for @ref derived_write */
+template <typename Super, meta::info Property> struct steps_reached
+{
+  auto operator()() const -> std::span<property_key const>
+  {
+    return step_keys<Super, Property>;
+  }
+};
 
 /** @brief Runs the listener of @p Property and, with @p Emits, emits its notify signal.
  *
@@ -2810,9 +3323,13 @@ void announce_with_dependents(auto& self, auto const& alive, auto&& announce_own
 /** @brief Runs the listener of @p Property, emits its notify signal, and announces its dependents.
  *
  * @param alive the guard of a caller that ran user code already
+ * @param above tells the dependents of the classes deriving @p Super
  */
 template <typename Super, meta::info Property>
-void notify_change(auto& self, auto const& alive)
+void notify_change(Super&                      self,
+                   auto const&                 alive,
+                   derived_write<Super> const& above,
+                   stale_dependents const*     stale = nullptr)
 {
   if constexpr(not has_dependents_on(^^Super, Property))
   {
@@ -2826,20 +3343,22 @@ void notify_change(auto& self, auto const& alive)
         [&]
         { announce_alone<Super, Property, steps_of(^^Super, Property).begin()->emits>(self, alive); });
   }
+  above.announce(steps_reached<Super, Property>{}, stale);
 }
 
 /** @brief The same for a caller with no guard, which takes one only when something follows user code. */
-template <typename Super, meta::info Property> void notify_change(auto& self)
+template <typename Super, meta::info Property>
+void notify_change(Super& self, derived_write<Super> const& above)
 {
   if constexpr(has_dependents_on(^^Super, Property)
                or (emits_for(^^Super, Property)
                    and accessor_for<^^listener_t>(^^Super, Property) != meta::null))
   {
-    notify_change<Super, Property>(self, watch<Super>(self));
+    notify_change<Super, Property>(self, watch<Super>(self), above);
   }
   else
   {
-    notify_change<Super, Property>(self, always_alive{});
+    notify_change<Super, Property>(self, always_alive{}, above);
   }
 }
 
@@ -2852,7 +3371,7 @@ consteval bool check_announceable(meta::info Super, meta::info Property)
                     named + " is constant, so it has no change to announce",
                     Property);
   REFLEX_META_CHECK(
-      is_announceable(Property),
+      may_be_heard(Property),
       named + " has neither a listener nor a notify signal to announce it with; give it a "
               "qt::listener<^^"
           + std::string{identifier_of(Property)} + ">"
@@ -2876,13 +3395,14 @@ template <typename Super, meta::info Property> void announce_property(auto& self
 {
   [[maybe_unused]] static constexpr bool checked =
       check_announceable(^^Super, Property) and valid_properties<Super>;
-  notify_change<Super, Property>(self);
+  notify_change<Super, Property>(
+      self, derived_write<Super>{self, steps_reached<Super, Property>{}, false});
 }
 
 /** @brief the properties a change of @p keys can announce, bases first and in declaration order
  *
- * A key is the type of a member, which stands for every announceable property of
- * that type, or a property.
+ * A key is the type of a member, which stands for every property of that type
+ * whose change somebody may hear, or a property.
  */
 consteval auto joint_properties(meta::info Super, std::vector<meta::info> const& keys)
     -> std::vector<meta::info>
@@ -2892,7 +3412,13 @@ consteval auto joint_properties(meta::info Super, std::vector<meta::info> const&
   {
     if(is_type(key))
     {
-      named.append_range(changeable_properties_of(Super, key, change::announce));
+      for(auto p : changeable_properties_of(Super, key, change::assign))
+      {
+        if(may_be_heard(p))
+        {
+          named.push_back(p);
+        }
+      }
     }
     else
     {
@@ -2914,24 +3440,13 @@ consteval auto joint_properties(meta::info Super, std::vector<meta::info> const&
       self(dealias(type_of(b)));
     }
 
-    std::vector<meta::info> reached;
-    for(auto p : named)
-    {
-      if(parent_of(p) == from)
-      {
-        for(auto const& step : steps_of(from, p))
-        {
-          reached.push_back(step.property);
-        }
-      }
-    }
-    if(reached.empty())
-    {
-      return;
-    }
     for(auto p : properties_of(from))
     {
-      if(std::ranges::contains(reached, p))
+      const auto inputs = inputs_of(p);
+      if(std::ranges::contains(named, p)
+         or std::any_of(inputs.begin(),
+                        inputs.end(),
+                        [&](meta::info input) { return std::ranges::contains(found, input); }))
       {
         found.push_back(p);
       }
@@ -3017,6 +3532,24 @@ consteval auto joint_covers(std::array<position_set<N>, N> const& sharing)
   return covers;
 }
 
+/** @brief whether each property of @p list is computed, in any number of steps, from a base */
+template <std::size_t N>
+consteval auto joint_followers(std::span<meta::info const>              list,
+                               std::array<position_set<N>, N> const& inputs)
+    -> std::array<bool, N>
+{
+  std::array<bool, N> follows{};
+  for(std::size_t i = 0; i < N; ++i)
+  {
+    for(std::size_t j = 0; j < i; ++j)
+    {
+      follows[i] =
+          follows[i] or (inputs[i][j] and (follows[j] or parent_of(list[j]) != parent_of(list[i])));
+    }
+  }
+  return follows;
+}
+
 /** @brief the old value of a compared @p Property while a write is in progress */
 template <meta::info Property> class held_value
 {
@@ -3049,15 +3582,15 @@ template <meta::info... Properties> class held_values
 template <meta::info First, meta::info... Rest> class held_values<First, Rest...>
 {
 public:
-  template <meta::info Property> auto& at()
+  template <meta::info Property> auto& at(this auto& self)
   {
     if constexpr(Property == First)
     {
-      return first_;
+      return self.first_;
     }
     else
     {
-      return rest_.template at<Property>();
+      return self.rest_.template at<Property>();
     }
   }
 
@@ -3098,6 +3631,35 @@ private:
   static constexpr auto covers    = joint_covers<size>(sharing);
   static constexpr auto positions =
       std::define_static_array(std::views::iota(std::size_t(0), size));
+
+  static constexpr auto keys = []<std::size_t... I>(std::index_sequence<I...>)
+  { return std::array<property_key, size>{key_of<properties[I]>()...}; }
+      (std::make_index_sequence<size>{});
+
+  /** @brief the keys of the properties in a set, for @ref derived_write */
+  class key_list
+  {
+  public:
+    [[gnu::noinline]] explicit key_list(position_set<size> const& set)
+    {
+      for(std::size_t i = 0; i < size; ++i)
+      {
+        if(set[i])
+        {
+          keys_[count_++] = keys[i];
+        }
+      }
+    }
+
+    operator std::span<property_key const>() const
+    {
+      return std::span{keys_}.first(count_);
+    }
+
+  private:
+    std::array<property_key, size> keys_;
+    std::size_t                    count_ = 0;
+  };
 
   /** @param pending what this change still has to announce after @p Position */
   template <std::size_t Position>
@@ -3142,6 +3704,11 @@ private:
     {
       reached[position] = true;
     }
+    return reached_from(reached);
+  }
+
+  static auto reached_from(position_set<size> reached) -> position_set<size>
+  {
     template for(constexpr auto i : positions)
     {
       if constexpr(inputs[i].any())
@@ -3183,17 +3750,15 @@ private:
     }
   }
 
-public:
   /** @brief whether one of the properties is told only when its value differs */
   static constexpr bool compares = std::ranges::any_of(properties, is_compared);
 
-  /** @brief the old values that @ref hold takes and @ref announce_changed compares with */
+  /** @brief the old values that @ref hold takes and @ref announce_pending compares with */
   using held = [:held_values_of(properties):];
 
-  /** @brief Reads what @ref announce_changed compares, before the properties at @p named change. */
-  static void hold(Super& self, std::span<std::size_t const> named, held& before)
+  /** @brief Reads what @ref announce_pending compares, before those in @p reached change. */
+  static void hold(Super& self, position_set<size> const& reached, held& before)
   {
-    const auto reached = reached_from(named);
     template for(constexpr auto i : positions)
     {
       if constexpr(is_compared(properties[i]))
@@ -3206,17 +3771,69 @@ public:
     }
   }
 
-  /** @brief @ref announce, without what has the value in @p before and what follows from it alone
+  /** @brief Announces those in @p pending that follow from @p changed, and adds them there.
    *
    * A compared property is told by its value alone, whether an input was told
    * here or not: a slot may have told the input and left this one to us.
+   *
+   * @tparam Inherited whether @p pending holds only what a class computes from a base
+   * @param owed the signals left to a later property, as @ref settle_signals notes them
+   * @param before the old values, or null to compare nothing
+   * @param stale those to announce in any case, which is no change of them, or null
+   */
+  template <bool Inherited>
+  static void announce_pending(Super&                  self,
+                               auto const&             alive,
+                               position_set<size>      pending,
+                               position_set<size>&     changed,
+                               position_set<size>      owed,
+                               held const*             before,
+                               stale_dependents const* stale)
+  {
+    static constexpr auto followers = joint_followers<size>(properties, inputs);
+    template for(constexpr auto i : positions)
+    {
+      if constexpr(inputs[i].any() and (not Inherited or followers[i]))
+      {
+        if(pending[i])
+        {
+          if(not alive)
+          {
+            return;
+          }
+          pending[i] = false;
+          changed[i] = (inputs[i] & changed).any();
+          if constexpr(is_compared(properties[i]))
+          {
+            if(before != nullptr)
+            {
+              changed[i] = not before->template at<properties[i]>().stands(self);
+            }
+          }
+          if(changed[i] or (stale != nullptr and stale->holds(&property_tag<properties[i]>)))
+          {
+            settle_signals(i, pending, owed);
+            announce_at<i>(self, alive, pending);
+          }
+          else
+          {
+            pass_at<i>(self, pending, owed);
+          }
+        }
+      }
+    }
+  }
+
+  /** @brief @ref announce, without what has the value in @p before and what follows from it alone
    *
    * @param told whether everybody knows the properties at @p named already
    */
   static void announce_changed(Super&                       self,
                                std::span<std::size_t const> named,
-                               held&                        before,
-                               bool                         told = false)
+                               held const&                  before,
+                               bool                         told,
+                               stale_dependents const*      stale,
+                               derived_write<Super> const&  above)
   {
     auto               pending = reached_from(named);
     position_set<size> changed;
@@ -3241,54 +3858,16 @@ public:
       settle_signals(position, pending, owed);
       announce_step(self, alive, pending, position);
     }
-    template for(constexpr auto i : positions)
-    {
-      if constexpr(inputs[i].any())
-      {
-        if(pending[i])
-        {
-          if(not alive)
-          {
-            return;
-          }
-          pending[i] = false;
-          if constexpr(is_compared(properties[i]))
-          {
-            changed[i] = not before.template at<properties[i]>().stands(self);
-          }
-          else
-          {
-            changed[i] = (inputs[i] & changed).any();
-          }
-          if(changed[i])
-          {
-            settle_signals(i, pending, owed);
-            announce_at<i>(self, alive, pending);
-          }
-          else
-          {
-            pass_at<i>(self, pending, owed);
-          }
-        }
-      }
-    }
+    announce_pending<false>(self, alive, pending, changed, owed, &before, stale);
+    above.announce([&] { return key_list{changed}; }, stale);
   }
 
-  /** @brief the position of a property nobody hears change, which @ref announce never takes */
-  static constexpr std::size_t unheard = std::size_t(-1);
-
-  /** @brief where @p Property is in @ref properties, which has to hold it */
-  template <meta::info Property> static consteval auto position_of() -> std::size_t
+  static void announce(Super&                       self,
+                       std::span<std::size_t const> named,
+                       derived_write<Super> const&  above)
   {
-    static_assert(std::ranges::contains(properties, Property),
-                  "the property is not one this change can announce");
-    return std::size_t(std::ranges::find(properties, Property) - properties.begin());
-  }
-
-  /** @brief Announces the properties at the positions @p named, then what depends on them. */
-  static void announce(Super& self, std::span<std::size_t const> named)
-  {
-    auto        pending = reached_from(named);
+    const auto  reached = reached_from(named);
+    auto        pending = reached;
     const auto& alive   = watch<Super>(self);
     for(const auto position : named)
     {
@@ -3317,6 +3896,151 @@ public:
         }
       }
     }
+    above.announce([&] { return key_list{reached}; });
+  }
+
+  static auto positions_of(std::span<property_key const> from) -> position_set<size>
+  {
+    position_set<size> found;
+    for(std::size_t i = 0; i < size; ++i)
+    {
+      found[i] = std::ranges::contains(from, keys[i]);
+    }
+    return found;
+  }
+
+  /** @brief what follows from @p from in the classes that derive @p writer, which tells the rest */
+  static auto beyond(QMetaObject const* writer, position_set<size> const& from)
+      -> position_set<size>
+  {
+    auto reached = reached_from(from);
+    for(std::size_t i = 0; i < size; ++i)
+    {
+      reached[i] = reached[i] and not writer->inherits(keys[i].owner);
+    }
+    return reached;
+  }
+
+  struct held_for_base final : held_dependents
+  {
+    position_set<size> pending;
+    held               before;
+  };
+
+  static bool begin_from_base(QObject&                          object,
+                              QMetaObject const*                writer,
+                              std::span<property_key const>     reached,
+                              std::unique_ptr<held_dependents>* kept)
+  {
+    const auto pending = beyond(writer, positions_of(reached));
+    if constexpr(compares)
+    {
+      if(kept != nullptr and pending.any())
+      {
+        auto old     = std::make_unique<held_for_base>();
+        old->pending = pending;
+        hold(static_cast<Super&>(object), pending, old->before);
+        *kept = std::move(old);
+      }
+    }
+    return pending.any();
+  }
+
+  static void announce_from_base(QObject&                      object,
+                                 QMetaObject const*            writer,
+                                 std::span<property_key const> told,
+                                 held_dependents*              kept,
+                                 stale_dependents const*       stale)
+  {
+    auto&       self    = static_cast<Super&>(object);
+    auto        changed = positions_of(told);
+    auto* const old     = static_cast<held_for_base*>(kept);
+    auto        pending = old != nullptr ? old->pending : beyond(writer, changed);
+    if(stale != nullptr and stale->any())
+    {
+      template for(constexpr auto i : positions)
+      {
+        pending[i] = pending[i] or stale->holds(&property_tag<properties[i]>);
+      }
+    }
+    announce_pending<true>(self,
+                           watch<Super>(self),
+                           pending,
+                           changed,
+                           {},
+                           old != nullptr ? &old->before : nullptr,
+                           stale);
+  }
+
+public:
+  /** @brief a change of properties of @p Super, made before it: what it tells after it */
+  class write
+  {
+  public:
+    /** @param named the positions of the properties, which outlive the write */
+    write(Super& self, std::span<std::size_t const> named)
+        : named_{named}, above_{self, [&] { return key_list{reached_from(named)}; }, true}
+    {
+      if constexpr(compares)
+      {
+        hold(self, reached_from(named), before_);
+      }
+    }
+
+    /** @param stale as @ref derived_dependents::announce takes it */
+    void announce(Super& self, stale_dependents const* stale = nullptr) const
+    {
+      if constexpr(compares)
+      {
+        announce_changed(self, named_, before_, false, stale, above_);
+      }
+      else
+      {
+        joint_change::announce(self, named_, above_);
+      }
+    }
+
+    /** @brief Announces the dependents that differ, for properties whose last value told stands. */
+    void announce_dependents(Super& self, stale_dependents const* stale) const
+    {
+      announce_changed(self, named_, before_, true, stale, above_);
+    }
+
+  private:
+    std::span<std::size_t const> named_;
+    derived_write<Super>         above_;
+    [[no_unique_address]] held   before_;
+  };
+
+  /** @brief Announces those in @p stale alone, for a write that compares nothing. */
+  [[gnu::noinline]] static void announce_stale(Super&                       self,
+                                               std::span<std::size_t const> named,
+                                               stale_dependents const&      stale,
+                                               derived_write<Super> const&  above)
+  {
+    announce_changed(self, named, held{}, true, &stale, above);
+  }
+
+  /** @brief what @p Super tells for a write of a base, when @p Keys are the inputs it has there */
+  static constexpr derived_dependents from_bases{&begin_from_base, &announce_from_base};
+
+  /** @brief the position of a property nobody hears change, which @ref announce never takes */
+  static constexpr std::size_t unheard = std::size_t(-1);
+
+  /** @brief where @p Property is in @ref properties, which has to hold it */
+  template <meta::info Property> static consteval auto position_of() -> std::size_t
+  {
+    static_assert(std::ranges::contains(properties, Property),
+                  "the property is not one this change can announce");
+    return std::size_t(std::ranges::find(properties, Property) - properties.begin());
+  }
+
+  /** @brief Announces the properties at the positions @p named, then what depends on them. */
+  static void announce(Super& self, std::span<std::size_t const> named)
+  {
+    announce(self,
+             named,
+             derived_write<Super>{self, [&] { return key_list{reached_from(named)}; }, false});
   }
 };
 
@@ -3393,17 +4117,47 @@ template <typename Super,
 class pending_write
 {
 public:
-  explicit pending_write(Super&)
+  explicit pending_write(Super& self) : above_{self, steps_reached<Super, Property>{}, true}
   {}
 
-  /** @param alive as @ref notify_change takes it, or nothing */
-  void announce(Super& self, auto const&... alive)
+  /** @brief whether a class deriving @p Super has a property that depends on this one */
+  bool followed() const
   {
-    notify_change<Super, Property>(self, alive...);
+    return bool(above_);
   }
 
-  void announce_dependents(Super&)
-  {}
+  void announce(Super& self) const
+  {
+    notify_change<Super, Property>(self, above_);
+  }
+
+  /** @param alive as @ref notify_change takes it */
+  void announce(Super& self, auto const& alive, stale_dependents const* stale) const
+  {
+    notify_change<Super, Property>(self, alive, above_, stale);
+  }
+
+  /** @brief Announces the dependents that differ, for a property whose last value told stands.
+   *
+   * @param stale as @ref derived_dependents::announce takes it
+   */
+  void announce_dependents(Super& self, stale_dependents const* stale) const
+  {
+    if constexpr(has_dependents_on(^^Super, Property))
+    {
+      if(stale->any()) [[unlikely]]
+      {
+        using joint = joint_change<Super, Property>;
+        static constexpr std::array named{joint::template position_of<Property>()};
+        joint::announce_stale(self, named, *stale, above_);
+        return;
+      }
+    }
+    above_.announce([] { return std::span<property_key const>{}; }, stale);
+  }
+
+private:
+  derived_write<Super> above_;
 };
 
 template <typename Super, meta::info Property> class pending_write<Super, Property, true>
@@ -3413,76 +4167,99 @@ template <typename Super, meta::info Property> class pending_write<Super, Proper
   static constexpr std::array named{joint::template position_of<Property>()};
 
 public:
-  explicit pending_write(Super& self)
+  explicit pending_write(Super& self) : write_{self, named}
+  {}
+
+  void announce(Super& self) const
   {
-    joint::hold(self, named, before_);
+    write_.announce(self);
   }
 
-  void announce(Super& self, auto const&...)
+  void announce(Super& self, auto const&, stale_dependents const* stale) const
   {
-    joint::announce_changed(self, named, before_);
+    write_.announce(self, stale);
   }
 
-  /** @brief Announces the dependents that differ, for a property whose last value told stands. */
-  void announce_dependents(Super& self)
+  void announce_dependents(Super& self, stale_dependents const* stale) const
   {
-    joint::announce_changed(self, named, before_, true);
+    write_.announce_dependents(self, stale);
   }
 
 private:
-  typename joint::held before_;
+  typename joint::write write_;
 };
-
-/** @brief Runs @p change, a setter or a resetter of @p Property, which fills @p told meanwhile. */
-template <typename Super, meta::info Property>
-void run_accessor(auto& self, last_told<Super, Property>& told, auto&& change)
-{
-  if constexpr(has_writing_accessor(^^Super, Property))
-  {
-    const running_accessor running{
-        std::addressof(static_cast<Super const&>(self)),
-        &property_tag<Property>,
-        &told};
-    change();
-  }
-  else
-  {
-    change();
-  }
-}
 
 /** @brief Runs @p change, a member function of @p Super's, and notifies what it did to @p Property.
  *
  * The property is read before and after, and compared with the last value told
- * when @p change told one. Without a listener or a notify signal there is nobody
- * to tell and nothing is read. Nor is there when a slot told on the way deletes
+ * when @p change told one. Without a listener, a notify signal or a dependent
+ * there is nobody to tell and nothing is read. Nor is there when a slot told on the way deletes
  * the object.
+ *
+ * A dependent told with a value that @p change took back is told once more. The notes for that
+ * are kept up until the end when there is one, since a slot may tell it first.
  *
  * A property with `depends` is announced by its inputs, which @p change writes.
  */
 template <typename Super, meta::info Property> void notify_after(auto& self, auto&& change)
 {
-  if constexpr(not is_observed(^^Super, Property) or meta::has_annotation(Property, ^^depends_t))
+  if constexpr(not may_be_heard(Property) or meta::has_annotation(Property, ^^depends_t))
   {
     change();
   }
   else
   {
-    last_told<Super, Property>     told{self};
     pending_write<Super, Property> write{self};
-    const auto                     alive = watch<Super>(self);
-    run_accessor<Super, Property>(self, told, change);
+    if constexpr(not is_observed(^^Super, Property))
+    {
+      if(not write.followed())
+      {
+        change();
+        return;
+      }
+    }
+    last_told<Super, Property> told{self};
+
+    std::optional<stale_dependents> noted;
+    if constexpr(has_dependents_on(^^Super, Property))
+    {
+      noted.emplace();
+    }
+    else if(write.followed()) [[unlikely]]
+    {
+      noted.emplace();
+    }
+    auto* const stale = noted.has_value() ? &*noted : nullptr;
+
+    void const* const object = std::addressof(static_cast<Super const&>(self));
+    const auto        alive  = watch<Super>(self);
+    {
+      const running_accessor running{object, &property_tag<Property>, &told, stale};
+      change();
+    }
     if(not alive)
     {
       return;
     }
-    if(told.stands(self))
+    const auto announce = [&]
     {
-      write.announce_dependents(self);
+      if(told.stands(self))
+      {
+        write.announce_dependents(self, stale);
+      }
+      else
+      {
+        write.announce(self, alive, stale);
+      }
+    };
+    if(stale != nullptr and stale->any()) [[unlikely]]
+    {
+      const running_accessor running{object, &property_tag<Property>, &told, stale};
+      announce();
     }
     else
     {
-      write.announce(self, alive);
+      announce();
     }
   }
 }
@@ -3510,7 +4287,7 @@ template <typename Super, meta::info Property, typename T> void change_property(
   {
     return;
   }
-  if constexpr(is_observed(^^Super, Property))
+  if constexpr(may_be_heard(Property))
   {
     pending_write<Super, Property> write{self};
     member = std::move(value);

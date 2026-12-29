@@ -411,6 +411,51 @@ struct repeated : qt::object<repeated, tower>
 };
 }
 
+namespace
+{
+struct endpoint : qt::object<endpoint>
+{
+  [[= qt::prop{}]] int port    = 80;
+  [[= qt::prop{}]] int refused = 0;
+
+  [[= qt::prop{}, = qt::depends<^^port, ^^refused>]] int sum() const
+  {
+    return port + refused;
+  }
+
+  [[= qt::setter<^^port>]] void setPort(int value)
+  {
+    const int before = port;
+    port             = value;
+    if(port > 65535)
+    {
+      change(refused, refused + 1);
+      port = before;
+    }
+  }
+};
+}
+
+TEST_CASE("a binding shows the real value after a setter put back the one QML wrote")
+{
+  application();
+  endpoint   target;
+  QQmlEngine engine;
+  QQmlEngine::setObjectOwnership(&target, QQmlEngine::CppOwnership);
+  QQmlComponent component{&engine};
+  component.setData("import QtQml\n"
+                    "QtObject { required property var target; property int sum: target.sum\n"
+                    "           function write(value) { target.port = value } }",
+                    QUrl{});
+  const std::unique_ptr<QObject> root{
+      component.createWithInitialProperties({{"target", QVariant::fromValue<QObject*>(&target)}})};
+  REQUIRE_MESSAGE(root, component.errorString().toStdString());
+  CHECK(root->property("sum") == 80);
+  REQUIRE(QMetaObject::invokeMethod(root.get(), "write", Q_ARG(QVariant, 90000)));
+  CHECK(target.port == 80);
+  CHECK(root->property("sum") == 81);
+}
+
 TEST_CASE("the engine warns of a repeated property, and not of an override")
 {
   application();

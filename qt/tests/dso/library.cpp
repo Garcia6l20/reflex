@@ -4,6 +4,44 @@
 
 namespace dso_test
 {
+void ground::setGauge(int value)
+{
+  const int before = gauge;
+  gauge            = value;
+  change(refused, refused + 1);
+  gauge = before;
+}
+
+void ground::setKept(int value)
+{
+  change(kept, value);
+}
+
+void ground::keep(int to_kept)
+{
+  set(kept, to_kept);
+}
+
+void ground::fill(int to_gauge)
+{
+  set(gauge, to_gauge);
+}
+
+void ground::raise(int to_level)
+{
+  set(level, to_level);
+}
+
+void ground::both(int to_level, int to_quiet)
+{
+  change(level, to_level, quiet, to_quiet);
+}
+
+void ground::tell()
+{
+  announce(quiet);
+}
+
 QVariant make_reading(int level)
 {
   return QVariant::fromValue(reading{level});

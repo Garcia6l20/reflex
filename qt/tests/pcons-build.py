@@ -122,7 +122,8 @@ def shared_library_test(package):
     )
     library.private.link_libs.append(package.Core)
 
-    test = add_test("dso", ["dso/program.cpp"], [qt_lib, library], group="qt")
+    sources = ["dso/program.cpp", moc_header(package, "dso/middle.hpp")]
+    test = add_test("dso", sources, [qt_lib, library], group="qt")
     test.private.compile_flags.append(hidden)
     print(f"-- Test added: {test.name}")
 

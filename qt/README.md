@@ -345,6 +345,13 @@ struct board : qt::object<board>
 
 - When the setter returns, the write compares the property with the last value told, whoever told it,
   and announces it only when it differs. A plain assignment after `change` is announced there.
+- A setter may assign the member, tell another property and put the member back, as one that refuses
+  a port and counts the refusal. The property is not announced then. What
+  [depends](#following-the-inputs) on it and was told in between is announced once more, with the
+  value it ends on. The same goes for a resetter.
+- That covers what `change`, `set` and `announce` told. A shared signal without an argument that is
+  emitted for another property in between, or a signal emitted by hand, is not repeated. Check the
+  value before the assignment there.
 - The property is compared as its getter returns it. When the getter hides the difference, as one
   that rounds does, nobody is told, and a dependent that reads the member goes stale. Such a setter
   writes its last value with `change`.
@@ -354,10 +361,11 @@ struct board : qt::object<board>
   goes on after `change` takes a `QPointer` to the object first and asks it before it touches a
   member.
 - When the setter throws, what `change` did is announced already. A plain assignment before the
-  exception is not announced. When a listener or a slot throws inside `change`, the rest of the list
-  is assigned and not announced.
+  exception is not announced, and nothing is announced once more. When a listener or a slot throws
+  inside `change`, the rest of the list is assigned and not announced.
 - Where [nothing can be compared](#what-counts-as-a-change), a plain assignment after `change`,
-  `announce` or a nested `set` is not announced. Write the last value with `change`.
+  `announce` or a nested `set` is not announced, and neither is what depends on the property. Write
+  the last value with `change`.
 
 #### A name of its own
 
@@ -618,7 +626,8 @@ to it, `undefined` included. A constant one may not.
 A write or a reset that leaves the value unchanged notifies nobody. Without a setter the
 new value is compared with the member. With a setter, and on a reset, the property is read
 before and after the function, through its getter if it has one, so a clamping setter at
-its limit is silent. The two reads are left out when nothing listens to the property. After a
+its limit is silent. The two reads are left out for a property with no listener, no notify signal
+and no dependent. After a
 [`change` in the function](#change-in-a-setter), the last value told takes the place of the one read
 before.
 
@@ -784,11 +793,9 @@ p.set(p.width, 5);    // widthChanged(5), areaChanged(15), costChanged(150)
   `announce<"area">()`.
 - A signal without an argument shared by an input and its dependent is emitted once per change,
   after the listeners of both. One that carries the value is emitted for each.
-- The inputs are properties of the same class, declared above. Write `qt::depends` on the
+- The inputs are properties of the same class, declared above, or of
+  [a base](#following-an-input-of-a-base). Write `qt::depends` on the
   declaration in the class, and not on a definition outside it, which other files do not see.
-- For an input of a base, declare a notifier and connect the base's property to
-  `announce<"area">()`, or call that after each write when the input has no signal. The compile
-  error writes the line.
 - An override of a property with `qt::depends` takes no annotation. What the base announces carries
   the value of the override. For an input of its own the override calls `announce<"range">()` after a
   change of it. `prop{}` with `qt::depends` on the override as well is a compile error: Qt shows that
@@ -796,6 +803,52 @@ p.set(p.width, 5);    // widthChanged(5), areaChanged(15), costChanged(150)
   `.notify = false` instead it compiles and is a property of its own, and what the base announces
   does not reach it.
 - A listener or a slot on the way may delete the object. The rest is not announced then.
+
+#### Following an input of a base
+
+An input may be a property of a base that is a `qt::object`, any number of classes up and a computed
+one included:
+
+```cpp
+struct deep_panel : qt::object<deep_panel, panel>
+{
+  [[= qt::prop{}]] int depth = 4;
+
+  [[= qt::prop{}, = qt::depends<^^depth, ^^panel::area>]] int volume() const
+  {
+    return depth * area();
+  }
+
+  void resize(int to_depth, int to_width)
+  {
+    change(depth, to_depth, width, to_width);
+  }
+};
+```
+
+```cpp
+deep_panel d;
+d.set(d.width, 5);    // widthChanged(5), areaChanged(15), costChanged(150), volumeChanged(60)
+d.resize(2, 6);       // depthChanged(2), widthChanged(6), then area, cost and volumeChanged(36)
+```
+
+- What the class computes is announced after everything the base announces, once per change, wherever
+  the write is made. It needs no connection and no constructor.
+- An input declared `.notify = false` in the base does as well. `set`, a reset, `change` and
+  [`announce`](#announcing-a-change) reach what depends on it.
+- For a write in the constructor or the destructor of the base, nothing of the derived class is
+  announced, since the derived object does not exist there. A data member of the derived class that
+  writes to the base from its own constructor or destructor does reach the getter, which then reads
+  members that do not exist.
+- A property of a base that is a gadget or a plain struct is a compile error, since nothing announces
+  it. Leave it out and call `announce<"volume">()` after a write.
+- A property that moc published is a compile error too. Connect its notify signal to
+  `announce<"volume">()`.
+- For a getter that overrides the one of a property and carries no `prop{}`, name the property,
+  `^^panel::area`, and not the override.
+- Each write and each announcement asks the object for its derived dependents, about 25
+  instructions. A `final` class is not asked. Declare a class `final` that is made in large numbers,
+  or written often, and never derived.
 
 #### Telling only a difference
 
@@ -879,8 +932,9 @@ struct recorder : qt::object<recorder>
 - It reads the value and does not compare: called twice, it announces twice. The write whose setter
   announces the property does [not repeat](#change-in-a-setter) it. A listener that announces its own
   property calls itself without end, where `set` stops at the same value.
-- The property needs a listener, a notify signal or a property that depends on it, and cannot be
-  constant. On a gadget that means a listener.
+- The property cannot be constant. In a gadget it needs a listener, and in a `final` object a
+  listener, a notify signal or a property that depends on it. In any other object a property declared
+  `.notify = false` does as well: a derived class [may depend on it](#following-an-input-of-a-base).
 
 Several properties that changed together are announced in one call, by member or by name:
 
@@ -1327,6 +1381,27 @@ s.metaObject()->className();  // "stack<int>"
 
 The base is dependent, so `signal` needs the `using` line, `set` and `announce` need `this->`, and
 the forms taking a name need `this->template`, `this->template announce<"depth">()`.
+
+A data member named in `qt::getter`, `qt::setter`, `qt::resetter`, `qt::listener`, `qt::notifier` or
+`qt::depends` needs a type that depends on a template parameter. GCC 16 takes any other one for a
+member of the template, not of the instantiation, and the class does not compile.
+`std::conditional_t<true, int, T>` is an `int` that depends on `T`, and in a `template <int N>`
+`std::conditional_t<N == 0, int, int>` is one that depends on `N`:
+
+```cpp
+template <typename T> struct tank : qt::object<tank<T>>
+{
+  using number = std::conditional_t<true, int, T>;
+
+  [[= qt::prop{}]] number level = 0;
+
+  [[= qt::setter<^^level>]] void setLevel(int to) { level = std::min(to, 10); }
+
+  [[= qt::prop{}, = qt::depends<^^level>]] int percent() const { return 10 * level; }
+
+  std::vector<T> drops;
+};
+```
 
 Each instantiation is a class of its own to Qt, named as `QMetaType` names it:
 `fixed<double, 4>` answers `fixed<double,4>`. QML needs a name it can spell, so `qt::qml`

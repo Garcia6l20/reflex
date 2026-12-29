@@ -15,6 +15,7 @@
 
 #include <unistd.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <filesystem>
@@ -24,6 +25,7 @@
 #include <source_location>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -121,6 +123,25 @@ template <typename T> struct stack : qt::object<stack<T>>
   [[= qt::prop{}]] int depth = 0;
 
   std::vector<T> items;
+};
+
+template <typename T> struct tank : qt::object<tank<T>>
+{
+  using number = std::conditional_t<true, int, T>;
+
+  [[= qt::prop{}]] number level = 0;
+
+  [[= qt::setter<^^level>]] void setLevel(int to)
+  {
+    level = std::min(to, 10);
+  }
+
+  [[= qt::prop{}, = qt::depends<^^level>]] int percent() const
+  {
+    return 10 * level;
+  }
+
+  std::vector<T> drops;
 };
 
 struct [[= qt::publish]] vec2
@@ -741,6 +762,14 @@ TEST_CASE("README: class templates")
   CHECK(pushed == 7);
   CHECK(depth == 1);
   CHECK(std::string_view{s.metaObject()->className()} == "stack<int>");
+
+  tank<double> t;
+  int          percent = 0;
+  QObject::connect(
+      &t, &tank<double>::propertyChanged<"percent">, [&percent](int v) { percent = v; });
+  t.set(t.level, 50);
+  CHECK(t.level == 10);
+  CHECK(percent == 100);
 }
 
 TEST_CASE("README: timers")
@@ -1152,16 +1181,17 @@ struct panel : qt::object<panel>
 };
 struct deep_panel : qt::object<deep_panel, panel>
 {
-  deep_panel()
+  [[= qt::prop{}]] int depth = 4;
+
+  [[= qt::prop{}, = qt::depends<^^depth, ^^panel::area>]] int volume() const
   {
-    connect(this, &panel::width, this, [this] { announce<"half">(); });
+    return depth * area();
   }
 
-  [[= qt::prop{}]] int half() const
+  void resize(int to_depth, int to_width)
   {
-    return width / 2;
+    change(depth, to_depth, width, to_width);
   }
-  [[= qt::notifier<^^half>]] signal<int> halfChanged{this};
 };
 
 TEST_CASE("README: following the inputs")
@@ -1175,11 +1205,19 @@ TEST_CASE("README: following the inputs")
   CHECK(area == 15);
   CHECK(cost == 150);
 
-  deep_panel d;
-  int        half = 0;
-  REQUIRE(QObject::connect(&d, &deep_panel::halfChanged, [&](int value) { half = value; }));
-  d.set(d.width, 8);
-  CHECK(half == 4);
+  deep_panel       d;
+  std::vector<int> heard;
+  const auto       hear = [&](int value) { heard.push_back(value); };
+  QObject::connect(&d, &deep_panel::depth, hear);
+  QObject::connect(&d, &panel::width, hear);
+  QObject::connect(&d, &panel::propertyChanged<"area">, hear);
+  QObject::connect(&d, &panel::propertyChanged<"cost">, hear);
+  QObject::connect(&d, &deep_panel::propertyChanged<"volume">, hear);
+  d.set(d.width, 5);
+  CHECK(heard == std::vector{5, 15, 150, 60});
+  heard.clear();
+  d.resize(2, 6);
+  CHECK(heard == std::vector{2, 6, 18, 180, 36});
 }
 
 struct chained_recorder : qt::object<chained_recorder>

@@ -53,6 +53,32 @@ struct station : qt::object<station, meter>
   [[= qt::prop{}]] int count = 8;
 };
 
+struct sealed final : qt::object<sealed>
+{
+  [[= qt::prop{.notify = false}]] double mute = 6;
+};
+
+/** @brief a base that assigns a property without a signal, and says so */
+struct magazine : qt::object<magazine>
+{
+  [[= qt::prop{.notify = false}]] int              quiet = 0;
+  [[= qt::prop{}]] int                             loud  = 0;
+  [[= qt::prop{.notify = false}]] std::vector<int> rounds;
+
+  void load(int round)
+  {
+    rounds.push_back(round);
+    announce(rounds);
+  }
+};
+struct rack : qt::object<rack, magazine>
+{
+  [[= qt::prop{}, = qt::depends<^^magazine::quiet, ^^magazine::rounds>]] int total() const
+  {
+    return quiet + int(rounds.size());
+  }
+};
+
 struct loud_setter : qt::object<loud_setter>
 {
   [[= qt::prop{}]] int level = 0;
@@ -362,6 +388,35 @@ TEST_CASE("qt_style finds the listener of a read-only property")
   }
 }
 
+TEST_CASE("a property without a signal is announced to what a derived class computes from it")
+{
+  using announced::rack;
+  rack             r;
+  std::vector<int> totals;
+  REQUIRE(QObject::connect(
+      &r, &rack::propertyChanged<"total">, [&totals](int value) { totals.push_back(value); }));
+
+  r.quiet = 3;
+  r.announce(r.quiet);
+  CHECK(totals == std::vector{3});
+  r.quiet = 4;
+  r.announce<"quiet">();
+  CHECK(totals == std::vector{3, 4});
+  r.quiet = 5;
+  r.loud  = 1;
+  r.announce(r.loud, r.quiet);
+  CHECK(totals == std::vector{3, 4, 5});
+  r.announce<"quiet", "loud">();
+  CHECK(totals == std::vector{3, 4, 5, 5});
+  r.load(7);
+  CHECK(totals == std::vector{3, 4, 5, 5, 6});
+
+  announced::magazine alone;
+  alone.quiet = 3;
+  alone.announce(alone.quiet);
+  alone.announce(alone.loud, alone.quiet);
+}
+
 TEST_CASE("an announcement nobody would hear is rejected by name")
 {
   using namespace announced;
@@ -369,10 +424,11 @@ TEST_CASE("an announcement nobody would hear is rejected by name")
   {
     REFLEX_CONSTEVAL_THROWS_WITH("the property serial is constant, so it has no change to announce",
                                  qtd::check_announceable(^^meter, ^^meter::serial));
+    REFLEX_CONSTEVAL_NOTHROW(qtd::check_announceable(^^meter, ^^meter::mute));
     REFLEX_CONSTEVAL_THROWS_WITH(
         "the property mute has neither a listener nor a notify signal to announce it with; give it "
         "a qt::listener<^^mute>, or drop its .notify = false",
-        qtd::check_announceable(^^meter, ^^meter::mute));
+        qtd::check_announceable(^^sealed, ^^sealed::mute));
     REFLEX_CONSTEVAL_THROWS_WITH(
         "the property silent has neither a listener nor a notify signal to announce it with; give "
         "it a qt::listener<^^silent>, since a gadget has no signals",
@@ -381,8 +437,9 @@ TEST_CASE("an announcement nobody would hear is rejected by name")
         "mute_gadget has no announceable property of type int for announce(); the property needs a "
         "qt::listener or a notify signal, and cannot be constant",
         qtd::check_changeable(^^mute_gadget, ^^int, qtd::change::announce));
-    REFLEX_CONSTEVAL_THROWS_WITH("has no announceable property of type double for announce()",
-                                 qtd::check_changeable(^^meter, ^^double, qtd::change::announce));
+    REFLEX_CONSTEVAL_THROWS_WITH("meter has no announceable property of type QString for announce(); "
+                                 "annotate the member with prop{}, and not as .constant",
+                                 qtd::check_changeable(^^meter, ^^QString, qtd::change::announce));
     REFLEX_CONSTEVAL_THROWS_WITH("announce() was called on a const meter",
                                  qtd::check_mutable(^^meter, true, qtd::change::announce));
     REFLEX_CONSTEVAL_NOTHROW(qtd::check_changeable(^^meter, ^^int, qtd::change::announce));

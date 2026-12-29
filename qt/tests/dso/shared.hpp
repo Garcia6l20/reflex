@@ -31,6 +31,39 @@ struct DSO_TEST_API counter : qt::object<counter>
   }
 };
 
+/** @brief written by the library, followed by classes of the program */
+struct DSO_TEST_API ground : qt::object<ground>
+{
+  [[= qt::prop{}]] int                  level = 0;
+  [[= qt::prop{.notify = false}]] int   quiet = 0;
+  [[= qt::prop{}, = qt::depends<^^level>]] int range() const
+  {
+    return 10 * level;
+  }
+
+  [[= qt::prop{}]] int gauge   = 0;
+  [[= qt::prop{}]] int refused = 0;
+
+  /** @brief refuses every value, and tells @ref refused while the member holds it */
+  [[= qt::setter<^^gauge>]] void setGauge(int value);
+
+  [[= qt::prop{}, = qt::depends<^^gauge, ^^refused>]] int sum() const
+  {
+    return gauge + refused;
+  }
+
+  [[= qt::prop{}]] int kept = 0;
+
+  /** @brief announces the value itself, with `change` */
+  [[= qt::setter<^^kept>]] void setKept(int value);
+
+  void fill(int to_gauge);
+  void keep(int to_kept);
+  void raise(int to_level);
+  void both(int to_level, int to_quiet);
+  void tell();
+};
+
 /** @brief a struct published by annotation, crossing inside a `QVariant` */
 struct [[= qt::publish]] DSO_TEST_API reading
 {

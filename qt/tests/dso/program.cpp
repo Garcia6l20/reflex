@@ -1,3 +1,4 @@
+#include <dso/middle.hpp>
 #include <dso/shared.hpp>
 
 #include <doctest/doctest.h>
@@ -8,11 +9,38 @@
 #include <QtCore/QVariant>
 
 #include <memory>
+#include <string>
+#include <vector>
 
 using dso_test::counter;
 
 namespace
 {
+struct tally : qt::object<tally, counter>
+{
+  [[= qt::prop{}, = qt::depends<^^counter::value>]] int twice() const
+  {
+    return 2 * value;
+  }
+};
+struct top : qt::object<top, dso_test::middle>
+{
+  using ground = dso_test::ground;
+
+  [[= qt::prop{}]] int depth = 2;
+  [[= qt::prop{}, = qt::depends<^^depth, ^^ground::range>]] int volume() const
+  {
+    return depth * range() * width();
+  }
+  [[= qt::prop{.compare = true}, = qt::depends<^^ground::level, ^^ground::quiet>]] bool high() const
+  {
+    return level + quiet > 5;
+  }
+  [[= qt::prop{}, = qt::depends<^^ground::gauge, ^^ground::refused>]] int filled() const
+  {
+    return gauge + refused;
+  }
+};
 struct [[= qt::publish]] stamped : dso_test::reading
 {
   [[= qt::prop{}]] int stamp = 2;
@@ -88,6 +116,91 @@ TEST_CASE("signals emitted by a shared library reach the program")
 
   shared->set(shared->value, 7);
   CHECK(value == 7);
+}
+
+TEST_CASE("a class of the program follows a property that the library writes")
+{
+  tally t;
+  int   twice = 0;
+  int   told  = 0;
+  REQUIRE(QObject::connect(&t,
+                           &tally::propertyChanged<"twice">,
+                           [&](int value)
+                           {
+                             twice = value;
+                             ++told;
+                           }));
+  dso_test::bump_from_library(&t);
+  CHECK(twice == 2);
+  CHECK(told == 1);
+  t.set(t.value, 4);
+  CHECK(twice == 8);
+  CHECK(told == 2);
+}
+
+TEST_CASE("a class above a moc class follows the library, and compares what the library writes")
+{
+  using dso_test::ground;
+  top               t;
+  dso_test::middle& m = t;
+  std::string       trace;
+  const auto        note = [&trace](char what)
+  { return [&trace, what](int value) { trace += what + std::to_string(value) + ' '; }; };
+  REQUIRE(QObject::connect(&t, &ground::level, note('L')));
+  REQUIRE(QObject::connect(&t, &ground::propertyChanged<"range">, note('R')));
+  REQUIRE(QObject::connect(&t, &dso_test::middle::widthChanged, note('W')));
+  REQUIRE(QObject::connect(&t, &top::propertyChanged<"volume">, note('V')));
+  REQUIRE(QObject::connect(&t, &top::propertyChanged<"high">, note('H')));
+  const auto told = [&trace](auto&& write)
+  {
+    trace.clear();
+    write();
+    return trace;
+  };
+
+  CHECK(told([&] { m.raise(3); }) == "L3 R30 V60 ");
+  CHECK(told([&] { m.both(4, 2); }) == "L4 R40 V80 H1 ");
+  CHECK(told([&] { m.both(5, 2); }) == "L5 R50 V100 ");
+  CHECK(told([&] { m.tell(); }) == "H1 ");
+  CHECK(told([&] { m.setWidth(2); }) == "W2 ");
+  CHECK(told([&] { t.set(t.level, 1); }) == "L1 R10 V40 H0 ");
+  CHECK(told([&] { t.set(t.depth, 1); }) == "V20 ");
+  CHECK(told([&] { m.QObject::setProperty("level", 9); }) == "L9 R90 V180 H1 ");
+}
+
+TEST_CASE("a class of the program is told again when a setter of the library puts its value back")
+{
+  top              t;
+  std::vector<int> filled;
+  REQUIRE(QObject::connect(
+      &t, &top::propertyChanged<"filled">, [&filled](int value) { filled.push_back(value); }));
+  t.fill(90);
+  CHECK(filled == std::vector{91, 1});
+  t.set(t.gauge, 90);
+  CHECK(filled == std::vector{91, 1, 92, 2});
+}
+
+TEST_CASE("a write and a setter on two sides of the boundary know what the other told")
+{
+  using dso_test::ground;
+  ground           g;
+  std::vector<int> sum;
+  std::vector<int> kept;
+  REQUIRE(QObject::connect(
+      &g, &ground::propertyChanged<"sum">, [&sum](int value) { sum.push_back(value); }));
+  REQUIRE(QObject::connect(&g, &ground::kept, [&kept](int value) { kept.push_back(value); }));
+  g.fill(90);
+  CHECK(sum == std::vector{91, 1});
+  g.set(g.gauge, 90);
+  CHECK(sum == std::vector{91, 1, 92, 2});
+  g.QObject::setProperty("gauge", 90);
+  CHECK(sum == std::vector{91, 1, 92, 2, 93, 3});
+  g.keep(5);
+  CHECK(kept == std::vector{5});
+  g.set(g.kept, 6);
+  CHECK(kept == std::vector{5, 6});
+  g.QObject::setProperty("kept", 7);
+  CHECK(kept == std::vector{5, 6, 7});
 }
 
 TEST_CASE("an adopted struct crosses the boundary in a QVariant, both ways")

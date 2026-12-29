@@ -3,12 +3,16 @@
 #include <reflex/const_check.hpp>
 #include <reflex/qt.hpp>
 
+#include <QtCore/QMetaProperty>
 #include <QtCore/QString>
+#include <QtCore/QTimer>
 #include <QtCore/QVariant>
 
+#include <algorithm>
 #include <functional>
 #include <string>
 #include <string_view>
+#include <utility>
 
 namespace qt  = reflex::qt;
 namespace qtd = reflex::qt::detail;
@@ -244,6 +248,17 @@ template <int N> struct follows : qt::object<follows<N>, many>, outsider
     return 0;
   }
 };
+struct has_constant : qt::object<has_constant>
+{
+  [[= qt::prop{.constant = true}]] int fixed = 1;
+};
+struct follows_constant : qt::object<follows_constant, has_constant>
+{
+  [[= qt::prop{}, = qt::depends<^^has_constant::fixed>]] int half() const
+  {
+    return fixed / 2;
+  }
+};
 struct follows_kept : qt::object<follows_kept, many>
 {
   [[= qt::prop{}, = qt::depends<^^kept>]] int half() const
@@ -258,6 +273,37 @@ struct out_of_order : qt::object<out_of_order>
   [[= qt::prop{}]] int area() const;
   [[= qt::prop{}]] int late() const;
 };
+struct ranged_first : qt::object<ranged_first>
+{
+  [[= qt::prop{}]] int level = 1;
+  [[= qt::prop{}, = qt::depends<^^level>]] virtual int range() const
+  {
+    return level;
+  }
+};
+struct plain_override : qt::object<plain_override, ranged_first>
+{
+  int range() const override
+  {
+    return 1;
+  }
+};
+struct follows_override : qt::object<follows_override, plain_override>
+{
+  [[= qt::prop{}, = qt::depends<^^plain_override::range>]] int twice() const
+  {
+    return 2 * range();
+  }
+};
+struct from_moc : QTimer
+{};
+struct follows_moc : qt::object<follows_moc, from_moc>
+{
+  [[= qt::prop{}, = qt::depends<^^QTimer::interval>]] int twice() const
+  {
+    return 2 * interval();
+  }
+};
 struct itself : qt::object<itself>
 {
   [[= qt::prop{}]] int area() const;
@@ -268,6 +314,14 @@ struct unpublished : qt::object<unpublished>
   [[= qt::prop{}, = qt::depends<^^x>]] int twice() const
   {
     return 2 * x;
+  }
+};
+template <typename T> struct uninstantiated : qt::object<uninstantiated<T>>
+{
+  [[= qt::prop{}]] int port = 80;
+  [[= qt::prop{}, = qt::depends<^^port>]] int twice() const
+  {
+    return 2 * port;
   }
 };
 struct foreign : qt::object<foreign>
@@ -673,51 +727,191 @@ template <typename T> T split_of<T>::cost() const
   return 10 * area();
 }
 
-/** @brief what the message for each kind of inherited input tells to write */
-struct followed : qt::object<followed, bad::many>, bad::outsider
+/** @brief a class that depends on every kind of property a base can have */
+struct followed : qt::object<followed, bad::many>
 {
   using many = bad::many;
 
-  followed()
+  [[= qt::prop{}, = qt::depends<^^many::plain, ^^many::m_name, ^^many::hidden, ^^many::silent>]]
+  int half() const
   {
-    connect(this, &many::plain, this, [this] { announce<"half">(); });
-    connect(this, &many::m_name, this, [this] { announce<"half">(); });
-    connect(this, &many::propertyChanged<"hidden">, this, [this] { announce<"half">(); });
-    connect(this, &many::moved, this, [this] { announce<"half">(); });
-    connect(this, &many::propertyChanged<"kept">, this, [this] { announce<"half">(); });
+    return (plain + m_name + hidden + silent) / 2;
   }
-
-  void write_silent(int value)
+  [[= qt::prop{}, = qt::depends<^^many::shared, ^^kept>]] int rest() const
   {
-    set(silent, value);
-    announce<"half">();
+    return shared + kept;
   }
-  void write_outside(int value)
-  {
-    outside = value;
-    announce<"half">();
-  }
-
-  [[= qt::prop{}]] int half() const
-  {
-    return (plain + m_name + hidden + silent + shared + kept + outside) / 2;
-  }
-  [[= qt::notifier<^^half>]] signal<int> halfChanged{this};
-};
-struct followed_getters : qt::object<followed_getters, bad::many>
-{
-  followed_getters()
-  {
-    using many = bad::many;
-    connect(this, &many::propertyChanged<"computed">, this, [this] { announce<"twice">(); });
-    connect(this, &many::propertyChanged<"overridable">, this, [this] { announce<"twice">(); });
-  }
-
-  [[= qt::prop{}]] int twice() const
+  [[= qt::prop{}, = qt::depends<^^many::computed, ^^many::overridable>]] int twice() const
   {
     return computed() + overridable();
   }
-  [[= qt::notifier<^^twice>]] signal<int> twiceChanged{this};
+};
+
+/** @brief a base that also tells while it is constructed and destroyed */
+struct turret : qt::object<turret>
+{
+  turret()
+  {
+    improve(1, 0);
+  }
+  ~turret() override
+  {
+    improve(9, 9);
+  }
+
+  [[= qt::prop{}]] int                  level = 0;
+  [[= qt::prop{}]] int                  gold  = 5;
+  [[= qt::prop{.notify = false}]] int   ammo  = 0;
+  [[= qt::prop{}]] int                  power = 0;
+
+  [[= qt::prop{}, = qt::depends<^^level>]] int range() const
+  {
+    return level * 10;
+  }
+
+  [[= qt::getter<^^ammo>]] int getAmmo() const
+  {
+    ++reads;
+    return ammo;
+  }
+  [[= qt::setter<^^ammo>]] void setAmmo(int value)
+  {
+    ammo = std::min(value, 6);
+  }
+  [[= qt::setter<^^power>]] void setPower(int value)
+  {
+    power = value;
+    if(value > 6)
+    {
+      change(power, 6);
+    }
+  }
+  [[= qt::resetter<^^level>]] void clearLevel()
+  {
+    level = 0;
+  }
+
+  void improve(int to_level, int to_gold)
+  {
+    change(level, to_level, gold, to_gold);
+  }
+  void raise(int to_level)
+  {
+    change(level, to_level);
+  }
+  void stock(int to_ammo, int to_gold)
+  {
+    change(ammo, to_ammo, gold, to_gold);
+  }
+
+  mutable int reads = 0;
+
+  [[= qt::prop{.notify = false, .compare = true}, = qt::depends<^^gold>]] int purses() const
+  {
+    return gold / 10;
+  }
+};
+
+struct mortar : qt::object<mortar, turret>
+{
+  [[= qt::prop{}]] int radius = 1;
+
+  [[= qt::prop{}, = qt::depends<^^radius, ^^turret::level, ^^turret::range>]] int splash() const
+  {
+    return radius * range() + level;
+  }
+
+  void grow(int to_radius, int to_level)
+  {
+    change(radius, to_radius, level, to_level);
+  }
+};
+
+/** @brief nothing of its own depends on a base */
+struct plain_mortar : qt::object<plain_mortar, mortar>
+{
+  [[= qt::prop{}]] int extra = 1;
+  [[= qt::prop{}, = qt::depends<^^extra>]] int more() const
+  {
+    return extra + 1;
+  }
+};
+
+struct howitzer : qt::object<howitzer, plain_mortar>
+{
+  [[= qt::prop{}, = qt::depends<^^mortar::splash, ^^extra, ^^turret::gold>]] int blast() const
+  {
+    return splash() + extra + gold;
+  }
+  [[= qt::prop{.compare = true}, = qt::depends<^^turret::level, ^^turret::power>]]
+  bool strong() const
+  {
+    return level > 2 or power > 5;
+  }
+  [[= qt::prop{}, = qt::depends<^^strong>]] int strength() const
+  {
+    return strong() ? 7 : 3;
+  }
+  [[= qt::prop{}, = qt::depends<^^turret::purses>]] int tax() const
+  {
+    return purses() * 2;
+  }
+  [[= qt::prop{}, = qt::depends<^^turret::ammo>]] int load() const
+  {
+    return ammo * 2;
+  }
+};
+
+/** @brief spells its inputs `^^raw`, where @ref respelled spells them `^^doubling::raw` */
+struct doubling : qt::object<doubling>
+{
+  [[= qt::prop{}]] int other = 3;
+  [[= qt::prop{}]] int raw   = 2;
+  [[= qt::prop{.compare = true}, = qt::depends<^^raw>]] int half() const
+  {
+    return raw / 2;
+  }
+};
+struct respelled : qt::object<respelled, doubling>
+{
+  [[= qt::prop{.notify = false}]] int more = 2;
+  [[= qt::prop{}, = qt::depends<^^doubling::raw, ^^doubling::half>]] int sum() const
+  {
+    return raw + half();
+  }
+};
+
+struct last_word final : qt::object<last_word, turret>
+{
+  [[= qt::prop{}]] int own = 1;
+  [[= qt::prop{}, = qt::depends<^^own, ^^level>]] int sum() const
+  {
+    return own + level;
+  }
+};
+
+struct nothing_declared : qt::object<nothing_declared>
+{
+};
+
+/** @brief a member that writes a property of the base before the members after it exist */
+struct early : qt::object<early, turret>
+{
+  struct writer
+  {
+    explicit writer(turret& base)
+    {
+      base.raise(4);
+    }
+  };
+
+  writer first{*this};
+
+  [[= qt::prop{}, = qt::depends<^^level>]] int doubled() const
+  {
+    note('d', level);
+    return 2 * level;
+  }
 };
 }
 
@@ -1075,78 +1269,323 @@ TEST_CASE("a getter annotated in the class may be defined outside it")
         { QObject::connect(&t, &split_of<int>::template propertyChanged<"cost">, slot); });
 }
 
-TEST_CASE("the advice for each kind of inherited input works when followed")
+TEST_CASE("a property may depend on any kind of property of a base")
 {
   followed f;
-  int      count = 0;
-  int      half  = 0;
-  REQUIRE(QObject::connect(&f,
-                           &followed::halfChanged,
-                           [&](int value)
-                           {
-                             half = value;
-                             ++count;
-                           }));
-  f.set(f.plain, 11);
-  CHECK(half == 8);
-  f.set(f.m_name, 11);
-  f.set(f.hidden, 11);
-  f.set(f.shared, 11);
-  f.setProperty<"kept">(11);
-  CHECK(count == 5);
-  f.write_silent(11);
-  f.write_outside(11);
-  CHECK(count == 7);
-  CHECK(half == 38);
-
-  followed_getters g;
-  count = 0;
-  REQUIRE(QObject::connect(&g, &followed_getters::twiceChanged, [&](int value) { half = value; ++count; }));
-  g.set(g.plain, 4);
-  CHECK(count == 2);
-  CHECK(half == 8);
+  const auto told = [&](auto&& write)
+  {
+    reset_trace();
+    write();
+    return trace;
+  };
+  QObject::connect(&f, &followed::propertyChanged<"half">, [](int value) { note('H', value); });
+  QObject::connect(&f, &followed::propertyChanged<"rest">, [](int value) { note('R', value); });
+  QObject::connect(&f, &followed::propertyChanged<"twice">, [](int value) { note('T', value); });
+  CHECK(told([&] { f.set(f.plain, 5); }) == "H4 T10 ");
+  CHECK(told([&] { f.set(f.m_name, 3); }) == "H5 ");
+  CHECK(told([&] { f.set(f.hidden, 5); }) == "H7 ");
+  CHECK(told([&] { f.set(f.silent, 3); }) == "H8 ");
+  CHECK(told([&] { f.set(f.silent, 3); }) == "");
+  CHECK(told([&] { f.set(f.shared, 2); }) == "R3 ");
+  CHECK(told([&] { f.setProperty<"kept">(4); }) == "R6 ");
+  CHECK(told([&] { CHECK(f.QObject::setProperty("plain", 7)); }) == "H9 T14 ");
+  CHECK(told([&] { f.announce<"computed">(); }) == "T14 ");
+  CHECK(told([&] { f.propertyChanged<"plain">(7); }) == "H9 T14 ");
+  CHECK(told([&] { f.propertyChanged<"overridable">(7); }) == "T14 ");
+  CHECK(told([&] { f.announce<"computed", "shared">(); }) == "R6 T14 ");
 }
 
-TEST_CASE("the message for an inherited input fits the input")
+static void observe(turret& t)
+{
+  QObject::connect(&t, &turret::level, [](int value) { note('L', value); });
+  QObject::connect(&t, &turret::gold, [](int value) { note('G', value); });
+  QObject::connect(&t, &turret::power, [](int value) { note('P', value); });
+  QObject::connect(&t, &turret::propertyChanged<"range">, [](int value) { note('R', value); });
+}
+
+static void observe(mortar& m)
+{
+  observe(static_cast<turret&>(m));
+  QObject::connect(&m, &mortar::radius, [](int value) { note('A', value); });
+  QObject::connect(&m, &mortar::propertyChanged<"splash">, [](int value) { note('S', value); });
+}
+
+static void observe(howitzer& h)
+{
+  observe(static_cast<mortar&>(h));
+  QObject::connect(&h, &howitzer::propertyChanged<"more">, [](int value) { note('M', value); });
+  QObject::connect(&h, &howitzer::propertyChanged<"blast">, [](int value) { note('B', value); });
+  QObject::connect(&h, &howitzer::propertyChanged<"strong">, [](bool value) { note('T', value); });
+  QObject::connect(&h, &howitzer::propertyChanged<"strength">, [](int value) { note('U', value); });
+  QObject::connect(&h, &howitzer::propertyChanged<"load">, [](int value) { note('O', value); });
+}
+
+TEST_CASE("what depends on a property of a base is told after the base, once")
+{
+  mortar m;
+  observe(m);
+  const auto told = [&](auto&& write)
+  {
+    reset_trace();
+    write(m);
+    return trace;
+  };
+  CHECK(told([](mortar& m) { m.set(m.level, 5); }) == "L5 R50 S55 ");
+  CHECK(told([](mortar& m) { m.raise(6); }) == "L6 R60 S66 ");
+  CHECK(told([](mortar& m) { m.improve(7, 1); }) == "L7 G1 R70 S77 ");
+  CHECK(told([](mortar& m) { m.grow(2, 8); }) == "A2 L8 R80 S168 ");
+  CHECK(told([](mortar& m) { m.reset(m.level); }) == "L0 R0 S0 ");
+  CHECK(told([](mortar& m) { m.announce(m.level); }) == "L0 R0 S0 ");
+  CHECK(told([](mortar& m) { m.announce(m.level, m.gold); }) == "L0 G1 R0 S0 ");
+  CHECK(told([](turret& m) { m.announce(m.level, m.gold); }) == "L0 G1 R0 S0 ");
+  CHECK(told([](mortar& m) { m.announce<"range">(); }) == "R0 S0 ");
+  CHECK(told([](mortar& m) { m.propertyChanged<"level">(3); }) == "L3 R0 S0 ");
+  CHECK(told([](mortar& m) { m.set(m.gold, 3); }) == "G3 ");
+  CHECK(told([](mortar& m) { m.set(m.level, 0); }) == "");
+}
+
+TEST_CASE("an input may be several classes up, and a class in between may add none")
+{
+  plain_mortar p;
+  observe(static_cast<mortar&>(p));
+  reset_trace();
+  p.raise(2);
+  CHECK(trace == "L2 R20 S22 ");
+
+  howitzer   h;
+  auto&      base = static_cast<turret&>(h);
+  const auto told = [&](auto&& write)
+  {
+    reset_trace();
+    write();
+    return trace;
+  };
+  observe(h);
+  CHECK(told([&] { base.raise(2); }) == "L2 R20 S22 B23 ");
+  CHECK(told([&] { base.improve(3, 4); }) == "L3 G4 R30 S33 B38 T1 U7 ");
+  CHECK(told([&] { base.set(base.gold, 5); }) == "G5 B39 ");
+  CHECK(told([&] { h.set(h.radius, 2); }) == "A2 S63 B69 ");
+  CHECK(told([&] { h.set(h.extra, 2); }) == "M3 B70 ");
+  CHECK(told([&] { h.grow(1, 1); }) == "A1 L1 R10 S11 B18 T0 U3 ");
+}
+
+TEST_CASE("a compared property is told only when its value differs, also for an input of a base")
+{
+  howitzer h;
+  auto&    base = static_cast<turret&>(h);
+  int      last = -1;
+  QObject::connect(&h, &howitzer::propertyChanged<"strong">, [&](bool value) { last = value; });
+  QObject::connect(&h, &howitzer::propertyChanged<"strong">, [](bool value) { note('T', value); });
+  QObject::connect(&h, &howitzer::propertyChanged<"strength">, [](int value) { note('U', value); });
+  QObject::connect(&h, &turret::power, [](int value) { note('P', value); });
+  reset_trace();
+
+  base.raise(2);
+  CHECK(trace == "");
+  base.raise(3);
+  CHECK(trace == "T1 U7 ");
+  trace.clear();
+  base.raise(1);
+  CHECK(trace == "T0 U3 ");
+  trace.clear();
+
+  SUBCASE("the setter assigns, then clamps with change")
+  {
+    base.set(base.power, 9);
+    CHECK(trace == "P6 T1 U7 ");
+  }
+  SUBCASE("a slot of the base writes the input back")
+  {
+    QObject::connect(&h,
+                     &turret::level,
+                     [&](int value)
+                     {
+                       if(value == 5)
+                       {
+                         base.raise(1);
+                       }
+                     });
+    base.raise(5);
+    CHECK(trace == "T0 U3 ");
+    CHECK(not h.strong());
+  }
+  SUBCASE("a slot of the base writes another input")
+  {
+    const auto link = QObject::connect(&h, &turret::level, [&] { base.set(base.power, 6); });
+    base.raise(2);
+    CHECK(trace == "P6 T1 U7 ");
+    CHECK(last == h.strong());
+    QObject::disconnect(link);
+    trace.clear();
+    base.raise(5);
+    CHECK(trace == "");
+  }
+  SUBCASE("several properties of the base change at once")
+  {
+    base.improve(2, 7);
+    CHECK(trace == "");
+    base.improve(4, 8);
+    CHECK(trace == "T1 U7 ");
+  }
+  SUBCASE("a silent property that only a derived class hears")
+  {
+    QObject::connect(&h, &howitzer::propertyChanged<"tax">, [](int value) { note('X', value); });
+    base.set(base.gold, 9);
+    CHECK(trace == "");
+    base.set(base.gold, 25);
+    CHECK(trace == "X4 ");
+  }
+  SUBCASE("an announcement compares nothing")
+  {
+    base.announce(base.level);
+    CHECK(trace == "T0 U3 ");
+  }
+}
+
+TEST_CASE("an input of a base may be spelled with the name of its class")
+{
+  using depending::respelled;
+  respelled t;
+  QObject::connect(&t, &respelled::propertyChanged<"half">, [](int value) { note('H', value); });
+  QObject::connect(&t, &respelled::propertyChanged<"sum">, [](int value) { note('S', value); });
+  reset_trace();
+  t.set(t.other, 1);
+  CHECK(trace == "");
+  t.set(t.raw, 5);
+  CHECK(trace == "H2 S7 ");
+  trace.clear();
+  t.set(t.raw, 4);
+  CHECK(trace == "S6 ");
+}
+
+TEST_CASE("an input of a base without a notify signal is read only for a class that depends on it")
+{
+  turret alone;
+  alone.set(alone.ammo, 3);
+  CHECK(alone.ammo == 3);
+  CHECK(alone.reads == 0);
+
+  mortar other;
+  other.set(other.ammo, 3);
+  CHECK(other.reads == 0);
+
+  howitzer h;
+  observe(h);
+  reset_trace();
+  h.set(h.ammo, 3);
+  CHECK(h.reads > 0);
+  CHECK(trace == "O6 ");
+  h.set(h.ammo, 9);
+  h.set(h.ammo, 9);
+  CHECK(trace == "O6 O12 ");
+  trace.clear();
+  h.stock(4, 0);
+  CHECK(trace == "O8 ");
+  trace.clear();
+  h.stock(5, 6);
+  CHECK(trace == "G6 B18 O10 ");
+}
+
+TEST_CASE("a base that announces from its constructor and destructor tells no derived class")
+{
+  reset_trace();
+  int told = 0;
+  {
+    howitzer h;
+    observe(h);
+    CHECK(h.level == 1);
+    QObject::connect(&h, &mortar::propertyChanged<"splash">, [&] { ++told; });
+    QObject::connect(&h, &howitzer::propertyChanged<"blast">, [&] { ++told; });
+    h.raise(2);
+    CHECK(told == 2);
+    trace.clear();
+  }
+  CHECK(told == 2);
+  CHECK(trace == "L9 G9 R90 ");
+}
+
+TEST_CASE("a member that writes a base while it is constructed is heard by the class around it")
+{
+  reset_trace();
+  const early e;
+  CHECK(trace == "d4 ");
+}
+
+TEST_CASE("the object may be deleted at any step of a change that a derived class follows")
+{
+  const auto deleted_at = [](char at, auto&& write)
+  {
+    auto* const h       = new howitzer;
+    bool        deleted = false;
+    observe(*h);
+    reset_trace();
+    on_step = [&, at](char step)
+    {
+      if(step == at)
+      {
+        deleted = true;
+        QObject::disconnect(h, nullptr, nullptr, nullptr);
+        delete h;
+      }
+    };
+    write(*h);
+    CAPTURE(at);
+    CHECK(deleted);
+    CHECK(trace.find(at) == trace.find_last_of("LGPRASMBTUO"));
+    reset_trace();
+  };
+  for(char at : std::string_view{"LGRSBTU"})
+  {
+    deleted_at(at, [](turret& t) { t.improve(4, 6); });
+    deleted_at(at, [](turret& t) { t.announce(t.level, t.gold); });
+  }
+  for(char at : std::string_view{"LRSBTU"})
+  {
+    deleted_at(at, [](turret& t) { t.raise(4); });
+    deleted_at(at, [](turret& t) { t.set(t.level, 4); });
+    deleted_at(at, [](turret& t) { t.announce(t.level); });
+    deleted_at(at, [](turret& t) { t.propertyChanged<"level">(4); });
+  }
+  for(char at : std::string_view{"ALRSBTU"})
+  {
+    deleted_at(at, [](howitzer& h) { h.grow(3, 4); });
+  }
+  for(char at : std::string_view{"PTU"})
+  {
+    deleted_at(at, [](turret& t) { t.set(t.power, 9); });
+  }
+  deleted_at('G', [](turret& t) { t.set(t.gold, 9); });
+  deleted_at('O', [](turret& t) { t.set(t.ammo, 9); });
+}
+
+TEST_CASE("a final class follows its base, and a class with nothing to follow stays as it was")
+{
+  last_word w;
+  QObject::connect(&w, &last_word::propertyChanged<"sum">, [](int value) { note('S', value); });
+  reset_trace();
+  w.raise(3);
+  w.set(w.own, 2);
+  CHECK(trace == "S4 S5 ");
+
+  static_assert(sizeof(nothing_declared) == sizeof(QObject));
+  static_assert(sizeof(howitzer) == sizeof(plain_mortar));
+}
+
+TEST_CASE("an input of a base that announces nothing is rejected by name")
 {
   namespace bad = depending::bad;
   consteval
   {
-    const auto advice = [](std::meta::info input)
-    { return qtd::follow_advice(parent_of(input), input, "half"); };
-    const std::string call = ", this, [this] { announce<\"half\">(); })";
-    const std::string from = "connect(this, &depending::bad::many::";
-
-    if(advice(^^bad::many::plain) != from + "plain" + call
-       or advice(^^bad::many::m_name) != from + "m_name" + call
-       or advice(^^bad::many::hidden) != from + "propertyChanged<\"hidden\">" + call
-       or advice(^^bad::many::shared) != from + "moved" + call
-       or advice(^^bad::many::computed) != from + "propertyChanged<\"computed\">" + call
-       or advice(^^bad::many::overridable) != from + "propertyChanged<\"overridable\">" + call
-       or advice(^^bad::many::silent)
-              != "call announce<\"half\">() after each write of silent, which has no signal to "
-                 "connect to"
-       or advice(^^bad::outsider::outside)
-              != "call announce<\"half\">() after each write of outside, which has no signal to "
-                 "connect to")
-    {
-      throw "an advice changed";
-    }
-
+    REFLEX_CONSTEVAL_NOTHROW(qtd::validate_properties(^^bad::follows<0>));
+    REFLEX_CONSTEVAL_NOTHROW(qtd::validate_properties(^^bad::follows<3>));
+    REFLEX_CONSTEVAL_NOTHROW(qtd::validate_properties(^^bad::follows_kept));
     REFLEX_CONSTEVAL_THROWS_WITH(
-        "in place of qt::depends, and connect(this, &depending::bad::many::plain, this",
-        qtd::validate_properties(^^bad::follows<0>));
-    REFLEX_CONSTEVAL_THROWS_WITH("in place of qt::depends, and call announce<\"half\">() after each "
-                                 "write of silent",
-                                 qtd::validate_properties(^^bad::follows<3>));
-    REFLEX_CONSTEVAL_THROWS_WITH("connect(this, &depending::bad::many::propertyChanged<\"overridable"
-                                 "\">, this",
-                                 qtd::validate_properties(^^bad::follows<6>));
-    REFLEX_CONSTEVAL_THROWS_WITH("a property of its base depending::bad::outsider",
-                                 qtd::validate_properties(^^bad::follows<7>));
-    REFLEX_CONSTEVAL_THROWS_WITH(
-        "connect(this, &depending::bad::many::propertyChanged<\"kept\">, this",
-        qtd::validate_properties(^^bad::follows_kept));
+        "depends on outside, a property of its base depending::bad::outsider, which is no "
+        "qt::object and announces nothing; leave it out, and call announce<\"half\">() after each "
+        "write of outside",
+        qtd::validate_properties(^^bad::follows<7>));
+    REFLEX_CONSTEVAL_THROWS_WITH("depends on fixed, which is constant and never changes",
+                                 qtd::validate_properties(^^bad::follows_constant));
   }
 }
 
@@ -1366,6 +1805,524 @@ TEST_CASE("the object may be deleted at any step of a change that compares")
   }
 }
 
+namespace depending
+{
+/** @brief a setter that tries a port, reports a failure through @ref refused and puts the port back
+ *
+ * @tparam Compared whether a dependent is compared, so a write takes the other path. The type of
+ *         @ref port depends on it, as `qt::setter` asks for in a class template.
+ */
+template <bool Compared> struct service_of : qt::object<service_of<Compared>>
+{
+  [[= qt::prop{}]] std::conditional_t<Compared, int, int> port = 80;
+
+  [[= qt::prop{}]] int refused = 0;
+  [[= qt::prop{}]] int spare   = 0;
+
+  mutable int reads = 0;
+
+  [[= qt::prop{}, = qt::depends<^^port, ^^refused>]] int plain() const
+  {
+    ++reads;
+    return port + refused;
+  }
+  [[= qt::prop{}, = qt::depends<^^plain>]] int next() const
+  {
+    return port + refused + 1;
+  }
+  [[= qt::prop{.compare = Compared}, = qt::depends<^^port, ^^spare>]] int whole() const
+  {
+    return port + spare;
+  }
+
+  [[= qt::setter<^^port>]] void setPort(int value)
+  {
+    body ? body(*this, value) : refuse(value);
+  }
+  [[= qt::resetter<^^port>]] void resetPort()
+  {
+    setPort(90000);
+  }
+
+  void refuse(int value)
+  {
+    const int before = port;
+    port             = value;
+    if(port > 65535)
+    {
+      this->change(refused, refused + 1);
+      port = before;
+    }
+  }
+  void refuse_all(int value)
+  {
+    const int before = port;
+    port             = value;
+    this->change(refused, refused + 1, spare, 5);
+    port = before;
+  }
+
+  void fail(int count)
+  {
+    this->change(refused, count);
+  }
+  void move(int value)
+  {
+    this->change(port, value);
+  }
+
+  std::function<void(service_of&, int)> body;
+};
+using service          = service_of<false>;
+using compared_service = service_of<true>;
+
+struct service_above : qt::object<service_above, service>
+{
+  [[= qt::prop{}, = qt::depends<^^service::port, ^^service::refused>]] int above() const
+  {
+    return port + refused;
+  }
+  [[= qt::prop{.compare = true}, = qt::depends<^^service::plain, ^^service::refused>]]
+  int top() const
+  {
+    return port + refused;
+  }
+};
+
+/** @brief @ref far follows @ref a straight and through @ref mean, and the setter moves them apart */
+struct sampled : qt::object<sampled>
+{
+  [[= qt::prop{}]] int a = 0;
+  [[= qt::prop{}]] int b = 1;
+
+  [[= qt::prop{}, = qt::depends<^^a>]] int copy() const
+  {
+    return a;
+  }
+  [[= qt::prop{.compare = true}, = qt::depends<^^a, ^^b>]] int mean() const
+  {
+    return (a + b) / 2;
+  }
+  [[= qt::prop{}, = qt::depends<^^copy, ^^mean>]] int far() const
+  {
+    return 100 * a + mean();
+  }
+
+  [[= qt::setter<^^a>]] void setA(int value)
+  {
+    a = value;
+    change(b, 2);
+    a = 0;
+    announce<"copy">();
+    a = 1;
+    change(b, 1);
+    a = 0;
+  }
+};
+
+/** @brief the setter of @ref a writes @ref b while it tries a value, and that one tells @ref behind */
+struct crossed : qt::object<crossed>
+{
+  [[= qt::prop{}]] int a = 1;
+  [[= qt::prop{}]] int b = 1;
+  [[= qt::prop{}]] int n = 0;
+
+  [[= qt::prop{.compare = true}, = qt::depends<^^a, ^^b>]] int sum() const
+  {
+    return a + b;
+  }
+  [[= qt::prop{}, = qt::depends<^^sum, ^^n>]] int behind() const
+  {
+    return 100 * sum() + n;
+  }
+
+  [[= qt::setter<^^a>]] void setA(int value)
+  {
+    a = value;
+    set(b, 5);
+    a = 1;
+  }
+  [[= qt::setter<^^b>]] void setB(int)
+  {
+    change(n, 1);
+  }
+};
+
+/** @brief refuses every value of a property that only a derived class follows */
+struct refusing : qt::object<refusing>
+{
+  [[= qt::prop{}]] int port    = 80;
+  [[= qt::prop{}]] int refused = 0;
+
+  [[= qt::setter<^^port>]] void setPort(int value)
+  {
+    const int before = port;
+    port             = value;
+    change(refused, refused + 1);
+    port = before;
+  }
+};
+struct refusing_above : qt::object<refusing_above, refusing>
+{
+  [[= qt::prop{}, = qt::depends<^^refusing::port, ^^refusing::refused>]] int above() const
+  {
+    return port + refused;
+  }
+};
+
+/** @brief two dependents with one signal, and only the first depends on what the setter tells */
+struct shared_service : qt::object<shared_service>
+{
+  [[= qt::prop{}]] int port    = 80;
+  [[= qt::prop{}]] int refused = 0;
+
+  [[= qt::prop{}, = qt::depends<^^port, ^^refused>]] int first() const
+  {
+    return port + refused;
+  }
+  [[= qt::prop{}, = qt::depends<^^port>]] int second() const
+  {
+    return port;
+  }
+  [[= qt::prop{}, = qt::depends<^^port, ^^refused>]] int third() const
+  {
+    return port - refused;
+  }
+  [[= qt::notifier<^^first>, = qt::notifier<^^second>]] signal<> one{this};
+  [[= qt::listener<^^first>]] void onFirst(int value)
+  {
+    note('f', value);
+  }
+  [[= qt::listener<^^second>]] void onSecond(int value)
+  {
+    note('s', value);
+  }
+
+  [[= qt::setter<^^port>]] void setPort(int value)
+  {
+    port = value;
+    change(refused, refused + 1);
+    if(value == 443)
+    {
+      announce<"second">();
+    }
+    port = 80;
+  }
+};
+
+struct opaque_port
+{
+  int number = 80;
+};
+struct opaque_service : qt::object<opaque_service>
+{
+  [[= qt::prop{}]] opaque_port port;
+  [[= qt::prop{}]] int         refused = 0;
+
+  [[= qt::prop{}, = qt::depends<^^port, ^^refused>]] int plain() const
+  {
+    return port.number + refused;
+  }
+
+  [[= qt::setter<^^port>]] void setPort(opaque_port value)
+  {
+    const auto before = port;
+    port              = value;
+    change(refused, refused + 1);
+    port = before;
+  }
+};
+}
+
+static void observe_service(auto& s)
+{
+  using observed = std::remove_reference_t<decltype(s)>;
+  QObject::connect(&s, &observed::port, [](int value) { note('O', value); });
+  QObject::connect(&s, &observed::refused, [](int value) { note('R', value); });
+  QObject::connect(&s, &observed::spare, [](int value) { note('S', value); });
+  QObject::connect(
+      &s, &observed::template propertyChanged<"plain">, [](int value) { note('P', value); });
+  QObject::connect(
+      &s, &observed::template propertyChanged<"next">, [](int value) { note('N', value); });
+  QObject::connect(
+      &s, &observed::template propertyChanged<"whole">, [](int value) { note('W', value); });
+}
+
+TEST_CASE_TEMPLATE("a dependent told while a setter tries a value is told again when it goes back",
+                   service,
+                   depending::service,
+                   depending::compared_service)
+{
+  struct row
+  {
+    char const*                        name;
+    std::function<void(service&, int)> body;
+    std::string                        told;
+  };
+  const row rows[] = {
+      {"put back", {},
+       "R1 P90001 N90002 P81 N82 "},
+      {"several changed at once", [](service& self, int value) { self.refuse_all(value); },
+       "R1 S5 P90001 N90002 W90005 P81 N82 W85 "},
+      {"another property set",
+       [](service& self, int value)
+       {
+         self.port = value;
+         self.set(self.refused, 1);
+         self.port = 80;
+       }, "R1 P90001 N90002 P81 N82 "},
+      {"the dependent announced",
+       [](service& self, int value)
+       {
+         self.port = value;
+         self.template announce<"next">();
+         self.port = 80;
+       }, "N90001 N81 "},
+      {"told right already, by the setter",
+       [](service& self, int value)
+       {
+         self.refuse(value);
+         self.fail(2);
+       }, "R1 P90001 N90002 R2 P82 N83 "},
+      {"told right only",
+       [](service& self, int value)
+       {
+         self.port = value;
+         self.port = 80;
+         self.fail(1);
+       }, "R1 P81 N82 "},
+      {"another value in the end",
+       [](service& self, int value)
+       {
+         self.port = value;
+         self.fail(1);
+         self.port = 443;
+       }, "R1 P90001 N90002 O443 P444 N445 W443 "},
+      {"kept",
+       [](service& self, int value)
+       {
+         self.port = value;
+         self.fail(1);
+       }, "R1 P90001 N90002 O90000 P90001 N90002 W90000 "},
+      {"told by the property itself, then put back with change",
+       [](service& self, int value)
+       {
+         self.move(value);
+         self.move(80);
+       }, "O90000 P90000 N90001 W90000 O80 P80 N81 W80 "},
+      {"a nested write of the value tried",
+       [](service& self, int value)
+       {
+         self.port = value;
+         self.body = [](service& inner, int to)
+         {
+           inner.port = to;
+           inner.fail(1);
+         };
+         self.set(self.port, value);
+         self.port = 80;
+       }, "R1 P90001 N90002 P81 N82 "},
+      {"a nested write that is refused as well",
+       [](service& self, int value)
+       {
+         self.port = 443;
+         self.body = [](service& inner, int to) { inner.refuse(to); };
+         self.set(self.port, value);
+         self.port = 80;
+       }, "R1 P90001 N90002 P444 N445 P81 N82 "},
+  };
+  for(auto const& [name, body, told] : rows)
+  {
+    CAPTURE(name);
+    const auto check = [&](auto&& write)
+    {
+      service s;
+      s.body = body;
+      observe_service(s);
+      reset_trace();
+      write(s);
+      CHECK(trace == told);
+    };
+    check([](service& s) { s.set(s.port, 90000); });
+    check([](service& s) { s.template setProperty<"port">(90000); });
+    check([](service& s) { s.QObject::setProperty("port", 90000); });
+    check([](service& s) { s.reset(s.port); });
+    check([](service& s) { s.metaObject()->property(s.metaObject()->indexOfProperty("port")).reset(&s); });
+  }
+}
+
+TEST_CASE("a dependent of a derived class is told again when a setter of the base puts its value back")
+{
+  using depending::service_above;
+  service_above s;
+  observe_service(static_cast<depending::service&>(s));
+  QObject::connect(&s, &service_above::propertyChanged<"above">, [](int value) { note('A', value); });
+  QObject::connect(&s, &service_above::propertyChanged<"top">, [](int value) { note('T', value); });
+  reset_trace();
+  s.set(s.port, 90000);
+  CHECK(trace == "R1 P90001 N90002 A90001 T90001 P81 N82 A81 T81 ");
+  trace.clear();
+  s.reset(s.port);
+  CHECK(trace == "R2 P90002 N90003 A90002 T90002 P82 N83 A82 T82 ");
+  trace.clear();
+  s.set(s.port, 443);
+  CHECK(trace == "O443 P445 N446 W443 A445 T445 ");
+
+  depending::refusing_above alone;
+  QObject::connect(&alone,
+                   &depending::refusing_above::propertyChanged<"above">,
+                   [](int value) { note('A', value); });
+  reset_trace();
+  alone.set(alone.port, 90);
+  CHECK(trace == "A91 A81 ");
+}
+
+TEST_CASE("a dependent told again costs no read when nobody hears it, and none when it is right")
+{
+  depending::service s;
+  s.set(s.port, 90000);
+  CHECK(s.reads == 2);
+  s.reads = 0;
+  s.set(s.port, 443);
+  CHECK(s.reads == 1);
+  s.reads = 0;
+  s.set(s.port, 443);
+  CHECK(s.reads == 0);
+}
+
+TEST_CASE("a slot that tells a stale dependent leaves nothing to tell of it")
+{
+  depending::service s;
+  bool               once = true;
+  observe_service(s);
+  QObject::connect(&s,
+                   &depending::service::propertyChanged<"plain">,
+                   [&](int value)
+                   {
+                     if(value == 81 and std::exchange(once, false))
+                     {
+                       s.set(s.refused, 5);
+                     }
+                   });
+  reset_trace();
+  s.set(s.port, 90000);
+  CHECK(trace == "R1 P90001 N90002 P81 R5 P85 N86 ");
+}
+
+TEST_CASE("a signal that stale dependents share is emitted once for them")
+{
+  depending::shared_service s;
+  QObject::connect(&s, &depending::shared_service::one, [] { note('G', 0); });
+  QObject::connect(
+      &s, &depending::shared_service::propertyChanged<"third">, [](int value) { note('T', value); });
+  reset_trace();
+  s.set(s.port, 90);
+  CHECK(trace == "f91 G0 T89 f81 G0 T79 ");
+  trace.clear();
+  s.set(s.port, 443);
+  CHECK(trace == "f445 G0 T441 s443 G0 f82 s80 G0 T78 ");
+}
+
+TEST_CASE("what follows a compared property is told again when it was told ahead of that one")
+{
+  depending::siege s;
+  s.spawned = 5;
+  s.body    = [](depending::siege& self, int value)
+  {
+    self.lives = value;
+    self.settle(value, 5, 1);
+    self.lives = 2;
+  };
+  observe(s);
+  reset_trace();
+  s.set(s.lives, 0);
+  CHECK(trace == "R0 B1 B11 ");
+}
+
+TEST_CASE("a dependent of a property and of a compared one is told again when either was ahead")
+{
+  depending::sampled s;
+  QObject::connect(&s, &depending::sampled::propertyChanged<"far">, [](int value) { note('F', value); });
+  reset_trace();
+  s.set(s.a, 7);
+  CHECK(s.far() == 0);
+  CHECK(trace == "F1 F0 ");
+}
+
+TEST_CASE("a nested write judges a dependent by what it told itself, not by the write around it")
+{
+  depending::crossed s;
+  QObject::connect(
+      &s, &depending::crossed::propertyChanged<"behind">, [](int value) { note('D', value); });
+  reset_trace();
+  s.set(s.a, 9);
+  CHECK(trace == "D1001 D201 ");
+}
+
+TEST_CASE("a setter that throws tells nothing more, and leaves nothing for the next write")
+{
+  depending::service s;
+  observe_service(s);
+  s.body = [](depending::service& self, int value)
+  {
+    self.refuse(value);
+    throw 1;
+  };
+  reset_trace();
+  CHECK_THROWS_AS(s.set(s.port, 90000), int);
+  CHECK(trace == "R1 P90001 N90002 ");
+  trace.clear();
+  s.body = [](depending::service& self, int) { self.fail(2); };
+  s.set(s.port, 1);
+  CHECK(trace == "R2 P82 N83 ");
+}
+
+TEST_CASE("the object may be deleted when a dependent is told again")
+{
+  const auto deleted_at = [](auto make, char at, int times)
+  {
+    auto* const s       = make();
+    bool        deleted = false;
+    observe_service(static_cast<depending::service&>(*s));
+    reset_trace();
+    on_step = [&, at](char step)
+    {
+      if(step == at and --times == 0)
+      {
+        deleted = true;
+        delete s;
+      }
+    };
+    s->set(s->port, 90000);
+    CAPTURE(at);
+    CHECK(deleted);
+    CHECK(trace.substr(trace.rfind(' ', trace.size() - 2) + 1).front() == at);
+    reset_trace();
+  };
+  const auto above = []
+  {
+    auto* const s = new depending::service_above;
+    QObject::connect(s, &depending::service_above::propertyChanged<"above">, [](int) { note('A', 0); });
+    QObject::connect(s, &depending::service_above::propertyChanged<"top">, [](int) { note('T', 0); });
+    return s;
+  };
+  deleted_at([] { return new depending::service; }, 'P', 2);
+  deleted_at([] { return new depending::service; }, 'N', 2);
+  for(char at : std::string_view{"PNAT"})
+  {
+    deleted_at(above, at, 2);
+  }
+}
+
+TEST_CASE("a setter of a property that does not compare tells its dependents by the old rule")
+{
+  depending::opaque_service s;
+  QObject::connect(&s, &depending::opaque_service::propertyChanged<"plain">, [](int value) { note('P', value); });
+  reset_trace();
+  s.set(s.port, {90000});
+  CHECK(trace == "P90001 P81 ");
+}
+
 TEST_CASE("a comparison that cannot be made is rejected by name")
 {
   namespace bad = depending::bad;
@@ -1446,16 +2403,21 @@ TEST_CASE("a depends annotation that cannot be honoured is rejected by name")
   consteval
   {
     REFLEX_CONSTEVAL_NOTHROW(qtd::validate_properties(^^box));
-    REFLEX_CONSTEVAL_THROWS_WITH(
-        "the property half of inherits depends on width, a property of its base depending::box, "
-        "which announces nothing of a derived class; annotate a signal with qt::notifier<^^half> in "
-        "place of qt::depends, and connect(this, &depending::box::width, this, [this] { "
-        "announce<\"half\">(); })",
-        qtd::validate_properties(^^bad::inherits));
+    REFLEX_CONSTEVAL_NOTHROW(qtd::validate_properties(^^bad::inherits));
     REFLEX_CONSTEVAL_THROWS_WITH("which is no property of unpublished; annotate it with prop{}",
                                  qtd::validate_properties(^^bad::unpublished));
     REFLEX_CONSTEVAL_THROWS_WITH("which is no property of foreign",
                                  qtd::validate_properties(^^bad::foreign));
+    REFLEX_CONSTEVAL_THROWS_WITH("which is no property of follows_override; it overrides one, so name "
+                                 "that, ^^depending::bad::ranged_first::range",
+                                 qtd::validate_properties(^^bad::follows_override));
+    REFLEX_CONSTEVAL_THROWS_WITH("which is no property of follows_moc; QTimer is no reflex.qt class; "
+                                 "leave it out, and call announce<\"twice\">() when it changes, from "
+                                 "its notify signal if it has one",
+                                 qtd::validate_properties(^^bad::follows_moc));
+    REFLEX_CONSTEVAL_THROWS_WITH("since its type depends on no template parameter; declare it with "
+                                 "one that does, such as std::conditional_t<true, int, T>",
+                                 qtd::validate_properties(^^bad::uninstantiated<int>));
     REFLEX_CONSTEVAL_THROWS_WITH("the property twice of constant_input depends on x, which is "
                                  "constant and never changes",
                                  qtd::validate_properties(^^bad::constant_input));

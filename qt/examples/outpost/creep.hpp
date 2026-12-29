@@ -17,7 +17,7 @@ namespace outpost
  * QML takes ownership of a parentless object an invocable returns, and its
  * collector would delete the creep.
  */
-class[[= qt::qml{.uncreatable = "the game makes the creeps"}]] Creep : public qt::object<Creep>
+class[[= qt::qml{.uncreatable = "the game makes the creeps"}]] Creep final : public qt::object<Creep>
 {
 public:
   Creep(creep_spec const& kind, road const& way, QObject* parent)
