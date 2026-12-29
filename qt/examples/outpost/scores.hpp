@@ -3,6 +3,7 @@
 #include <outpost/values.hpp>
 
 #include <reflex/qt/qml.hpp>
+#include <reflex/qt/serde.hpp>
 #include <reflex/serde/json.hpp>
 
 #include <QtCore/qdir.h>
@@ -21,44 +22,17 @@
 #include <iterator>
 #include <string>
 #include <tuple>
-#include <type_traits>
 #include <utility>
 
 namespace qt = reflex::qt;
 
 namespace outpost
 {
-using json_writer = decltype(reflex::serde::json::serializer{std::declval<std::string&>()});
-
 /** @brief how the scores are read: a later version may add fields, but no text after them */
 inline constexpr reflex::serde::json::read_options lenient{
     .unknown_keys = reflex::serde::unknown_keys::skip,
     .trailing     = reflex::serde::trailing::error};
-using json_reader = decltype(reflex::serde::json::deserializer{
-    std::declval<std::string const&>(), std::cw<lenient>});
-} // namespace outpost
 
-/** @brief Writes a `QString` as a JSON string, in the namespace of `QString` for serde to find it.
- */
-inline auto tag_invoke(
-    reflex::tag_t<reflex::serde::serialize>,
-    outpost::json_writer& to,
-    QString const&        text)
-{
-  return reflex::serde::serialize(to, text.toStdString());
-}
-
-/** @brief Reads a `QString` from a JSON string. */
-inline auto tag_invoke(
-    reflex::tag_t<reflex::serde::deserialize>,
-    outpost::json_reader& from,
-    std::type_identity<QString>) -> QString
-{
-  return QString::fromStdString(from.load<std::string>());
-}
-
-namespace outpost
-{
 /** @brief a game that ended */
 struct[[= qt::publish, = qt::qml{.name = "score"}]] score
 {
