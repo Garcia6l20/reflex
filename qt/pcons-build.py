@@ -28,18 +28,20 @@ else:
         add_subdirectory("tests")
 
     if build_programs:
+        example_env = env.clone()
+        example_env.cxx.modules = False
 
         @project.cli_group()
         def qt_example():
             """Reflex Qt examples"""
 
-        qt_widgets = use_qt(project, env, ["Widgets"])
+        qt_widgets = use_qt(project, example_env, ["Widgets"])
         if qt_widgets is None:
             print("-- reflex.qt examples skipped: Qt 6 Widgets not found")
         else:
             example = project.QtProgram(
                 "reflex-qt-widgets",
-                env,
+                example_env,
                 sources=["examples/widgets/main.cpp"],
                 link=[qt_widgets.Widgets, qt_lib],
             )
@@ -52,7 +54,7 @@ else:
                 """Run the widgets example"""
                 subprocess.run([str(example.output_nodes[0].path)], check=True)
 
-        qt_qml = use_qt(project, env, ["Qml", "Quick"])
+        qt_qml = use_qt(project, example_env, ["Qml", "Quick"])
         if qt_qml is None:
             print("-- reflex.qt QML examples skipped: Qt 6 Qml or Quick not found")
         else:
@@ -63,13 +65,14 @@ else:
                 metatypes, exporter = add_metatypes(
                     f"reflex-qt-{name}",
                     [f"{here}/module.cpp"],
+                    env=example_env,
                     link=[qt_qml.Qml],
                     include_roots=["examples"],
                 )
 
                 types = qml_module(
                     f"reflex-qt-{name}-types",
-                    env,
+                    example_env,
                     uri=uri,
                     qml_files=[f"{from_root}/{here}/{f}" for f in qml_files],
                     metatypes=metatypes,
@@ -80,7 +83,7 @@ else:
 
                 app = project.QtProgram(
                     f"reflex-qt-{name}",
-                    env,
+                    example_env,
                     sources=[f"{here}/{s}" for s in sources],
                     link=[qt_qml.Qml, qt_qml.Quick, qt_lib],
                 )
