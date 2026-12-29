@@ -1662,6 +1662,115 @@ const std::string text = qt::describe<counter>();
 qt::dump(some_qobject);   // the same text, to stdout
 ```
 
+### Qt types in `reflex.serde`
+
+`reflex/qt/serde.hpp` lets the backends of `reflex.serde` write and read `QString`,
+`QUrl`, `QUuid`, `QDateTime`, `QDate`, `QTime`, `QFlags`, `QMap`, `QHash` and `QSet`,
+wherever they appear in a value but in an XML attribute. Include it by itself, it is not
+part of `reflex/qt.hpp`, and in every file that serializes such a type. A file without it
+does not compile, with a message that does not name the header: `'const class QString' has
+no member named 'empty'`, `no match for call to '(const reflex::serde::serialize_cpo)`,
+`Unsupported BSON target type: QDateTime`.
+
+```cpp
+#include <reflex/qt/serde.hpp>
+#include <reflex/serde/json.hpp>
+
+enum class effect { slow = 1, splash = 2 };
+
+struct tower
+{
+  QString                name;
+  QDateTime              built;
+  QFlags<effect>         effects;
+  QMap<QString, int>     hits;
+  std::optional<QString> note;
+};
+
+std::string text;
+reflex::serde::json::serializer{text}.dump(some_tower);
+// {"name":"Frost","built":"2026-12-28T07:15:00.000+01:00","effects":["slow","splash"],
+//  "hits":{"boss":3},"note":null}
+
+const tower back = reflex::serde::json::deserializer{text}.load<tower>();
+```
+
+| type | JSON, YAML | TOML | BSON | XML, CSV |
+|---|---|---|---|---|
+| `QString` | UTF-8 text | UTF-8 text | UTF-8 text | UTF-8 text |
+| `QDateTime` | ISO 8601 text, `null` when invalid | the same, `""` when invalid | its date type, null when invalid | as in TOML |
+| `QDate`, `QTime` | `2026-12-28`, `07:15:00.000`, `null` when invalid | the same, `""` when invalid | the same text, null when invalid | as in TOML |
+| `QUrl` | fully encoded text | the same | the same | the same |
+| `QUuid` | text without braces | the same | a binary of subtype 4 | text without braces |
+| `QFlags<E>` | a list of names | a list of names | a list of names | `slow\|splash`, empty for none |
+| `QMap`, `QHash` | a map | a table | a document | compile error |
+| `QSet` | a list | a list | a list | compile error |
+
+- A `QDateTime` is written with milliseconds and its offset, so a named zone becomes the
+  offset it had then. BSON keeps the instant alone and gives it back in UTC. Text without
+  an offset is local time. Text that is no date throws, and so does writing a year that
+  has not four digits. A `QDateTime` in BSON takes every year, a `QDate` is text there and
+  does not.
+- A `QDate` is read from `2026-12-28` alone, not from another form and not with a time.
+  TOML reads dates and times without quotes too.
+- A `QUrl` is read strictly, so a space in it throws. An invalid one throws when written,
+  an empty one is an empty text. A password in the URL is written as it is. One with a
+  second `#`, in its fragment, or with a user and no host reads back with the same text,
+  and Qt does not find the two equal. With a user, no host and a path that does not start
+  with `/`, `x://u@a`, that text names a host and no path.
+- A `QUuid` is read with braces or without. The null one is all zeros and not `null`.
+- A `QSet` is written in the order of `<` when its elements have one, so that the same set
+  gives the same text, else in the order of the hash, which changes from run to run. An
+  element that is there twice is taken once. Elements that differ and that `<` calls equal
+  may change places.
+- An enumerator of several bits is written only for a bit that has no name of its own, and
+  is read always. A bit without any name throws when written, an unknown name when read.
+- A key of a `QMap` or a `QHash` is a `QString`, a `QUrl`, a `QUuid`, a `QDate`, a
+  `QTime`, an integer, a `bool`, an enumeration or a type with a `reflex::serde::map_key`.
+  It is the text of the table, and only that spelling is read. An invalid date or time
+  throws. A `QHash` is written in the order of its keys, which need an `operator<`.
+- TOML writes a `QMap` and a `QHash` as a `std::map`, under a `[header]`, and reads them
+  from headers, dotted keys and inline tables.
+- A jinja template cannot look into a `QMap` or a `QHash`: a key that is there reads as
+  `null`. Use a `std::map`.
+- An XML attribute cannot be of one of these types. The compiler lists the types XML takes
+  and does not name the member. Make it a child element, or a `std::string`.
+- An unpaired surrogate has no UTF-8 form, and is lost. A null `QString` is written as an
+  empty one.
+- A `std::optional` that holds an invalid date or time reads back empty in JSON, YAML,
+  BSON and CSV. In CSV one that holds an empty `QString`, `QUrl` or `QFlags` does so too.
+- `QList` needs no header, nor does `QByteArray`, but reading one from BSON does not
+  compile. `QVariant`, `QMultiMap` and the other types of Qt are not covered.
+
+The smaller types, in JSON:
+
+```cpp
+struct release
+{
+  QUrl          url;
+  QDate         day;
+  QTime         at;
+  QUuid         id;
+  QSet<QString> tags;
+};
+// {"url":"https://example.org/a%20b","day":"2026-12-28","at":"07:15:00.000",
+//  "id":"67c8770b-44f1-410a-ab9a-f9b5446f13ee","tags":["beta","qt"]}
+```
+
+An overload of your own wins over those of the header, for all formats or for one. One for a
+`QMap` or a `QHash` makes it a value in TOML, not a `[header]`, whatever it writes:
+
+```cpp
+template <typename Out, reflex::serde::json::options Opts>
+auto tag_invoke(
+    reflex::tag_t<reflex::serde::serialize>,
+    reflex::serde::json::serializer<Out, Opts>& to,
+    QFlags<effect> const&                       value)
+{
+  return reflex::serde::serialize(to, value.toInt());
+}
+```
+
 ---
 
 ## Building

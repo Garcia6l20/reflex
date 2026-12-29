@@ -3,6 +3,8 @@
 #include <reflex/qt.hpp>
 #include <reflex/qt/debug.hpp>
 #include <reflex/qt/moc/export.hpp>
+#include <reflex/qt/serde.hpp>
+#include <reflex/serde/json.hpp>
 
 #include <QtCore/QCoreApplication>
 #include <QtCore/QDeadlineTimer>
@@ -1516,4 +1518,96 @@ TEST_CASE("README: a value type QML writes as a whole")
   CHECK(info("QML.Element") == "offset");
   CHECK(info("QML.Creatable") == "true");
   CHECK(info("QML.CreationMethod") == "structured");
+}
+
+namespace serialized
+{
+enum class effect
+{
+  slow   = 1,
+  splash = 2
+};
+
+struct tower
+{
+  QString                name;
+  QDateTime              built;
+  QFlags<effect>         effects;
+  QMap<QString, int>     hits;
+  std::optional<QString> note;
+
+  bool operator==(tower const&) const = default;
+};
+}
+
+TEST_CASE("README: Qt types in reflex.serde")
+{
+  const serialized::tower some_tower{
+      "Frost",
+      QDateTime{QDate{2026, 12, 28}, QTime{7, 15}, QTimeZone::fromSecondsAheadOfUtc(3600)},
+      QFlags{serialized::effect::slow} | serialized::effect::splash,
+      {{"boss", 3}},
+      std::nullopt};
+  std::string text;
+  reflex::serde::json::serializer{text}.dump(some_tower);
+  CHECK(text
+        == R"({"name":"Frost","built":"2026-12-28T07:15:00.000+01:00",)"
+           R"("effects":["slow","splash"],"hits":{"boss":3},"note":null})");
+  CHECK(reflex::serde::json::deserializer{text}.load<serialized::tower>() == some_tower);
+}
+
+namespace serialized
+{
+struct release
+{
+  QUrl          url;
+  QDate         day;
+  QTime         at;
+  QUuid         id;
+  QSet<QString> tags;
+
+  bool operator==(release const&) const = default;
+};
+}
+
+TEST_CASE("README: the smaller Qt types in reflex.serde")
+{
+  const serialized::release value{
+      QUrl{"https://example.org/a b"},
+      QDate{2026, 12, 28},
+      QTime{7, 15},
+      QUuid{"{67c8770b-44f1-410a-ab9a-f9b5446f13ee}"},
+      {"qt", "beta"}};
+  std::string text;
+  reflex::serde::json::serializer{text}.dump(value);
+  CHECK(text
+        == R"({"url":"https://example.org/a%20b","day":"2026-12-28","at":"07:15:00.000",)"
+           R"("id":"67c8770b-44f1-410a-ab9a-f9b5446f13ee","tags":["beta","qt"]})");
+  CHECK(reflex::serde::json::deserializer{text}.load<serialized::release>() == value);
+}
+
+namespace own_overload
+{
+enum class effect
+{
+  slow   = 1,
+  splash = 2
+};
+
+template <typename Out, reflex::serde::json::options Opts>
+auto tag_invoke(
+    reflex::tag_t<reflex::serde::serialize>,
+    reflex::serde::json::serializer<Out, Opts>& to,
+    QFlags<effect> const&                       value)
+{
+  return reflex::serde::serialize(to, value.toInt());
+}
+}
+
+TEST_CASE("README: an overload of your own wins over the one for a Qt type")
+{
+  std::string text;
+  reflex::serde::json::serializer{text}.dump(
+      QFlags{own_overload::effect::slow} | own_overload::effect::splash);
+  CHECK(text == "3");
 }
