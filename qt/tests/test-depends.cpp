@@ -138,6 +138,22 @@ struct sharing_inputs : qt::object<sharing_inputs>
   }
 };
 
+struct sharing_dependents : qt::object<sharing_dependents>
+{
+  [[= qt::prop{}]] int width  = 1;
+  [[= qt::prop{}]] int height = 1;
+
+  [[= qt::prop{}, = qt::depends<^^width, ^^height>]] int area() const
+  {
+    return width * height;
+  }
+  [[= qt::prop{}, = qt::depends<^^width, ^^height>]] int half() const
+  {
+    return width + height;
+  }
+  [[= qt::notifier<^^area>, = qt::notifier<^^half>]] signal<> resized{this};
+};
+
 struct sharing_default : qt::object<sharing_default>
 {
   [[= qt::prop{}]] int    x = 1;
@@ -671,6 +687,15 @@ TEST_CASE("a signal without a value shared in one change is emitted once, after 
   QObject::connect(&v, &sharing_value::any, [](int value) { note('N', value); });
   v.announce<"twice", "x">();
   CHECK(trace == "N2 N1 ");
+}
+
+TEST_CASE("a signal that two dependents share is emitted once, after the last of them")
+{
+  reset_trace();
+  sharing_dependents s;
+  QObject::connect(&s, &sharing_dependents::resized, [] { note('R', 0); });
+  s.announce(s.width, s.height);
+  CHECK(trace == "R0 ");
 }
 
 TEST_CASE("a shared signal that carries the value of one property is emitted for that one")

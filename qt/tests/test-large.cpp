@@ -5,6 +5,8 @@
 #include <QtCore/QMetaProperty>
 #include <QtCore/QObject>
 
+#include <vector>
+
 namespace qt = reflex::qt;
 
 /** @file
@@ -101,6 +103,28 @@ struct chained : qt::object<chained>
   ONE_LINK(7, 6) ONE_LINK(8, 7) ONE_LINK(9, 8) ONE_LINK(10, 9)
 };
 
+struct wide : qt::object<wide>
+{
+  TEN(ONE_PLAIN, 1) TEN(ONE_PLAIN, 2) TEN(ONE_PLAIN, 3) TEN(ONE_PLAIN, 4) TEN(ONE_PLAIN, 5)
+  TEN(ONE_PLAIN, 6) TEN(ONE_PLAIN, 7) TEN(ONE_PLAIN, 8) TEN(ONE_PLAIN, 9) TEN(ONE_PLAIN, 10)
+  TEN(ONE_PLAIN, 11) TEN(ONE_PLAIN, 12) TEN(ONE_PLAIN, 13) TEN(ONE_PLAIN, 14) TEN(ONE_PLAIN, 15)
+  TEN(ONE_PLAIN, 16)
+
+  [[= qt::prop{}, = qt::depends<^^p10, ^^p169>]] int total() const
+  {
+    return p10 + p169;
+  }
+  [[= qt::prop{}, = qt::depends<^^total>]] int twice() const
+  {
+    return 2 * total();
+  }
+
+  void both(int first, int last)
+  {
+    change(p169, last, p10, first);
+  }
+};
+
 template <typename T> static void check_last(int count, int T::*member)
 {
   const QMetaObject& mo = T::staticMetaObject;
@@ -127,6 +151,22 @@ TEST_CASE("forty properties with accessors and signals found by name")
 TEST_CASE("sixty plain properties")
 {
   check_last(60, &plain::p69);
+}
+
+TEST_CASE("a change among a hundred and sixty properties")
+{
+  wide             w;
+  std::vector<int> told;
+  const auto       hear = [&told](int value) { told.push_back(value); };
+  QObject::connect(&w, &wide::propertyChanged<"twice">, hear);
+  QObject::connect(&w, &wide::propertyChanged<"total">, hear);
+  QObject::connect(&w, &wide::p10, hear);
+  QObject::connect(&w, &wide::p11, hear);
+  QObject::connect(&w, &wide::p169, hear);
+  w.both(1, 2);
+  CHECK(told == std::vector{2, 1, 3, 6});
+  w.both(1, 3);
+  CHECK(told == std::vector{2, 1, 3, 6, 3, 4, 8});
 }
 
 TEST_CASE("forty computed properties with setters")

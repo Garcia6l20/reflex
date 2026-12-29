@@ -18,6 +18,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bitset>
 #include <concepts>
 #include <cstddef>
 #include <initializer_list>
@@ -2795,17 +2796,6 @@ template <typename Super, meta::info Property> void announce_property(auto& self
   notify_change<Super, Property>(self);
 }
 
-/** @brief one property of a @ref joint_change, as the run time sees it */
-struct joint_property
-{
-  /** @brief the positions of the properties it depends on, all lower than its own */
-  std::size_t const* inputs;
-  std::size_t        input_count;
-  /** @brief the first position that shares its signal without a value, or its own */
-  std::size_t signal;
-  bool        notifies;
-};
-
 /** @brief the properties a change of @p keys can announce, bases first and in declaration order
  *
  * A key is the type of a member, which stands for every announceable property of
@@ -2868,88 +2858,64 @@ consteval auto joint_properties(meta::info Super, std::vector<meta::info> const&
   return found;
 }
 
-/** @brief what the run time needs to know of @p properties, position by position */
-consteval auto joint_table(std::vector<meta::info> const& properties) -> std::vector<joint_property>
+/** @brief a set of positions in the properties of a @ref joint_change */
+template <std::size_t N> using position_set = std::bitset<N>;
+
+/** @brief the properties of @p list that each one is computed from, all at lower positions */
+template <std::size_t N>
+consteval auto joint_inputs(std::span<meta::info const> list) -> std::array<position_set<N>, N>
 {
-  std::vector<joint_property> table;
-  for(std::size_t i = 0; i < properties.size(); ++i)
+  std::array<position_set<N>, N> inputs{};
+  for(std::size_t i = 0; i < N; ++i)
   {
-    const auto p     = properties[i];
-    const auto owner = parent_of(p);
-
-    std::vector<std::size_t> inputs;
-    if(not is_backed(p))
+    if(is_backed(list[i]))
     {
-      const auto named = inputs_of(p);
-      for(std::size_t j = 0; j < i; ++j)
-      {
-        if(std::ranges::contains(named, properties[j]))
-        {
-          inputs.push_back(j);
-        }
-      }
+      continue;
     }
-
-    std::size_t signal = i;
-    if(notifier_for(p) != meta::null and emits_for(owner, p) and not notifier_carries_value(p))
+    const auto named = inputs_of(list[i]);
+    for(std::size_t j = 0; j < i; ++j)
     {
-      const auto shared = std::ranges::find_if(
-          properties, [&](meta::info q) { return notifier_for(q) == notifier_for(p); });
-      signal = std::size_t(shared - properties.begin());
+      inputs[i][j] = std::ranges::contains(named, list[j]);
     }
-    const auto kept = keep(inputs);
-    table.push_back({kept.first, kept.count, signal, emits_for(owner, p)});
   }
-  return table;
+  return inputs;
 }
 
-/** @brief one announcement of a @ref joint_change, and whether to emit the notify signal then */
-struct joint_step
-{
-  std::size_t position;
-  bool        emits;
-};
-
-/** @brief Fills @p steps with @p named, each once, then with what depends on any of them.
+/** @brief the other properties of @p list whose announcement tells the signal of each one as well
  *
- * @return how many steps there are
+ * Only a property whose signal carries no value has any: it leaves the signal to
+ * the last of them. A signal that carries a value is emitted for each.
  */
-inline auto plan_joint_change(std::span<joint_property const> table,
-                              std::span<std::size_t const>    named,
-                              std::span<bool>                 changed,
-                              std::span<joint_step>           steps) -> std::size_t
+template <std::size_t N>
+consteval auto joint_signals(std::span<meta::info const> list) -> std::array<position_set<N>, N>
 {
-  std::size_t count = 0;
-  const auto  add   = [&](std::size_t position)
+  const auto bare = [](meta::info p)
   {
-    if(not changed[position])
-    {
-      changed[position] = true;
-      steps[count++]    = {position, table[position].notifies};
-    }
+    return notifier_for(p) != meta::null and emits_for(parent_of(p), p)
+       and not notifier_carries_value(p);
   };
-  std::ranges::for_each(named, add);
-  for(std::size_t i = 0; i < table.size(); ++i)
+  std::array<std::size_t, N> first{};
+  position_set<N>            leaves;
+  for(std::size_t i = 0; i < N; ++i)
   {
-    if(std::ranges::any_of(std::span{table[i].inputs, table[i].input_count},
-                           [&](std::size_t input) { return changed[input]; }))
+    first[i]  = i;
+    leaves[i] = bare(list[i]);
+    if(leaves[i])
     {
-      add(i);
+      const auto same = [&](meta::info p) { return notifier_for(p) == notifier_for(list[i]); };
+      first[i]        = std::size_t(std::ranges::find_if(list, same) - list.begin());
     }
   }
 
-  for(std::size_t i = 0; i < count; ++i)
+  std::array<position_set<N>, N> shared{};
+  for(std::size_t i = 0; i < N; ++i)
   {
-    const auto signal = table[steps[i].position].signal;
-    for(std::size_t j = i + 1; j < count; ++j)
+    for(std::size_t j = 0; j < N; ++j)
     {
-      if(table[steps[j].position].signal == signal)
-      {
-        steps[i].emits = false;
-      }
+      shared[i][j] = i != j and leaves[i] and first[i] == first[j];
     }
   }
-  return count;
+  return shared;
 }
 
 /** @brief several properties of a @p Super announced as one change
@@ -2960,12 +2926,53 @@ inline auto plan_joint_change(std::span<joint_property const> table,
  */
 template <typename Super, meta::info... Keys> struct joint_change
 {
+private:
   static constexpr auto properties =
       std::define_static_array(joint_properties(^^Super, {Keys...}));
 
-  static constexpr auto table =
-      std::define_static_array(joint_table({properties.begin(), properties.end()}));
+  static constexpr std::size_t size = properties.size();
 
+  static constexpr auto inputs    = joint_inputs<size>(properties);
+  static constexpr auto sharing   = joint_signals<size>(properties);
+  static constexpr auto positions =
+      std::define_static_array(std::views::iota(std::size_t(0), size));
+
+  /** @param pending what this change still has to announce after @p Position */
+  template <std::size_t Position>
+  static void announce_at(Super&                                     self,
+                          auto const&                                alive,
+                          [[maybe_unused]] position_set<size> const& pending)
+  {
+    static constexpr auto p = properties[Position];
+    using owner             = [:meta::parent_of(p):];
+    auto& holder            = static_cast<owner&>(self);
+    if constexpr(sharing[Position].any())
+    {
+      if((sharing[Position] & pending).any())
+      {
+        announce_alone<owner, p, false>(holder, alive);
+        return;
+      }
+    }
+    announce_alone<owner, p, emits_for(^^owner, p)>(holder, alive);
+  }
+
+  static void announce_step(Super&                    self,
+                            auto const&               alive,
+                            position_set<size> const& pending,
+                            std::size_t               position)
+  {
+    template for(constexpr auto i : positions)
+    {
+      if(position == i)
+      {
+        announce_at<i>(self, alive, pending);
+        return;
+      }
+    }
+  }
+
+public:
   /** @brief the position of a property nobody hears change, which @ref announce never takes */
   static constexpr std::size_t unheard = std::size_t(-1);
 
@@ -2980,47 +2987,44 @@ template <typename Super, meta::info... Keys> struct joint_change
   /** @brief Announces the properties at the positions @p named, then what depends on them. */
   static void announce(Super& self, std::span<std::size_t const> named)
   {
-    std::array<bool, properties.size()>       changed{};
-    std::array<joint_step, properties.size()> steps{};
-
-    const auto  count = plan_joint_change(table, named, changed, steps);
-    const auto& alive = watch<Super>(self);
-    for(auto const& step : std::span{steps}.first(count))
+    position_set<size> pending;
+    for(const auto position : named)
     {
-      if(not alive)
-      {
-        return;
-      }
-      announce_step(self, alive, step);
+      pending[position] = true;
     }
-  }
-
-private:
-  static void announce_step(Super& self, auto const& alive, joint_step step)
-  {
-    template for(constexpr auto p : properties)
+    template for(constexpr auto i : positions)
     {
-      if(position_of<p>() == step.position)
+      if constexpr(inputs[i].any())
       {
-        using owner  = [:meta::parent_of(p):];
-        auto& holder = static_cast<owner&>(self);
-        if constexpr(not emits_for(^^owner, p))
+        pending[i] = pending[i] or (inputs[i] & pending).any();
+      }
+    }
+    const auto& alive = watch<Super>(self);
+    for(const auto position : named)
+    {
+      if(pending[position])
+      {
+        if(not alive)
         {
-          announce_alone<owner, p, false>(holder, alive);
+          return;
         }
-        else if constexpr(notifier_carries_value(p))
+        pending[position] = false;
+        announce_step(self, alive, pending, position);
+      }
+    }
+    template for(constexpr auto i : positions)
+    {
+      if constexpr(inputs[i].any())
+      {
+        if(pending[i])
         {
-          announce_alone<owner, p, true>(holder, alive);
+          if(not alive)
+          {
+            return;
+          }
+          pending[i] = false;
+          announce_at<i>(self, alive, pending);
         }
-        else if(step.emits)
-        {
-          announce_alone<owner, p, true>(holder, alive);
-        }
-        else
-        {
-          announce_alone<owner, p, false>(holder, alive);
-        }
-        return;
       }
     }
   }
