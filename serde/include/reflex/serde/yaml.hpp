@@ -1711,12 +1711,22 @@ REFLEX_EXPORT namespace reflex::serde::yaml
         {
           return std::nullopt;
         }
-        return de.template load<T>();
       }
       if(de.at_null())
       {
-        de.read_scalar();
-        return std::nullopt;
+        const detail::scalar s = de.read_scalar();
+        if(detail::is_null_text(s.text))
+        {
+          return std::nullopt;
+        }
+        if constexpr(str_c<T> and serde::detail::string_sink_c<T>)
+        {
+          return string_from_<T>(s.text);
+        }
+        else
+        {
+          throw std::runtime_error(std::format("YAML: expected a null, got '{}'", s.text));
+        }
       }
       return de.template load<T>();
     }
@@ -1811,16 +1821,20 @@ REFLEX_EXPORT namespace reflex::serde::yaml
       requires serde::detail::string_sink_c<Str>
     friend auto tag_invoke(tag_t<serde::deserialize>, deserializer& de, std::type_identity<Str>)
     {
-      const auto s = de.read_scalar();
+      return string_from_<Str>(de.read_scalar().text);
+    }
 
+    /** @brief @p text as a @p Str, which may have a fixed size. */
+    template <serde::detail::string_sink_c Str> static Str string_from_(std::string_view text)
+    {
       Str value{};
       if constexpr(requires { value.append(std::string_view{}); })
       {
-        value.append(std::string_view{s.text});
+        value.append(text);
       }
       else if constexpr(serde::detail::growable_string_sink_c<Str>)
       {
-        for(const char c : s.text)
+        for(const char c : text)
         {
           value.push_back(c);
         }
@@ -1828,7 +1842,7 @@ REFLEX_EXPORT namespace reflex::serde::yaml
       else
       {
         auto it = std::begin(value);
-        for(const char c : s.text)
+        for(const char c : text)
         {
           if(it == std::end(value))
           {
@@ -2314,6 +2328,19 @@ REFLEX_EXPORT namespace reflex::serde::yaml
       return yaml::string{s.text};
     }
 
+    /** @brief Whether the plain scalar that starts here is the next @p length characters. */
+    bool ends_value_(std::size_t length)
+    {
+      std::size_t end = length;
+      while(peek_at(end) == ' ' or peek_at(end) == '\t')
+      {
+        ++end;
+      }
+      const char c = peek_at(end);
+      return c == '\0' or is_break(c) or (c == '#' and end > length)
+          or (ctx_ == detail::scan_context::flow and detail::is_flow_indicator(c));
+    }
+
     /** @brief Whether nothing but a comment is left on the line, where a value may start. */
     bool at_no_value_()
     {
@@ -2791,7 +2818,8 @@ REFLEX_EXPORT namespace reflex::serde::yaml
 
     // True when the value about to be read is a null: an empty value, '~', or
     // one of the "null" spellings. Decided without consuming, so an optional
-    // can fall through to its element type.
+    // can fall through to its element type. In a block, the plain scalar may
+    // still go on with a deeper line, which only read_scalar() finds out.
     bool at_null()
     {
       if(at_no_value_())
@@ -2799,9 +2827,13 @@ REFLEX_EXPORT namespace reflex::serde::yaml
         return true;
       }
       const char c = peek_at(0);
+      if(ctx_ == detail::scan_context::flow and (c == ',' or c == ']' or c == '}'))
+      {
+        return true;
+      }
       if(c == '~')
       {
-        return terminates_token_(peek_at(1));
+        return ends_value_(1);
       }
       if(c != 'n' and c != 'N')
       {
@@ -2814,7 +2846,7 @@ REFLEX_EXPORT namespace reflex::serde::yaml
           (c == 'n' and c1 == 'u' and c2 == 'l' and c3 == 'l')     // null
           or (c == 'N' and c1 == 'u' and c2 == 'l' and c3 == 'l')  // Null
           or (c == 'N' and c1 == 'U' and c2 == 'L' and c3 == 'L'); // NULL
-      return spelled and terminates_token_(peek_at(4));
+      return spelled and ends_value_(4);
     }
 
   private:

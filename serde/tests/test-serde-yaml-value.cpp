@@ -177,3 +177,192 @@ TEST_CASE("yaml value: a text that starts like a number")
   CHECK(yv_load<yaml::value>("0o17\n") == yaml::value{15.0});
   CHECK(yv_load<yaml::value>("0x4-rev\n") == yaml::value{std::string{"0x4-rev"}});
 }
+
+TEST_CASE("yaml value: an optional text that starts like a null")
+{
+  using optional = std::optional<std::string>;
+  using texts    = std::map<std::string, optional>;
+  for(const std::string text :
+      {"null and void", "Null x", "NULL x", "~ x", "~ ~", "null null", "null  x", "null }",
+       "null, x", "null #x", "null\tx", "null", "~", "nullable", "~x", "nUll x", "null:x",
+       "null: x", ""})
+  {
+    CAPTURE(text);
+    CHECK(yv_load<optional>(yv_dump(optional{text})) == optional{text});
+    const texts map{
+        {"k", text        },
+        {"l", std::nullopt},
+        {"m", text        }
+    };
+    CHECK(yv_load<texts>(yv_dump(map)) == map);
+    const std::vector<optional> list{text, std::nullopt, text};
+    CHECK(yv_load<std::vector<optional>>(yv_dump(list)) == list);
+  }
+  CHECK_EQ(yv_dump(optional{"null and void"}), "null and void");
+
+  CHECK(
+      yv_load<texts>("{a: null x, b: ~ x, c: null, d: ~ , e: null # x\n, f: ~}\n")
+      == texts{
+          {"a", "null x"    },
+          {"b", "~ x"       },
+          {"c", std::nullopt},
+          {"d", std::nullopt},
+          {"e", std::nullopt},
+          {"f", std::nullopt}
+  });
+  CHECK(
+      yv_load<texts>("a: null\tx\nb: null \t\nc: Null # x\nd: ~\t# x\ne: null#x\nf: ~")
+      == texts{
+          {"a", "null\tx"   },
+          {"b", std::nullopt},
+          {"c", std::nullopt},
+          {"d", std::nullopt},
+          {"e", "null#x"    },
+          {"f", std::nullopt}
+  });
+}
+
+template <typename T> static void yv_refuses_null(std::string const& text)
+{
+  CAPTURE(text);
+  std::istringstream stream{text};
+  CHECK_THROWS_AS((void)yaml::deserializer{stream}.template load<T>(), std::runtime_error);
+  CHECK_THROWS_AS(
+      (void)yaml::deserializer{std::string_view{text}}.template load<T>(), std::runtime_error);
+}
+
+TEST_CASE("yaml value: an optional is absent only for a null, however it is written")
+{
+  using texts   = std::map<std::string, std::optional<std::string>>;
+  using numbers = std::map<std::string, std::optional<int>>;
+  using lists   = std::map<std::string, std::optional<std::vector<int>>>;
+  using maps    = std::map<std::string, std::optional<yv_ints>>;
+  for(const std::string word : {"~", "null", "Null", "NULL"})
+  {
+    for(const std::string& after :
+        {"k: " + word, "k: " + word + "\n", "k: " + word + "\r\n", "k: " + word + " \t \n",
+         "k: " + word + " # c\n", "k: " + word + "\t#\n", "k: " + word + "\n  # c\n",
+         "{k: " + word + "}", "{k: " + word + " }", "{k: " + word + "\n}",
+         "{k: " + word + " # c\n}", "k:\n  " + word + "\n", "k: # c\n  " + word + " # d\n"})
+    {
+      CAPTURE(after);
+      CHECK(
+          yv_load<texts>(after)
+          == texts{
+              {"k", std::nullopt}
+      });
+      CHECK(
+          yv_load<numbers>(after)
+          == numbers{
+              {"k", std::nullopt}
+      });
+      CHECK(
+          yv_load<lists>(after)
+          == lists{
+              {"k", std::nullopt}
+      });
+      CHECK(
+          yv_load<maps>(after)
+          == maps{
+              {"k", std::nullopt}
+      });
+    }
+    CHECK(
+        yv_load<numbers>("{k: " + word + " , j: 1}")
+        == numbers{
+            {"k", std::nullopt},
+            {"j", 1           }
+    });
+    CHECK(
+        yv_load<std::vector<std::optional<std::string>>>("- " + word + "\n- " + word + " x\n")
+        == std::vector<std::optional<std::string>>{std::nullopt, word + " x"});
+    for(auto const& [document, text] : std::vector<std::pair<std::string, std::string>>{
+            {"k: " + word + " x\n",        word + " x" },
+            {"k: " + word + " }\n",        word + " }" },
+            {"k: " + word + "\tx\n",       word + "\tx"},
+            {"k: " + word + "#x\n",        word + "#x" },
+            {"k: " + word + ", x\n",       word + ", x"},
+            {"k: " + word + ":x\n",        word + ":x" },
+            {"{k: " + word + " x}\n",      word + " x" },
+            {"k:\n  " + word + " x\n",     word + " x" },
+            {"k: " + word + "\n  x\n",     word + " x" },
+            {"k: " + word + "\n\n  x\n",   word + "\nx"},
+            {"k: " + word + "\n  x # c\n", word + " x" }
+    })
+    {
+      CAPTURE(document);
+      CHECK(
+          yv_load<texts>(document)
+          == texts{
+              {"k", text}
+      });
+      yv_refuses_null<numbers>(document);
+      yv_refuses_null<lists>(document);
+    }
+    CHECK(
+        yv_load<texts>("k: '" + word + "'\nl: \"" + word + "\"\n")
+        == texts{
+            {"k", word},
+            {"l", word}
+    });
+    CHECK(
+        yv_load<maps>("k:\n  " + word + ": 1\n")
+        == maps{
+            {"k", yv_ints{{word, 1}}}
+    });
+    CHECK(
+        yv_load<maps>("k:\n  " + word + " : 1\n")
+        == maps{
+            {"k", yv_ints{{word, 1}}}
+    });
+    CHECK(
+        yv_load<maps>("k:\n  " + word + "#x: 1\n")
+        == maps{
+            {"k", yv_ints{{word + "#x", 1}}}
+    });
+  }
+  for(const std::string text : {"{k: }", "{k:}", "{k: # c\n}"})
+  {
+    CAPTURE(text);
+    CHECK(
+        yv_load<texts>(text)
+        == texts{
+            {"k", std::nullopt}
+    });
+    CHECK(
+        yv_load<numbers>(text)
+        == numbers{
+            {"k", std::nullopt}
+    });
+    CHECK(
+        yv_load<lists>(text)
+        == lists{
+            {"k", std::nullopt}
+    });
+  }
+  CHECK(
+      yv_load<texts>("{k: , j: ''}")
+      == texts{
+          {"k", std::nullopt},
+          {"j", ""          }
+  });
+
+  using sized           = std::map<std::string, std::optional<heapless::string<8>>>;
+  using array           = std::map<std::string, std::optional<std::array<char, 8>>>;
+  const std::string two = "k: null x\nl: ~\n  x\nm: null\n";
+  CHECK(
+      yv_load<sized>(two)
+      == sized{
+          {"k", heapless::string<8>{"null x"}},
+          {"l", heapless::string<8>{"~ x"}   },
+          {"m", std::nullopt                 }
+  });
+  CHECK(
+      yv_load<array>(two)
+      == array{
+          {"k", std::array<char, 8>{"null x"}},
+          {"l", std::array<char, 8>{"~ x"}},
+          {"m", std::nullopt}
+  });
+  CHECK_THROWS((void)yv_load<sized>("k: null\n  and much longer\n"));
+}
