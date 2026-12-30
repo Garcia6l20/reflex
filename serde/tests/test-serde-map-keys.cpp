@@ -96,23 +96,198 @@ template <> struct std::formatter<mk_shifted, char> : std::formatter<std::string
   }
 };
 
-struct mk_name
+class mk_name
 {
-  std::string text;
+  std::string text_;
 
+public:
   mk_name() = default;
-  explicit mk_name(std::string_view from) : text{from}
+  explicit mk_name(std::string_view from) : text_{from}
   {}
 
+  std::string const& text() const
+  {
+    return text_;
+  }
   auto operator<=>(mk_name const&) const = default;
 };
 
-template <typename OutputIt, json::options Opts>
-OutputIt
-    tag_invoke(tag_t<serde::serialize>, json::serializer<OutputIt, Opts>& ser, mk_name const& value)
+template <> struct reflex::serde::map_key<mk_name>
 {
-  return serde::serialize(ser, value.text);
+  static std::string_view to_text(mk_name const& key)
+  {
+    return key.text();
+  }
+  static mk_name from_text(std::string_view text)
+  {
+    return mk_name{text};
+  }
+};
+
+struct mk_tile
+{
+  int x = 0;
+  int y = 0;
+
+  auto operator<=>(mk_tile const&) const = default;
+};
+
+template <> struct reflex::serde::map_key<mk_tile>
+{
+  static std::string to_text(mk_tile const& key)
+  {
+    return std::format("{}.{}", key.x, key.y);
+  }
+  static mk_tile from_text(std::string_view text)
+  {
+    mk_tile    key;
+    const auto last  = text.data() + text.size();
+    const auto first = std::from_chars(text.data(), last, key.x);
+    if(first.ec != std::errc{} or first.ptr == last or *first.ptr != '.')
+    {
+      throw std::invalid_argument("a tile is x.y");
+    }
+    std::from_chars(first.ptr + 1, last, key.y);
+    return key;
+  }
+};
+
+enum class mk_hooked
+{
+  low,
+  high,
+};
+
+template <typename Ser> auto tag_invoke(tag_t<serde::serialize>, Ser& ser, mk_hooked const& value)
+{
+  return serde::serialize(ser, std::to_underlying(value));
 }
+
+template <> struct reflex::serde::map_key<mk_hooked>
+{
+  static std::string to_text(mk_hooked key)
+  {
+    return key == mk_hooked::low ? "high" : "low";
+  }
+  static std::optional<mk_hooked> from_text(std::string_view text)
+  {
+    if(text == "high")
+    {
+      return mk_hooked::low;
+    }
+    if(text == "low")
+    {
+      return mk_hooked::high;
+    }
+    return std::nullopt;
+  }
+};
+
+struct mk_folded
+{
+  std::string text;
+
+  operator std::string_view() const
+  {
+    return "not the key";
+  }
+  auto operator<=>(mk_folded const&) const = default;
+};
+
+template <> struct reflex::serde::map_key<mk_folded>
+{
+  static std::string to_text(mk_folded const& key)
+  {
+    return key.text;
+  }
+  static mk_folded from_text(std::string_view text)
+  {
+    mk_folded key;
+    for(char c : text)
+    {
+      key.text += c >= 'A' and c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c;
+    }
+    return key;
+  }
+};
+
+struct mk_label
+{
+  std::string text;
+
+  mk_label() = default;
+  explicit mk_label(std::string_view from) : text{from}
+  {}
+
+  operator std::string_view() const
+  {
+    return text;
+  }
+  auto operator<=>(mk_label const&) const = default;
+};
+
+class mk_short
+{
+  std::string long_;
+
+public:
+  mk_short() = default;
+  explicit mk_short(std::string_view from) : long_{from}
+  {}
+
+  std::string const& full() const
+  {
+    return long_;
+  }
+  operator std::string_view() const
+  {
+    return std::string_view{long_}.substr(long_.find(':') + 1);
+  }
+  auto operator<=>(mk_short const&) const = default;
+};
+
+template <mk_text_serializer_c Ser>
+auto tag_invoke(tag_t<serde::serialize>, Ser& ser, mk_short const& value)
+{
+  return serde::serialize(ser, value.full());
+}
+
+class mk_base
+{
+  std::string text_;
+
+public:
+  mk_base() = default;
+  explicit mk_base(std::string_view from) : text_{from}
+  {}
+
+  operator std::string_view() const
+  {
+    return text_;
+  }
+  auto operator<=>(mk_base const&) const = default;
+};
+
+struct mk_derived : mk_base
+{
+  using mk_base::mk_base;
+};
+
+template <mk_text_serializer_c Ser>
+auto tag_invoke(tag_t<serde::serialize>, Ser& ser, mk_base const&)
+{
+  return serde::serialize(ser, 1);
+}
+
+struct mk_from_text_only
+{
+  std::string text;
+
+  explicit mk_from_text_only(std::string_view from) : text{from}
+  {}
+
+  auto operator<=>(mk_from_text_only const&) const = default;
+};
 
 struct[[= derive(Format)]] mk_written_only
 {
@@ -589,14 +764,180 @@ TEST_CASE("map keys: text that can only be written")
   static_assert(unreadable_map_c<std::map<std::array<char, 2>, int>>);
 }
 
-TEST_CASE("map keys: a type made from a std::string_view")
+TEST_CASE("map keys: a type with a serde::map_key")
 {
-  const std::map<mk_name, int> map{
-      {mk_name{"a"}, 1},
-      {mk_name{"b"}, 2}
+  SUBCASE("a class")
+  {
+    const std::map<mk_name, int> map{
+        {mk_name{""},      1},
+        {mk_name{"1"},     2},
+        {mk_name{"a: b"},  3},
+        {mk_name{"true"},  4},
+        {mk_name{"x\"\n"}, 5}
+    };
+    CHECK_EQ(mk_json(map), R"({"":1,"1":2,"a: b":3,"true":4,"x\"\n":5})");
+    CHECK_EQ(mk_yaml(map), "'': 1\n'1': 2\n'a: b': 3\n'true': 4\n\"x\\\"\\n\": 5");
+    mk_round_trip(map);
+  }
+  SUBCASE("an aggregate, in tables too")
+  {
+    const std::map<mk_tile, int> map{
+        {{1, 2},  1},
+        {{-3, 0}, 2}
+    };
+    CHECK_EQ(mk_json(map), R"({"-3.0":2,"1.2":1})");
+    CHECK_EQ(mk_yaml(map), "'-3.0': 2\n'1.2': 1");
+    CHECK_EQ(mk_toml(map), "\"-3.0\" = 2\n\"1.2\" = 1");
+    CHECK_EQ(
+        mk_bson(map), mk_bson(
+                          std::map<std::string, int>{
+                              {"-3.0", 2},
+                              {"1.2",  1}
+    }));
+    mk_round_trip(map);
+    mk_round_trip(
+        std::map<mk_tile, std::map<mk_tile, mk_cell>>{
+            {{1, 2}, {{{3, 4}, {1, "a"}}, {{5, 6}, {2, "b"}}}},
+            {{7, 8}, {}                                      }
+    });
+    mk_round_trip(
+        std::map<mk_tile, std::vector<mk_cell>>{
+            {{1, 2}, {{1, "a"}, {2, "b"}}}
+    });
+    CHECK_EQ(
+        mk_json(
+            std::pair{
+                mk_tile{1, 2},
+                3
+    }),
+        R"({"1.2":3})");
+    CHECK_EQ(
+        mk_yaml(
+            std::pair{
+                mk_tile{1, 2},
+                3
+    }),
+        "'1.2': 3");
+    CHECK_EQ(
+        mk_toml(
+            std::pair{
+                mk_tile{1, 2},
+                3
+    }),
+        "\"1.2\" = 3");
+  }
+  SUBCASE("an enum with a serialize overload")
+  {
+    const std::map<mk_hooked, mk_hooked> map{
+        {mk_hooked::low,  mk_hooked::low },
+        {mk_hooked::high, mk_hooked::high}
+    };
+    CHECK_EQ(mk_json(map), R"({"high":0,"low":1})");
+    mk_round_trip(
+        std::map<mk_hooked, int>{
+            {mk_hooked::low,  1},
+            {mk_hooked::high, 2}
+    });
+  }
+  SUBCASE("a type that converts to a std::string_view")
+  {
+    const std::map<mk_folded, int> map{
+        {{"a"}, 1}
+    };
+    CHECK_EQ(mk_json(map), R"({"a":1})");
+    mk_round_trip(map);
+  }
+}
+
+TEST_CASE("map keys: std::filesystem::path")
+{
+  using path = std::filesystem::path;
+  const std::map<path, int> map{
+      {path{},                                1},
+      {path{"a dir"} / "b.txt",               2},
+      {path{"a//b/"},                         4},
+      {path{u8"/\u00e9t\u00e9/\u65e5\u672c"}, 3}
+  };
+  CHECK_EQ(
+      mk_json(map), "{\"\":1,\"a//b/\":4,\"a dir/b.txt\":2,\"/\u00e9t\u00e9/\u65e5\u672c\":3}");
+  mk_round_trip(map);
+}
+
+TEST_CASE("map keys: text a serde::map_key does not take")
+{
+  SUBCASE("another spelling")
+  {
+    mk_rejects<mk_folded>("A", "Key 'A' of type mk_folded is written a");
+    mk_rejects<mk_tile>("01.2", "Key '01.2' of type mk_tile is written 1.2");
+    const std::map<mk_folded, int> map{
+        {{"a"}, 1}
+    };
+    int        seen = 0;
+    const auto note = [&](int const& v) { seen = v; };
+    serde::object_visit_flat("A", map, note);
+    CHECK_EQ(seen, 0);
+    serde::object_visit_flat("a", map, note);
+    CHECK_EQ(seen, 1);
+  }
+  SUBCASE("an empty optional")
+  {
+    mk_rejects<mk_hooked>("middle", "Key 'middle' is no mk_hooked");
+    const std::map<mk_hooked, int> map{
+        {mk_hooked::low, 1}
+    };
+    int        seen = 0;
+    const auto note = [&](int const& v) { seen = v; };
+    serde::object_visit_flat("middle", map, note);
+    CHECK_EQ(seen, 0);
+    serde::object_visit_flat("high", map, note);
+    CHECK_EQ(seen, 1);
+  }
+  SUBCASE("an exception")
+  {
+    using map_type = std::map<mk_tile, int>;
+    CHECK_THROWS_WITH_AS(
+        (void)mk_from_json<map_type>(R"({"x":1})"), "a tile is x.y", std::invalid_argument);
+    CHECK_THROWS_WITH_AS(
+        (void)mk_from_yaml<map_type>("x: 1\n"), doctest::Contains("a tile is x.y"),
+        std::invalid_argument);
+    CHECK_THROWS_WITH_AS(
+        (void)mk_from_toml<map_type>("x = 1\n"), doctest::Contains("a tile is x.y"),
+        std::exception);
+    CHECK_THROWS_WITH_AS(
+        (void)mk_from_bson<map_type>(mk_bson(
+            std::map<std::string, int>{
+                {"x", 1}
+    })),
+        "a tile is x.y", std::invalid_argument);
+  }
+  SUBCASE("the same key twice")
+  {
+    using map_type      = std::map<mk_name, int>;
+    const char* message = "Key 'a' is in the map twice";
+    CHECK_THROWS_WITH_AS(
+        (void)mk_from_json<map_type>(R"({"a":1,"a":2})"), message, std::runtime_error);
+    CHECK_THROWS_WITH_AS(
+        (void)mk_from_yaml<map_type>("a: 1\na: 2\n"), doctest::Contains(message),
+        std::runtime_error);
+    CHECK_THROWS_AS((void)mk_from_toml<map_type>("a = 1\na = 2\n"), std::runtime_error);
+    CHECK_THROWS_WITH_AS(
+        (void)mk_from_bson<map_type>(mk_bson(
+            std::multimap<std::string, int>{
+                {"a", 1},
+                {"a", 2}
+    })),
+        message, std::runtime_error);
+  }
+}
+
+TEST_CASE("map keys: a type that converts to a std::string_view is its text")
+{
+  const std::map<mk_label, int> map{
+      {mk_label{"a"}, 1},
+      {mk_label{"b"}, 2}
   };
   CHECK_EQ(mk_json(map), R"({"a":1,"b":2})");
-  CHECK(mk_from_json<std::map<mk_name, int>>(mk_json(map)) == map);
+  mk_round_trip(map);
 }
 
 TEST_CASE("map keys: an enum with a serialize overload is refused")
@@ -615,18 +956,51 @@ TEST_CASE("map keys: an enum with a serialize overload is refused")
   static_assert(not overridden_key_c<mk_annotated, yaml_ser>);
   static_assert(not overridden_key_c<mk_annotated, toml_ser>);
   static_assert(not overridden_key_c<mk_flags, json_ser>);
+  static_assert(not overridden_key_c<mk_hooked, json_ser>);
+}
+
+TEST_CASE("map keys: a string class with a serialize overload is refused where it was asked")
+{
+  using serde::detail::overridden_text_c;
+  using json_ser = json::serializer<std::back_insert_iterator<std::string>>;
+  using yaml_ser = yaml::serializer<std::back_insert_iterator<std::string>>;
+  using toml_ser = toml::serializer<std::back_insert_iterator<std::string>>;
+  static_assert(overridden_text_c<mk_short, json_ser> and overridden_text_c<mk_short, yaml_ser>);
+  static_assert(not overridden_text_c<mk_short, toml_ser>);
+  static_assert(not overridden_text_c<mk_folded, json_ser>);
+  static_assert(overridden_text_c<mk_base, json_ser> and overridden_text_c<mk_base, yaml_ser>);
+  static_assert(not overridden_text_c<mk_derived, json_ser>);
+  static_assert(not overridden_text_c<mk_derived, yaml_ser>);
+  static_assert(not overridden_text_c<mk_label, json_ser>);
+  static_assert(not overridden_text_c<std::string, json_ser>);
+  static_assert(not overridden_text_c<std::string, yaml_ser>);
+  static_assert(not overridden_text_c<std::string_view, json_ser>);
+  static_assert(not overridden_text_c<std::pmr::string, json_ser>);
+  static_assert(not overridden_text_c<heapless::string<8>, json_ser>);
+
+  const std::map<mk_short, int> map{
+      {mk_short{"a"}, 1}
+  };
+  mk_round_trip(
+      std::map<mk_derived, int>{
+          {mk_derived{"a"}, 1}
+  });
+  CHECK(mk_from_toml<std::map<mk_short, int>>(mk_toml(map)) == map);
+  CHECK(mk_from_bson<std::map<mk_short, int>>(mk_bson(map)) == map);
 }
 
 TEST_CASE("map keys: refused types")
 {
   using serde::detail::readable_key_c;
-  using serde::detail::refused_key_c;
-  static_assert(refused_key_c<double> and not readable_key_c<double>);
-  static_assert(refused_key_c<std::byte> and not readable_key_c<std::byte>);
-  static_assert(refused_key_c<wchar_t> and not readable_key_c<wchar_t>);
-  static_assert(refused_key_c<std::optional<int>> and refused_key_c<std::vector<int>>);
-  static_assert(refused_key_c<mk_written_only> and not refused_key_c<mk_name>);
-  static_assert(refused_key_c<std::optional<std::string>>);
-  static_assert(not refused_key_c<int> and not refused_key_c<std::string>);
+  static_assert(not readable_key_c<double>);
+  static_assert(not readable_key_c<std::byte>);
+  static_assert(not readable_key_c<wchar_t>);
+  static_assert(not readable_key_c<std::optional<int>> and not readable_key_c<std::vector<int>>);
+  static_assert(not readable_key_c<mk_written_only> and not readable_key_c<mk_cell>);
+  static_assert(not readable_key_c<std::optional<std::string>>);
+  static_assert(not readable_key_c<mk_from_text_only>);
+  static_assert(readable_key_c<int> and readable_key_c<std::string>);
+  static_assert(readable_key_c<mk_name> and readable_key_c<mk_tile> and readable_key_c<mk_label>);
   static_assert(not serde::object_visitable_c<std::map<double, int>>);
+  static_assert(not serde::object_visitable_c<std::map<mk_from_text_only, int>>);
 }

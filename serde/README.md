@@ -508,7 +508,7 @@ json::deserializer{std::string_view{R"({"-5":2})"}}.load<std::map<int, int>>();
 
 | key type | text |
 |---|---|
-| a string type | itself |
+| a type that converts to a `std::string_view` | that text |
 | an integer | its decimal digits |
 | `bool` | `true`, `false` |
 | `char` | the character |
@@ -523,21 +523,59 @@ A key that is in the map twice throws too, `64` and `0x40` in YAML included.
 When the keys are strings the last one wins in JSON, YAML and BSON. An enum
 value without a name throws when written.
 
-Any other type a `std::string_view` can construct is a key as well. It is
-written the way its values are, which must be text. BSON needs the type to
-convert to a `std::string_view`. TOML needs that or a formatter, and refuses a
-type with `serde::is_single_value` on.
+Any other type becomes a key with a specialization of `serde::map_key`, which
+has both directions:
+
+```cpp
+struct tile
+{
+  int x = 0;
+  int y = 0;
+
+  auto operator<=>(tile const&) const = default;
+};
+
+template <> struct reflex::serde::map_key<tile>
+{
+  static std::string to_text(tile const& key)
+  {
+    return std::format("{}.{}", key.x, key.y);
+  }
+  static std::optional<tile> from_text(std::string_view text);
+};
+
+json::serializer{out}.dump(std::map<tile, int>{{{1, 2}, 3}}); // {"1.2":3}
+```
+
+- Declare it in the header of the type, right after it. A file that does not see
+  it writes other keys for an enum or a string class, and nothing reports that.
+- `to_text` returns a `std::string` or a `std::string_view`. `from_text` returns
+  the key, or a `std::optional` that is empty for text that names no key. The
+  reader then throws `Key 'x' is no tile`. A lookup from a jinja template gives
+  null, as for a key that is not in the map, and never adds one. An exception of
+  `from_text` passes through, and stops the rendering of such a template.
+- It is used in every format, before a `serialize` overload, a formatter or a
+  conversion to `std::string_view`. An enum may have one too.
+- The keys follow the rules above. Text that `from_text` takes and `to_text`
+  writes another way throws, so a type that ignores case reads `a` and refuses
+  `A`. A key that is in the map twice throws, also when the type is a string
+  class.
+
+`std::filesystem::path` has one. A path is UTF-8 text with `/` between its parts,
+also on Windows.
 
 A `char const*` and a `std::array<char, N>` are keys for writing only, as in
 `dump(std::pair{"a", 1})`. The array ends at its first null character. Reading
 such a map is a compile error, read the keys as `std::string`.
 
-Every other key type is a compile error, for writing and for reading: a floating
-point number, `std::byte`, a sequence, an optional, or a type with a formatter
-or a `serialize` overload that cannot be made from text. So is an enum with a
-`serialize` overload of its own for the serializer: a key is read back by the
-name of the enumerator, whatever the overload writes. Drop the overload for
-`derive(Format, Parse)`, or convert the keys to `std::string`.
+Every other key type is a compile error that names the type, for writing and for
+reading: a floating point number, `std::byte`, a sequence, an optional, or a
+class that a `std::string_view` can only construct. An enum with a `serialize`
+overload of its own is an error in JSON, YAML and TOML: a key is read back by
+the name of the enumerator, whatever the overload writes. So is a string class
+with one in JSON and YAML: a key is the text it converts to. Specialize
+`serde::map_key`, or convert the keys to `std::string`. For an enum,
+`derive(Format, Parse)` in place of the overload does it too.
 
 XML and CSV have no maps.
 
@@ -1568,6 +1606,8 @@ has neither in a single element.
   of its members.
 - `serde::object_visit` and a jinja template no longer see the members of such a
   type: `{{ p.x }}` is null.
+
+As a map key the type needs a `serde::map_key`, see [Map keys](#map-keys).
 
 The trait is off by default. It has no effect on a type that converts to a
 `std::string_view`, which is a string already, on a `std::optional`, and on a

@@ -91,6 +91,18 @@ struct sq_open
 template <typename Element>
 inline constexpr bool reflex::serde::is_single_value<sq_text<Element>> = true;
 
+template <typename Element> struct reflex::serde::map_key<sq_text<Element>>
+{
+  static std::string to_text(sq_text<Element> const& key)
+  {
+    return key.text();
+  }
+  static sq_text<Element> from_text(std::string_view text)
+  {
+    return sq_text<Element>{text};
+  }
+};
+
 template <> inline constexpr bool reflex::serde::is_single_value<sq_open> = true;
 
 template <typename Ser, typename Element>
@@ -659,6 +671,8 @@ TEST_CASE("single value: map keys")
   CHECK_EQ(sq_dump(sq_to_json, map), R"({"a b":1,"c":2})");
   CHECK(json::deserializer{sq_dump(sq_to_json, map)}.load<map_type>() == map);
   CHECK(yaml::deserializer{sq_dump(sq_to_yaml, map)}.load<map_type>() == map);
+  CHECK(toml::deserializer{sq_dump(sq_to_toml, map)}.load<map_type>() == map);
+  CHECK(sq_from_bson<map_type>(sq_bson(map)) == map);
 }
 
 TEST_CASE("single value: load_commented")

@@ -963,27 +963,15 @@ REFLEX_EXPORT namespace reflex::serde::json
       return Opts.indent;
     }
 
-    /** @brief Writes an object key as a JSON string. Text, and a type made from text, go through
-     * serialize.
-     */
+    /** @brief Writes an object key as a JSON string. */
     template <typename K> void write_key(K const& key)
     {
       static_assert(
-          not serde::detail::overridden_key_c<K, serializer>,
+          not serde::detail::overridden_key_c<K, serializer>
+              and not serde::detail::overridden_text_c<K, serializer>,
           serde::detail::overridden_key_error<K>());
-      static_assert(
-          not serde::detail::refused_key_c<K>
-              and (not serde::detail::members_c<K> or str_c<K>
-                   or reflex::tag_invocable_c<tag_t<serde::serialize>, serializer&, K const&>),
-          serde::detail::key_type_error<K>());
-      if constexpr(serde::detail::coded_key_c<K>)
-      {
-        detail::write_quoted(*this, serde::detail::key_text(key));
-      }
-      else
-      {
-        serialize(*this, key);
-      }
+      std::string scratch;
+      detail::write_quoted(*this, serde::detail::key_name(key, scratch));
     }
 
     /** @brief Writes a line break and the indent of the current depth. */
@@ -1334,7 +1322,8 @@ REFLEX_EXPORT namespace reflex::serde::json
     friend OutputIt tag_invoke(tag_t<serde::serialize>, serializer& ser, Map const& value)
     {
       static_assert(
-          not serde::detail::ext_json_type_v<std::remove_cvref_t<typename Map::key_type>>,
+          serde::detail::hooked_key_c<typename Map::key_type>
+              or not serde::detail::ext_json_type_v<std::remove_cvref_t<typename Map::key_type>>,
           std::string(display_string_of(dealias(^^typename Map::key_type)))
               + " cannot be a JSON object key: its Extended JSON form is a document, not a "
                 "string");
@@ -2475,7 +2464,7 @@ REFLEX_EXPORT namespace reflex::serde::json
   {
     static_assert(
         not serde::detail::overridden_keys<
-            Map, serializer<std::back_insert_iterator<std::string>>>(),
+            Map, serializer<std::back_insert_iterator<std::string>>, true>(),
         serde::detail::overridden_keys_error<Map>());
     if constexpr(Opts.comments and serde::detail::reflected_aggregate_c<Map>)
     {

@@ -169,29 +169,6 @@ REFLEX_EXPORT namespace reflex::serde::toml
     return out;
   }
 
-  template <typename K> std::string_view key_view(K const& key, std::string& scratch)
-  {
-    static_assert(
-        not serde::detail::refused_key_c<K>
-            and (str_c<K> or serde::detail::coded_key_c<K>
-                 or (std::formattable<K, char> and not serde::detail::opaque_c<K>)),
-        serde::detail::key_type_error<K>());
-    if constexpr(str_c<std::remove_cvref_t<K>>)
-    {
-      return string_view_of(key);
-    }
-    else if constexpr(serde::detail::coded_key_c<K>)
-    {
-      scratch = serde::detail::key_text(key);
-      return scratch;
-    }
-    else
-    {
-      scratch = std::format("{}", key);
-      return scratch;
-    }
-  }
-
   // What a table pass classifies a member by: an engaged optional of a table
   // still gets a [header], an empty one is dropped.
   template <typename T>
@@ -1053,7 +1030,8 @@ REFLEX_EXPORT namespace reflex::serde::toml
     friend OutputIt tag_invoke(tag_t<serde::serialize>, serializer& ser, Map const& value)
     {
       static_assert(
-          not serde::detail::ext_json_type_v<std::remove_cvref_t<typename Map::key_type>>,
+          serde::detail::hooked_key_c<typename Map::key_type>
+              or not serde::detail::ext_json_type_v<std::remove_cvref_t<typename Map::key_type>>,
           std::string(display_string_of(dealias(^^typename Map::key_type)))
               + " cannot be a TOML key: its Extended JSON form is a table, not a string");
       static_assert(
@@ -1077,7 +1055,7 @@ REFLEX_EXPORT namespace reflex::serde::toml
           {
             ser.write_raw(", ");
           }
-          detail::write_key(ser, detail::key_view(key, scratch));
+          detail::write_key(ser, serde::detail::key_name(key, scratch));
           ser.write_raw(" = ");
           ser.write_inline(val);
           first = false;
@@ -1100,13 +1078,13 @@ REFLEX_EXPORT namespace reflex::serde::toml
           {
             continue;
           }
-          ser.write_runtime_pair(detail::key_view(key, scratch), val);
+          ser.write_runtime_pair(serde::detail::key_name(key, scratch), val);
         }
         for(auto const& [key, val] : value)
         {
           if(detail::var_is_table(val))
           {
-            ser.write_table(detail::encoded_key(detail::key_view(key, scratch)), val);
+            ser.write_table(detail::encoded_key(serde::detail::key_name(key, scratch)), val);
           }
         }
         for(auto const& [key, val] : value)
@@ -1114,7 +1092,7 @@ REFLEX_EXPORT namespace reflex::serde::toml
           if(detail::var_is_table_array(val))
           {
             ser.write_table_array(
-                detail::encoded_key(detail::key_view(key, scratch)), val.as_array());
+                detail::encoded_key(serde::detail::key_name(key, scratch)), val.as_array());
           }
         }
         return ser.out();
@@ -1123,7 +1101,7 @@ REFLEX_EXPORT namespace reflex::serde::toml
       std::string scratch;
       for(auto const& [key, val] : value)
       {
-        const std::string_view text = detail::key_view(key, scratch);
+        const std::string_view text = serde::detail::key_name(key, scratch);
         if constexpr(detail::table_array_c<shape>)
         {
           ser.write_table_array(detail::encoded_key(text), val);
@@ -1148,7 +1126,7 @@ REFLEX_EXPORT namespace reflex::serde::toml
           not serde::detail::overridden_key_c<key_type, serializer>,
           serde::detail::overridden_key_error<key_type>());
       std::string            scratch;
-      const std::string_view key = detail::key_view(value.first, scratch);
+      const std::string_view key = serde::detail::key_name(value.first, scratch);
       if(ser.inline_mode())
       {
         ser.write_raw("{ ");
@@ -2727,7 +2705,7 @@ REFLEX_EXPORT namespace reflex::serde::toml
   {
     static_assert(
         not serde::detail::overridden_keys<
-            Map, serializer<std::back_insert_iterator<std::string>>>(),
+            Map, serializer<std::back_insert_iterator<std::string>>, false>(),
         serde::detail::overridden_keys_error<Map>());
     Map                                                    value{};
     const typename deserializer<InputIt, Opts>::lift_scope lifting{

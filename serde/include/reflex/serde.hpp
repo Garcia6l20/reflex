@@ -164,16 +164,30 @@ REFLEX_EXPORT namespace reflex::serde
   template <typename K, typename Ser>
   concept overridden_key_c =
       enum_key_c<K>
+      and not hooked_key_c<K>
       and (tag_invocable_c<tag_t<serialize>, Ser&, key_probe<K> const&>
            or (not derives_c<K, derive_t<Format>>
                and tag_invocable_c<tag_t<serialize>, Ser&, K const&>));
 
-  /** @brief Whether @p Map has keys that @p Ser would write through an overload of their own. */
-  template <typename Map, typename Ser> consteval bool overridden_keys()
+  /** @brief A string class with a serialize overload of its own for @p Ser, which may write another
+   * text than the one it converts to.
+   */
+  template <typename K, typename Ser>
+  concept overridden_text_c = std::is_class_v<K>
+                          and str_c<K>
+                          and not hooked_key_c<K>
+                          and not str_c<key_probe<K>>
+                          and tag_invocable_c<tag_t<serialize>, Ser&, key_probe<K> const&>;
+
+  /** @brief Whether @p Map has keys that @p Ser would write through an overload of their own, with
+   * @p Texts string classes too.
+   */
+  template <typename Map, typename Ser, bool Texts> consteval bool overridden_keys()
   {
     if constexpr(entries_c<Map> and not members_c<Map>)
     {
-      return overridden_key_c<typename Map::key_type, Ser>;
+      return overridden_key_c<typename Map::key_type, Ser>
+          or (Texts and overridden_text_c<typename Map::key_type, Ser>);
     }
     else
     {

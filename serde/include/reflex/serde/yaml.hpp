@@ -178,10 +178,7 @@ REFLEX_EXPORT namespace reflex::serde::yaml
     if constexpr(serde::detail::entries_c<Map> and not serde::detail::members_c<Map>)
     {
       using key_type = typename Map::key_type;
-      if constexpr(
-          serde::detail::integer_key_c<key_type>
-          and not std::same_as<key_type, bool>
-          and not std::same_as<key_type, char>)
+      if constexpr(serde::detail::decimal_key_c<key_type>)
       {
         std::optional<key_type> value;
         try
@@ -758,23 +755,17 @@ REFLEX_EXPORT namespace reflex::serde::yaml
     template <typename K> void write_key(K const& key)
     {
       static_assert(
-          not detail::block_node_c<K>,
-          std::string(display_string_of(dealias(^^K)))
-              + " cannot be a YAML mapping key: a composite key needs the explicit-key syntax"
-                " ('? '), which this backend does not support");
-      static_assert(
-          not serde::detail::overridden_key_c<K, serializer>,
+          not serde::detail::overridden_key_c<K, serializer>
+              and not serde::detail::overridden_text_c<K, serializer>,
           serde::detail::overridden_key_error<K>());
-      static_assert(
-          detail::block_node_c<K> or not serde::detail::refused_key_c<K>,
-          serde::detail::key_type_error<K>());
-      if constexpr(serde::detail::enum_key_c<K>)
+      if constexpr(serde::detail::integer_key_c<K> and not serde::detail::hooked_key_c<K>)
       {
-        serialize(*this, serde::detail::key_text(key));
+        serialize(*this, key);
       }
       else
       {
-        serialize(*this, key);
+        std::string scratch;
+        serialize(*this, serde::detail::key_name(key, scratch));
       }
     }
 
@@ -3089,7 +3080,7 @@ REFLEX_EXPORT namespace reflex::serde::yaml
   {
     static_assert(
         not serde::detail::overridden_keys<
-            Map, serializer<std::back_insert_iterator<std::string>>>(),
+            Map, serializer<std::back_insert_iterator<std::string>>, true>(),
         serde::detail::overridden_keys_error<Map>());
     const std::size_t base = de.next_content_line();
 

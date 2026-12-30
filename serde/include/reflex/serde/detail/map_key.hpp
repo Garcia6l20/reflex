@@ -8,7 +8,6 @@
 #include <reflex/concepts.hpp>
 #include <reflex/enum.hpp>
 #include <reflex/parse.hpp>
-#include <reflex/serde/single_value.hpp>
 #include <reflex/visit.hpp>
 
 #include <algorithm>
@@ -26,6 +25,9 @@
 #include <utility>
 #endif
 
+#include <reflex/serde/map_key.hpp>
+#include <reflex/serde/single_value.hpp>
+
 REFLEX_EXPORT namespace reflex::serde::detail
 {
   template <typename K>
@@ -38,13 +40,25 @@ REFLEX_EXPORT namespace reflex::serde::detail
   template <typename K>
   concept enum_key_c = enum_c<K> and not std::same_as<K, std::byte>;
 
+  /** @brief A map key with a serde::map_key of its own. */
+  template <typename K>
+  concept hooked_key_c = requires { sizeof(serde::map_key<K>); };
+
   /** @brief A map key that is no text itself and has one text form, see key_text. */
   template <typename K>
-  concept coded_key_c = integer_key_c<K> or enum_key_c<K>;
+  concept coded_key_c = hooked_key_c<K> or integer_key_c<K> or enum_key_c<K>;
+
+  /** @brief A map key written as a decimal number. */
+  template <typename K>
+  concept decimal_key_c = integer_key_c<K>
+                      and not hooked_key_c<K>
+                      and not std::same_as<K, bool>
+                      and not std::same_as<K, char>;
 
   /** @brief A map key a reader can make from the text of a document. */
   template <typename K>
-  concept readable_key_c = coded_key_c<K> or std::constructible_from<K, std::string_view>;
+  concept readable_key_c =
+      coded_key_c<K> or (str_c<K> and std::constructible_from<K, std::string_view>);
 
   /** @brief A map no reader can fill, for the type of its keys. */
   template <typename T>
@@ -53,47 +67,78 @@ REFLEX_EXPORT namespace reflex::serde::detail
                          and not str_c<T>
                          and not readable_key_c<typename T::key_type>;
 
-  /** @brief A key type no format writes: a reader could not make it from the text, and it is no text
-   * itself, or it is a composite.
-   */
-  template <typename K>
-  concept refused_key_c =
-      not(readable_key_c<K> or str_c<K>)
-      or (not str_c<K>
-          and (sequence_c<K> or entries_c<K> or entry_c<K> or optional_c<K> or visitable_c<K>));
-
   template <typename K> consteval std::string key_type_error()
   {
+    const std::string name{display_string_of(dealias(^^K))};
     if constexpr(str_c<K>)
     {
-      return std::string(display_string_of(dealias(^^K)))
+      return name
            + " is a map key for writing only, no reader can make one from text. Read the keys as"
              " std::string";
     }
-    return std::string(display_string_of(dealias(^^K)))
-         + " cannot be a map key: a key is text, an integer, a bool, a char, an enum or a type made"
-           " from a std::string_view. Convert the keys to std::string";
+    return name
+         + " cannot be a map key: a key is a string, an integer, a bool, a char, an enum or a type"
+           " with a serde::map_key. Specialize serde::map_key<"
+         + name
+         + ">, or convert the keys to std::string";
   }
 
   template <typename K> consteval std::string overridden_key_error()
   {
-    return std::string(display_string_of(dealias(^^K)))
+    const std::string name{display_string_of(dealias(^^K))};
+    if constexpr(not enum_key_c<K>)
+    {
+      return name
+           + " cannot be a map key: it has a serialize overload of its own, and a key is the text "
+             "it"
+             " converts to. Specialize serde::map_key<"
+           + name
+           + ">, or convert the keys to std::string";
+    }
+    return name
          + " cannot be a map key: it has a serialize overload of its own, and a key is read back by"
-           " the name of its enumerator. Drop the overload for derive(Format, Parse), or convert"
-           " the keys to std::string";
+           " the name of its enumerator. Specialize serde::map_key<"
+         + name
+         + ">, drop the overload for derive(Format, Parse), or convert the keys to std::string";
+  }
+
+  /** @brief Whether the serde::map_key of @p K has both functions. */
+  template <hooked_key_c K> consteval bool complete_hook()
+  {
+    return requires(K const& key, std::string_view text) {
+      std::string_view(serde::map_key<K>::to_text(key));
+      { serde::map_key<K>::from_text(text) } -> std::convertible_to<std::optional<K>>;
+    };
+  }
+
+  template <typename K> consteval std::string hook_error()
+  {
+    const std::string name{display_string_of(dealias(^^K))};
+    return "serde::map_key<"
+         + name
+         + "> needs a static to_text("
+         + name
+         + " const&) that returns text, and a static from_text(std::string_view) that returns a "
+         + name
+         + " or a std::optional of it";
   }
 
   template <typename K>
   inline constexpr std::string_view key_type_name =
       std::define_static_string(display_string_of(dealias(^^K)));
 
-  /** @brief The text of @p key: digits, `true` or `false`, the character itself, or what
-   * `std::format` or else the enumerator's name gives.
+  /** @brief The text of @p key: what its serde::map_key gives, digits, `true` or `false`, the
+   * character itself, or what `std::format` or else the enumerator's name gives.
    * @throws std::runtime_error when an enum value has no name
    */
-  template <coded_key_c K> std::string key_text(K key)
+  template <coded_key_c K> std::string key_text(K const& key)
   {
-    if constexpr(std::same_as<K, bool>)
+    if constexpr(hooked_key_c<K>)
+    {
+      static_assert(complete_hook<K>(), hook_error<K>());
+      return std::string(std::string_view(serde::map_key<K>::to_text(key)));
+    }
+    else if constexpr(std::same_as<K, bool>)
     {
       return key ? "true" : "false";
     }
@@ -137,7 +182,12 @@ REFLEX_EXPORT namespace reflex::serde::detail
   template <coded_key_c K> std::optional<K> loose_key(std::string_view text)
   {
     std::optional<K> key;
-    if constexpr(std::same_as<K, bool>)
+    if constexpr(hooked_key_c<K>)
+    {
+      static_assert(complete_hook<K>(), hook_error<K>());
+      key = serde::map_key<K>::from_text(text);
+    }
+    else if constexpr(std::same_as<K, bool>)
     {
       if(text == "true" or text == "false")
       {
@@ -210,10 +260,10 @@ REFLEX_EXPORT namespace reflex::serde::detail
    */
   template <coded_key_c K> K parse_key(std::string_view text)
   {
-    const auto key = loose_key<K>(text);
+    auto key = loose_key<K>(text);
     if(not key)
     {
-      if constexpr(integer_key_c<K> and not std::same_as<K, bool> and not std::same_as<K, char>)
+      if constexpr(decimal_key_c<K>)
       {
         const auto digits = text.substr(text.starts_with('-') ? 1 : 0);
         if(not digits.empty() and digits.find_first_not_of("0123456789") == std::string_view::npos)
@@ -228,7 +278,7 @@ REFLEX_EXPORT namespace reflex::serde::detail
       throw std::runtime_error(
           std::format("Key '{}' of type {} is written {}", text, key_type_name<K>, written));
     }
-    return *key;
+    return *std::move(key);
   }
 
   [[noreturn]] inline void throw_duplicate_key(std::string_view text)
@@ -236,9 +286,10 @@ REFLEX_EXPORT namespace reflex::serde::detail
     throw std::runtime_error(std::format("Key '{}' is in the map twice", text));
   }
 
-  /** @brief The key of a BSON element @p key is written as, in @p scratch when it is no text. */
+  /** @brief The text a document has for @p key, in @p scratch when it is no text itself. */
   template <typename K> std::string_view key_name(K const& key, std::string& scratch)
   {
+    static_assert(readable_key_c<K> or str_c<K>, key_type_error<K>());
     if constexpr(coded_key_c<K>)
     {
       scratch = key_text(key);
@@ -250,7 +301,6 @@ REFLEX_EXPORT namespace reflex::serde::detail
     }
     else
     {
-      static_assert(std::constructible_from<std::string_view, K const&>, key_type_error<K>());
       return std::string_view(key);
     }
   }
