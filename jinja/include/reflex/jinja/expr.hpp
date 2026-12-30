@@ -625,7 +625,7 @@ REFLEX_EXPORT namespace reflex::jinja::expr
       bool       found  = false;
       value_type result = {};
 
-      serde::object_visit_flat(key, base, [&]<typename M>(M&& member) {
+      serde::detail::object_lookup_flat(key, base, [&]<typename M>(M&& member) {
         found = true;
         if constexpr(requires { result = value_type{std::forward<M>(member)}; })
         {
@@ -868,6 +868,16 @@ struct object_visitor<std::optional<T>>
     if(agg.has_value())
     {
       object_visitor<Inner>{}(std::forward<Fn>(fn), key, std::forward<Agg>(agg).value());
+    }
+  }
+
+  /** @brief Looks @p key up in the payload, and adds nothing to it. */
+  template <typename Fn, typename Agg>
+  static inline constexpr void lookup(Fn&& fn, std::string_view key, Agg&& agg)
+  {
+    if(agg.has_value())
+    {
+      detail::object_lookup_flat(key, std::forward<Agg>(agg).value(), std::forward<Fn>(fn));
     }
   }
 };

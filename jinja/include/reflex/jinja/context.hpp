@@ -297,7 +297,7 @@ REFLEX_EXPORT namespace reflex::jinja::expr
         {
           result = v;
         }
-        else if constexpr(can_hold<U&>())
+        else if constexpr(can_hold<U&>() and requires { result = std::ref(v); })
         {
           result = std::ref(v);
         }
@@ -414,18 +414,16 @@ REFLEX_EXPORT namespace reflex::jinja::expr
 
       try
       {
-        // Scopes are read const: object_visit creates the key it misses on a mutable container,
-        // which would have this search insert the name into every scope it passes.
         for(auto const& locals : self.local_vars | std::views::reverse)
         {
           if(not declares(locals))
           {
             continue;
           }
-          serde::object_visit(dotted_keys, locals, resolved);
+          serde::detail::object_lookup(dotted_keys, locals, resolved);
           return;
         }
-        serde::object_visit(dotted_keys, std::as_const(self.global_vars), resolved);
+        serde::detail::object_lookup(dotted_keys, std::as_const(self.global_vars), resolved);
       }
       catch(runtime_error const&)
       {

@@ -252,6 +252,16 @@ REFLEX_EXPORT namespace reflex::serde
         }
       }
     }
+
+    /** @brief Calls @p fn with the entry @p key names, and adds none when there is none. */
+    template <typename Fn, decays_to_c<T> Map>
+    static inline constexpr void lookup(Fn&& fn, std::string_view key, Map&& map)
+    {
+      if(auto it = map.find(typename T::key_type{key}); it != map.end())
+      {
+        std::forward<Fn>(fn)(it->second);
+      }
+    }
   };
 
   template <typename T>
@@ -346,6 +356,55 @@ REFLEX_EXPORT namespace reflex::serde
       return matched;
     }
   }
+
+  namespace detail
+  {
+  /**
+   * @brief Visit the one member named by the whole @p key, as `object_visit_flat` does, and add no
+   * entry to a map that has none of that name.
+   *
+   * For a caller that only reads, where `object_visit_flat` serves a reader that fills the object.
+   * @p fn is left uncalled on such a miss. An aggregate still throws for a name it does not have.
+   */
+  template <object_visitable_c T, typename Fn>
+  constexpr void object_lookup_flat(std::string_view key, T && value, Fn && fn)
+  {
+    using visitor = object_visitor<std::decay_t<T>>;
+    if constexpr(requires {
+                   visitor::lookup(std::forward<Fn>(fn), key, std::forward<T>(value));
+                 })
+    {
+      visitor::lookup(std::forward<Fn>(fn), key, std::forward<T>(value));
+    }
+    else
+    {
+      visitor{}(std::forward<Fn>(fn), key, std::forward<T>(value));
+    }
+  }
+
+  /**
+   * @brief `object_lookup_flat` along a dotted path. @p fn is left uncalled when a segment names
+   * nothing, or a value with no members.
+   */
+  template <object_visitable_c T, typename Fn>
+  constexpr void object_lookup(std::string_view key, T && value, Fn && fn)
+  {
+    const auto dot = key.find('.');
+    if(dot == std::string_view::npos)
+    {
+      object_lookup_flat(key, std::forward<T>(value), std::forward<Fn>(fn));
+      return;
+    }
+    object_lookup_flat(
+        key.substr(0, dot), std::forward<T>(value),
+        [&]<typename N>([[maybe_unused]] N&& nested) -> void {
+          if constexpr(object_visitable_c<std::decay_t<N>>)
+          {
+            object_lookup(key.substr(dot + 1), std::forward<N>(nested), std::forward<Fn>(fn));
+          }
+        });
+  }
+  } // namespace detail
 
   // Longest dotted path object_visit will split. Keys reach this function
   // straight from a document, so the segment count is input-controlled and the

@@ -676,6 +676,144 @@ TEST_CASE("reflex::jinja: top-level bound containers")
   }
 }
 
+struct lookup_leaf
+{
+  int v = 7;
+};
+
+struct lookup_maps
+{
+  std::map<std::string, int>                        ints{{"a", 1}};
+  std::unordered_map<std::string, std::string>      texts{{"a", "t"}};
+  std::map<std::string, std::map<std::string, int>> nested{{"o", {{"i", 3}}}};
+  std::optional<std::map<std::string, int>>         maybe{{{"a", 1}}};
+
+  bool operator==(lookup_maps const&) const = default;
+};
+
+struct lookup_dynamic
+{
+  std::map<std::string, lookup_leaf>      leaves{{"a", {}}};
+  std::map<std::string, std::vector<int>> lists{{"a", {1, 2}}};
+  json::value                             tree{json::object{{"a", json::object{{"b", 1.0}}}}};
+};
+
+TEST_CASE_TEMPLATE(
+    "reflex::jinja: a missing key is null and stays missing", T, lookup_maps, lookup_maps const)
+{
+  T          maps{};
+  auto       ctx     = expr::context{"c"_na = maps};
+  const auto renders = [&ctx](std::string_view text) { return render(jinja::parse(text), ctx); };
+
+  CHECK(renders("{{ c.ints.a }}{{ c.texts.a }}{{ c.nested.o.i }}{{ c.maybe.a }}") == "1t31");
+
+  CHECK(renders("{{ c.ints.no }}") == "null");
+  CHECK(renders("{{ c.texts.no }}") == "null");
+  CHECK(renders("{{ c.nested.no }}") == "null");
+  CHECK(renders("{{ c.nested.o.no }}") == "null");
+  CHECK(renders("{{ c.nested.no.i }}") == "null");
+  CHECK(renders("{{ c.maybe.no }}") == "null");
+  CHECK(renders("{{ c.ints.no.deeper }}") == "null");
+
+  CHECK(renders("{{ c.ints.no | default('d') }}") == "d");
+  CHECK(renders("{% if c.ints.no == null %}y{% else %}n{% endif %}") == "y");
+  CHECK(renders("{% if c.ints.no %}y{% else %}n{% endif %}") == "n");
+  CHECK(renders("{% set q = c.ints.no %}{{ q }}") == "null");
+
+  bool called = false;
+  ctx.visit("c.nested.no.i", [&called](auto&&) { called = true; });
+  CHECK(not called);
+
+  jinja::environment env{
+      jinja::map_loader({
+                         {"row", "{{ c.ints.no }}"},
+                         {"page", "{% include 'row' %}"},
+                         }
+      )
+  };
+  CHECK(env.render("page", ctx) == "null");
+
+  CHECK(maps == lookup_maps{});
+}
+
+TEST_CASE("reflex::jinja: a missing key of a map of aggregates, of lists or of a poly::var")
+{
+  lookup_dynamic maps;
+  auto           ctx     = expr::context{"c"_na = maps};
+  const auto     renders = [&ctx](std::string_view text) { return render(jinja::parse(text), ctx); };
+
+  CHECK(renders("{{ c.leaves.a.v }}{{ c.tree.a.b }}") == "71");
+
+  CHECK(renders("{{ c.leaves.no.v }}") == "null");
+  CHECK(renders("{{ c.lists.no }}") == "null");
+  CHECK(renders("{{ c.tree.no }}") == "null");
+  CHECK(renders("{{ c.tree.a.no }}") == "null");
+  CHECK(renders("{{ c.tree.no.b }}") == "null");
+  CHECK_THROWS_AS(renders("{{ c.leaves.a.no }}"), reflex::runtime_error);
+  CHECK_THROWS_WITH(
+      renders("{% for x in c.lists.no %}x{% endfor %}"), doctest::Contains("not iterable"));
+  CHECK_THROWS_WITH(
+      renders("{% for x in nosuch %}x{% endfor %}"), doctest::Contains("not iterable"));
+
+  CHECK(maps.leaves.size() == 1);
+  CHECK(maps.lists.size() == 1);
+  CHECK(maps.tree == lookup_dynamic{}.tree);
+}
+
+TEST_CASE("reflex::jinja: operators and filters on a missing key")
+{
+  std::map<std::string, int> ports{{"http", 80}};
+  auto                       ctx     = expr::context{"ports"_na = ports};
+  const auto                 renders = [&ctx](std::string_view text) {
+    return render(jinja::parse(text), ctx);
+  };
+
+  CHECK_THROWS_WITH(renders("{{ ports.https + 1 }}"), doctest::Contains("Expected numeric value"));
+  CHECK_THROWS_WITH(
+      renders("{% if ports.https > 1024 %}y{% endif %}"), doctest::Contains("Cannot compare"));
+  CHECK_THROWS_WITH(renders("{{ ports.https | abs }}"), doctest::Contains("expects a number"));
+  CHECK_THROWS(renders("{{ (ports.https).name }}"));
+
+  CHECK(renders("{{ (ports.https | default(0)) + 1 }}") == "1");
+  CHECK(renders("{% if ports.https == 0 %}y{% else %}n{% endif %}") == "n");
+  CHECK(ports.size() == 1);
+}
+
+struct lookup_structs
+{
+  lookup_leaf                        leaf;
+  std::optional<lookup_leaf>         maybe{lookup_leaf{}};
+  std::map<std::string, lookup_leaf> leaves{{"a", {}}};
+};
+
+TEST_CASE_TEMPLATE(
+    "reflex::jinja: a struct in a bound object", T, lookup_structs, lookup_structs const)
+{
+  T          object{};
+  auto       ctx     = expr::context{"c"_na = object};
+  const auto renders = [&ctx](std::string_view text) { return render(jinja::parse(text), ctx); };
+
+  CHECK(renders("{{ c.leaf.v }}{{ c.maybe.v }}{{ c.leaves.a.v }}") == "777");
+  CHECK(renders("{{ c.leaves.no.v }}") == "null");
+  if constexpr(std::is_const_v<T>)
+  {
+    CHECK_THROWS_WITH(renders("{{ c.leaf }}"), doctest::Contains("is not readable"));
+    CHECK_THROWS_WITH(renders("{{ c.maybe }}"), doctest::Contains("is not readable"));
+    CHECK_THROWS_WITH(renders("{{ c.leaves.a }}"), doctest::Contains("is not readable"));
+  }
+}
+
+TEST_CASE("reflex::jinja: a missing key of a bound map, named after a parenthesis")
+{
+  std::map<std::string, int> ports{{"http", 80}};
+  auto                       ctx = expr::context{"ports"_na = ports};
+
+  CHECK(render(jinja::parse("{{ (ports).http }}"), ctx) == "80");
+  CHECK(render(jinja::parse("{{ (ports).https }}"), ctx) == "null");
+  CHECK(render(jinja::parse("{{ ports.https | default(443) }}"), ctx) == "443");
+  CHECK(ports.size() == 1);
+}
+
 template <typename ValueT> ValueT jinja_format(std::span<ValueT const> args)
 {
   if(args.size() > 2)

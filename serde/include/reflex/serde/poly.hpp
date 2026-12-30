@@ -43,6 +43,17 @@ template <typename... Ts> struct object_visitor<poly::obj<Ts...>>
       }
     }
   }
+
+  /** @brief Calls @p fn with the member @p key names, and adds none when there is none. */
+  template <typename Fn, decays_to_c<poly::obj<Ts...>> Obj>
+  static inline constexpr void lookup(Fn&& fn, std::string_view key, Obj&& obj)
+  {
+    auto it = std::ranges::find_if(obj, [key](auto const& elem) { return elem.first == key; });
+    if(it != obj.end())
+    {
+      reflex::visit(std::forward<Fn>(fn), it->second);
+    }
+  }
 };
 
 template <typename... Ts> struct object_visitor<poly::var<Ts...>>
@@ -62,6 +73,24 @@ template <typename... Ts> struct object_visitor<poly::var<Ts...>>
           else if constexpr(object_visitable_c<U>)
           {
             return object_visit_flat(key, std::forward<N>(nested), std::forward<Fn>(fn));
+          }
+          else
+          {
+            throw runtime_error("Cannot access key '{}' of non-object value", key);
+          }
+        },
+        var);
+  }
+
+  /** @brief Looks @p key up in what @p var holds, and adds nothing to it. */
+  template <typename Fn, decays_to_c<poly::var<Ts...>> Var>
+  static inline constexpr void lookup(Fn&& fn, std::string_view key, Var&& var)
+  {
+    visit(
+        [&]<typename N>(N&& nested) -> void {
+          if constexpr(object_visitable_c<std::decay_t<N>>)
+          {
+            detail::object_lookup_flat(key, std::forward<N>(nested), std::forward<Fn>(fn));
           }
           else
           {
