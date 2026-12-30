@@ -964,7 +964,7 @@ YAML:
 - A comment on the root's own line has no place in the tree.
 - A comment between flush sequence entries, at the key's column, becomes the
   next key's leading comment, or is dropped when a later entry of that
-  sequence has a comment of its own.
+  sequence has a comment of its own. One above the first entry is dropped.
 - A comment indented deeper than its neighbours after a scalar value is
   dropped.
 - The footer of an aggregate written as `{}` reads back as the next key's

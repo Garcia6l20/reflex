@@ -1869,7 +1869,7 @@ REFLEX_EXPORT namespace reflex::serde::yaml
             -> var_type
     {
       const std::size_t indent = de.next_content_line();
-      if(indent == deserializer::npos or not de.deeper_than_block(indent))
+      if(indent == deserializer::npos or not de.holds_value_(indent))
       {
         return var_type{}; // an absent value; the cursor stays parked
       }
@@ -2364,6 +2364,12 @@ REFLEX_EXPORT namespace reflex::serde::yaml
       {
         key_buf_ = read_double_quoted();
         return key_buf_;
+      }
+      if(ctx_ == detail::scan_context::block and at_sequence_entry())
+      {
+        throw std::runtime_error(
+            "YAML: expected a key and found '- ', a sequence entry. A sequence is the value of a"
+            " key, or a document of its own");
       }
 
       read_plain_line_(key_buf_);
@@ -2985,6 +2991,14 @@ REFLEX_EXPORT namespace reflex::serde::yaml
       return de.template read_mapping_commented_<Agg>(base, node);
     }
 
+    /** @brief Counts the comments captured so far as lines of the value that starts here, which are
+     * dropped with it and not left to the next key.
+     */
+    template <typename De> static void claim_comments(De& de)
+    {
+      ++de.comments_.scan;
+    }
+
     template <typename De> static void skip_unknown_value(De& de, std::size_t base)
     {
       de.skip_unknown_value_(base);
@@ -3030,6 +3044,13 @@ REFLEX_EXPORT namespace reflex::serde::yaml
         return Seq{}; // an absent value, and the cursor stays parked for the parent
       }
       throw std::runtime_error("YAML: expected '- ' at the start of a sequence");
+    }
+    if constexpr(Opts.comments)
+    {
+      if(not de.deeper_than_block(base))
+      {
+        detail::read_access::claim_comments(de);
+      }
     }
 
     Seq value{};
