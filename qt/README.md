@@ -12,11 +12,12 @@ Header-only. `#include <reflex/qt.hpp>` and link `Qt6Core`.
 - [Quick start](#quick-start)
 - [Coming from moc](#coming-from-moc), macro by macro
 - [Objects](#objects): signals, slots, [properties](#properties), [accessors](#accessors),
-  [computed properties](#computed-properties), timers
+  [computed properties](#computed-properties), [timers](#timers)
 - [Gadgets](#gadgets), [enums and flags](#enums-and-flags), [class
   templates](#class-templates), [private members](#private-members)
 - [QML](#qml)
-- [Utilities](#utilities), [building](#building), [shared libraries](#shared-libraries)
+- [Utilities](#utilities), [Qt types in `reflex.serde`](#qt-types-in-reflexserde),
+  [building](#building), [shared libraries](#shared-libraries)
 - [Differences from moc](#differences-from-moc), [not supported](#not-supported),
   [versions](#versions)
 
@@ -393,7 +394,8 @@ c.setProperty<"speed">(4);
 - The name has to be an identifier, and two properties of one class cannot share one. A C++
   keyword such as `union` is accepted, as in moc. One that QML reserves as well, such as
   `class`, can be read and assigned in a script, and `Car { class: 5 }` is a syntax error.
-- `.name` is the last field of `prop`, `prop{.write = false, .name = "speed"}`.
+- `.name` comes after the flags and before `.compare`, as in the table above:
+  `prop{.write = false, .name = "speed"}`.
 
 #### When `set` refuses
 
@@ -459,6 +461,25 @@ property of the class can send or take it is a compile error.
 A slot may write the property it observes. The slots connected after it then receive the
 newest value first, so a slot that can run during another write reads the member instead of
 its argument.
+
+A connection with `this` as the receiver lives until the end of `~QObject`, as with moc, and
+`destroyed` is emitted before that. A slot on `destroyed` that writes the sender then runs the
+lambda on an object whose class is gone. Hold the connection in a
+[`qt::connection_guard`](#connection_guard), which ends with the class:
+
+```cpp
+struct watcher : qt::object<watcher>
+{
+  explicit watcher(counter& source)
+      : news_{QObject::connect(&source, &counter::value, this, [this] { ++heard; })}
+  {}
+
+  int heard = 0;
+
+private:
+  qt::connection_guard news_;
+};
+```
 
 ### Binding properties
 
@@ -914,8 +935,7 @@ near.set(near.price, 5);      // nobody follows it any more
   to null before the object goes. When a compared property depends on it, `set(at, nullptr)` reads
   the old object first, so a slot on `destroyed` is too late.
 - The connections end with the `qt::follow`, so a slot on `destroyed` may change the other object.
-  A `connect` of your own with `this` as the receiver is cut only after `destroyed`, when the class
-  is gone.
+  A `connect` of your own [does not](#observing-a-property).
 - A member declared above the `qt::follow` that writes to the object from its own constructor or
   destructor must not write what such a property depends on: the `qt::follow` does not exist there.
 - The other property needs a notify signal. One of a moc class is reached by name, and a name it does
@@ -1075,6 +1095,9 @@ struct marker : qt::object<marker>
 - `announce<"x", "y">()` does the same.
 - The call is one change. Each property is announced in argument order, then what depends on any of
   them, once each. `announce(x); announce(y);` announces `distance` twice.
+- `change` keeps the same order, so what depends on the first property is announced after the last
+  one. In a slot on `phase` of the [`board`](#change-in-a-setter), `roads()` answers for the new map,
+  and what is bound to `roads` still shows the old one.
 - A property named twice, or named next to one it depends on, is announced once, at its first
   place in the list. `announce<"distance", "x">()` announces `distance` before `x`.
 - A listener named for several of them runs once for each, as it may take the value.
@@ -1087,6 +1110,61 @@ struct marker : qt::object<marker>
 `propertyChanged<"x">(value)` emits the generated signal and announces what depends on `x`, without
 the listener of `x`. A derived class may emit the signal of a property it inherits.
 `announce` needs no value.
+
+#### Next to a model
+
+A property that goes with the rows of an item model is told at another place for one row than for
+a reset:
+
+```cpp
+class roster : public qt::object<roster, QAbstractListModel>
+{
+public:
+  using object::object;
+
+  [[= qt::prop{.write = false}]] int count = 0;
+  [[= qt::prop{.write = false}]] int round = 1;
+
+  int rowCount(QModelIndex const& = {}) const override
+  {
+    return int(names_.size());
+  }
+  QVariant data(QModelIndex const& at, int role) const override
+  {
+    return role == Qt::DisplayRole ? names_.value(at.row()) : QVariant{};
+  }
+
+  void add(QString const& name)
+  {
+    beginInsertRows({}, rowCount(), rowCount());
+    names_.push_back(name);
+    count = rowCount();
+    endInsertRows();
+    announce(count);
+  }
+
+  void startOver()
+  {
+    beginResetModel();
+    names_.clear();
+    change(count, 0, round, 1);
+    endResetModel();
+  }
+
+private:
+  QStringList names_;
+};
+```
+
+- **One row**: assign before `endInsertRows` and call `announce` after it. `change` fits on neither
+  side. Before it, `count` is announced in the middle of the row change. After it, a slot on
+  `rowsInserted` reads the old `count`.
+- **A reset**: call `change` between the two ends, once the rows are gone. Before the reset, a slot
+  on `round` still finds the old rows. After it, a slot on `modelReset` that starts the next round
+  runs first, and nobody hears of the one that ended.
+- A slot that runs inside the reset may add rows. If one does, leave out `beginInsertRows` and
+  `endInsertRows` until the reset ends, and count nested resets. `begin_clear` and `end_clear` in
+  [the outpost](examples/outpost/model.hpp) do both.
 
 ### Naming conventions
 
@@ -1249,6 +1327,7 @@ second argument is one of these:
   has to be published, and the error says how.
 
 The struct stays an aggregate, and each base adds two levels of braces: `point3{{{{}, 3, 4}}, 5}`.
+Plain structs with [`[[= qt::publish]]`](#without-a-base) take one per base, `vec3{{3, 4}, 5}`.
 A base without a default constructor is built through `gadget`:
 
 ```cpp
@@ -1570,8 +1649,8 @@ The base is dependent, so `signal` needs the `using` line, `set` and `announce` 
 the forms taking a name need `this->template`, `this->template announce<"depth">()`.
 
 A data member named in `qt::getter`, `qt::setter`, `qt::resetter`, `qt::listener`, `qt::notifier`,
-`qt::depends` or `qt::through` needs a type that depends on a template parameter. GCC 16 takes any other one for a
-member of the template, not of the instantiation, and the class does not compile.
+`qt::depends` or `qt::through` needs a type that depends on a template parameter. GCC 16 takes any
+other one for a member of the template, not of the instantiation, and the class does not compile.
 `std::conditional_t<true, int, T>` is an `int` that depends on `T`, and in a `template <int N>`
 `std::conditional_t<N == 0, int, int>` is one that depends on `N`:
 
@@ -1988,8 +2067,8 @@ system headers, since they trip a GCC 16 warning, and the Qt modules get `-fPIC`
 In another build system: `-std=gnu++26 -freflection -fimplicit-constexpr -fPIC`,
 `core/include` and `qt/include` on the include path, and Qt's headers as system headers.
 
-`reflex/qt/moc/` also needs `reflex.serde` on the include path, and `reflex/qt/qml.hpp`
-needs `Qt6Qml`.
+`reflex/qt/moc/` and `reflex/qt/serde.hpp` also need `serde/include` and `poly/include` on the
+include path, and `reflex/qt/qml.hpp` needs `Qt6Qml`.
 
 With `-fsanitize=undefined`, a class that uses `prop{.name = ...}`, `qt::classinfo` or
 `qt::qml` does not compile: *is not a constant expression*, from a GCC 16 bug. Add
@@ -2001,11 +2080,12 @@ The examples build with `pcons REFLEX_BUILD_PROGRAMS=true`:
 ```console
 $ pcons run qt-example widgets
 $ pcons run qt-example clock
+$ pcons run qt-example outpost
 ```
 
 `widgets` is a `QWidget` counter. `clock` is a QML module with a ticking clock, a value
-type, a singleton and an enumeration. Its headless check runs every published shape and
-lints the QML:
+type, a singleton and an enumeration. `outpost` is a game. The headless check runs every shape the
+two QML modules publish and lints their QML:
 
 ```console
 $ python3 qt/examples/qml-check.py build
@@ -2132,9 +2212,9 @@ Two shapes `connect` cannot see through, since Qt hands over an offset and no ty
 
 ## Versions
 
-This revision was built and tested with **Qt 6.12.1 and GCC 16.2.1 on Linux**, and with
-nothing else. The project asks for GCC 16.1.0 or later. An earlier revision ran the suite
-and the moc cross-check on Qt 6.10.2 and 6.11.1.
+This revision was built and tested with **Qt 6.12.1 and GCC 16.2.1 on Linux**. The suite and the
+moc cross-check pass on Qt 6.11.1 as well. Qt 6.10 was last tried with an earlier revision, on
+6.10.2. The project asks for GCC 16.1.0 or later.
 
 Other Qt minor versions than 6.10 to 6.12 stop the build:
 
@@ -2152,5 +2232,5 @@ promise and have changed between minor versions before. Widen the window in
 
 > See [tests](tests) for more examples, [examples/widgets](examples/widgets) for a working
 > application, and [examples/clock](examples/clock) for a QML module that binds a computed
-> property. [examples/outpost](examples/outpost) is a whole game: list models, class hierarchies, timers,
-> value types and a file, with a window and a headless check.
+> property. [examples/outpost](examples/outpost) is a whole game: list models, class hierarchies,
+> timers, value types and a file, with a window and a headless check.

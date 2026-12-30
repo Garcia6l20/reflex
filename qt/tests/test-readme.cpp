@@ -6,6 +6,7 @@
 #include <reflex/qt/serde.hpp>
 #include <reflex/serde/json.hpp>
 
+#include <QtCore/QAbstractListModel>
 #include <QtCore/QCoreApplication>
 #include <QtCore/QDeadlineTimer>
 #include <QtCore/QFlags>
@@ -1081,6 +1082,26 @@ TEST_CASE("README: change in a setter")
   CHECK(heard([](board& b) { b.QObject::setProperty("map", 2); }) == expected);
 }
 
+TEST_CASE("README: dependents come after every member")
+{
+  board b;
+  int   bound = b.roads();
+  int   read  = 0;
+  int   shown = 0;
+  QObject::connect(&b, &board::propertyChanged<"roads">, [&](int value) { bound = value; });
+  QObject::connect(&b,
+                   &board::phase,
+                   [&]
+                   {
+                     read  = b.roads();
+                     shown = bound;
+                   });
+  b.set(b.map, 2);
+  CHECK(read == 200);
+  CHECK(shown == 100);
+  CHECK(bound == 200);
+}
+
 struct announcing_parent : QObject
 {
   void announce()
@@ -1382,6 +1403,112 @@ TEST_CASE("README: a published name")
   CHECK(c.m_speed == 4);
 }
 
+class roster : public qt::object<roster, QAbstractListModel>
+{
+public:
+  using object::object;
+
+  [[= qt::prop{.write = false}]] int count = 0;
+  [[= qt::prop{.write = false}]] int round = 1;
+
+  int rowCount(QModelIndex const& = {}) const override
+  {
+    return int(names_.size());
+  }
+  QVariant data(QModelIndex const& at, int role) const override
+  {
+    return role == Qt::DisplayRole ? names_.value(at.row()) : QVariant{};
+  }
+
+  void add(QString const& name)
+  {
+    beginInsertRows({}, rowCount(), rowCount());
+    names_.push_back(name);
+    count = rowCount();
+    endInsertRows();
+    announce(count);
+  }
+
+  void startOver()
+  {
+    beginResetModel();
+    names_.clear();
+    change(count, 0, round, 1);
+    endResetModel();
+  }
+
+  void nextRound()
+  {
+    change(round, round + 1);
+  }
+
+private:
+  QStringList names_;
+};
+
+TEST_CASE("README: announcing next to a model")
+{
+  roster      r;
+  QStringList told;
+  const auto  note = [&](QString const& what)
+  { told << QString("%1 %2 of %3").arg(what).arg(r.count).arg(r.rowCount()); };
+  QObject::connect(&r, &QAbstractItemModel::rowsInserted, [&] { note("rows"); });
+  QObject::connect(&r, &QAbstractItemModel::modelAboutToBeReset, [&] { note("begin"); });
+  QObject::connect(&r, &QAbstractItemModel::modelReset, [&] { note("end"); });
+  QObject::connect(&r, &roster::count, [&] { note("count"); });
+  QObject::connect(&r, &roster::round, [&] { note("round"); });
+
+  r.add("Ada");
+  CHECK(told == QStringList{"rows 1 of 1", "count 1 of 1"});
+  r.nextRound();
+  told.clear();
+  r.startOver();
+  CHECK(told == QStringList{"begin 1 of 1", "count 0 of 0", "round 0 of 0", "end 0 of 0"});
+}
+
+struct watcher : qt::object<watcher>
+{
+  explicit watcher(counter& source)
+      : news_{QObject::connect(&source, &counter::value, this, [this] { ++heard; })}
+  {}
+
+  int heard = 0;
+
+private:
+  qt::connection_guard news_;
+};
+
+struct unguarded : qt::object<unguarded>
+{
+  unguarded(counter& source, int& heard)
+  {
+    QObject::connect(&source, &counter::value, this, [&heard] { ++heard; });
+  }
+};
+
+TEST_CASE("README: a connection to this ends with a guard, or after destroyed")
+{
+  counter source;
+  {
+    watcher w{source};
+    source.set(source.value, 1);
+    CHECK(w.heard == 1);
+    QObject::connect(&w,
+                     &QObject::destroyed,
+                     [&source](QObject* gone)
+                     { CHECK_FALSE(QObject::disconnect(&source, nullptr, gone, nullptr)); });
+  }
+
+  int late = 0;
+  {
+    unguarded u{source, late};
+    QObject::connect(&u, &QObject::destroyed, [&source] { source.set(source.value, 2); });
+  }
+  CHECK(late == 1);
+  source.set(source.value, 3);
+  CHECK(late == 1);
+}
+
 TEST_CASE("README: extending a gadget")
 {
   point3 p;
@@ -1414,6 +1541,10 @@ TEST_CASE("README: a published struct extends the one it derives")
   CHECK(mo.property(mo.indexOfProperty("z")).writeOnGadget(&v, 5));
   CHECK(v.norm2() == 16);
   CHECK(v.z == 5);
+
+  const vec3 braced{{3, 4}, 5};
+  CHECK(braced.norm2() == 25);
+  CHECK(braced.z == 5);
 }
 
 TEST_CASE("README: adopted gadgets")
