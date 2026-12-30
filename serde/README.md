@@ -1338,7 +1338,8 @@ MapDoc{{{"a", {true, 1}}, {"has space", {false, 2}}}};
 An empty aggregate still gets its header: `[child]` with nothing under it is a
 distinct TOML value and dropping the header would lose it. An empty
 `std::vector<Aggregate>` writes nothing at all, because `[[items]]` with no body
-is one element rather than zero.
+is one element rather than zero. As the entry of a map, and in a `std::optional`
+member, it is written `items = []`, since the key or the list would be lost.
 
 An empty `std::optional` drops its key. TOML has no null, so writing anything
 would be a lie and omission is what a TOML reader expects. An inline table has a
@@ -1365,9 +1366,10 @@ struct Endpoint
 ```
 
 It applies to an aggregate, a map, a sequence of aggregates and an optional of
-one. On a scalar member it fails a `static_assert`. JSON and YAML ignore it. In a commented dump the
-member keeps its leading and trailing comments, and its footer and the comments
-of its inner members are dropped, since an inline table has no line for them.
+one. On a scalar member it fails a `static_assert`. JSON and YAML ignore it. In a
+commented dump the member keeps its leading and trailing comments, and its footer
+and the comments of its inner members are dropped, since an inline table has no
+line for them.
 
 ### Strings
 
@@ -1661,8 +1663,35 @@ has neither in a single element.
 
 As a map key the type needs a `serde::map_key`, see [Map keys](#map-keys).
 
-The trait is off by default. It has no effect on a type that converts to a
-`std::string_view`, which is a string already, on a `std::optional`, and on a
+In TOML such a type is a value beside its key, so a map of another library is an
+inline table, and a `[header]` for it throws. `serde::toml::is_table`, in
+`reflex/serde/toml_table.hpp`, makes it a table as a `std::map` is, written under
+a `[header]` and read from headers, dotted keys and inline tables:
+
+```cpp
+template <> inline constexpr bool reflex::serde::is_single_value<MyMap>  = true;
+template <> inline constexpr bool reflex::serde::toml::is_table<MyMap> = true;
+
+template <typename Ser>
+auto tag_invoke(reflex::tag_t<serde::serialize>, Ser& ser, MyMap const& v)
+{
+  return serde::serialize(ser, v.to_std_map());
+}
+```
+
+The type needs a `key_type`, which follows the rules for [map keys](#map-keys),
+and an `operator[]` that gives a reference to an entry and adds it when it is not
+there. `serde::inline_table` on a member still puts it on one line. An aggregate
+and a `std::map` are tables without the trait.
+
+An overload that writes a value where a table with a `[header]` belongs, for an
+aggregate too, throws instead of leaving a broken file. A value written through
+`ser.out()` is only seen when the output appends to a `std::string`, not in a
+stream or a `std::back_inserter` of a `std::vector<char>`. Turn `is_single_value`
+on and leave `is_table` off for a type that is a text or a number.
+
+Both traits are off by default. `is_single_value` has no effect on a type that
+converts to a `std::string_view`, which is a string already, on a `std::optional`, and on a
 type `reflex::visit` opens, such as a `std::variant`.
 
 ---

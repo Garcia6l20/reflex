@@ -113,6 +113,26 @@ REFLEX_EXPORT namespace reflex::serde::detail
     static constexpr bool available = true;
   };
 
+  /** @brief An iterator that appends to a string, whose text can be read while it is written. */
+  template <typename OutputIt>
+  concept reads_back_c =
+      requires { typename OutputIt::container_type; }
+      and std::same_as<OutputIt, std::back_insert_iterator<typename OutputIt::container_type>>
+      and std::convertible_to<typename OutputIt::container_type const&, std::string_view>;
+
+  /** @brief The text of the string @p out appends to, valid until the next write. */
+  template <reads_back_c OutputIt> std::string_view text_of(OutputIt const& out)
+  {
+    struct access : OutputIt
+    {
+      static typename OutputIt::container_type const& get(OutputIt const& it)
+      {
+        return *(it.*(&access::container));
+      }
+    };
+    return access::get(out);
+  }
+
   // Shared serializer state and entry point. A backend serializer derives from
   // this, declares a `format_name` (and an optional `format_hint`) static member
   // for diagnostics, and adds its own tag_invoke overloads.

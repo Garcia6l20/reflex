@@ -21,6 +21,7 @@
 #include <reflex/serde/detail/io.hpp>
 #include <reflex/serde/detail/line_cursor.hpp>
 #include <reflex/serde/detail/text.hpp>
+#include <reflex/serde/toml_table.hpp>
 
 REFLEX_EXPORT namespace reflex::serde::toml
 {
@@ -174,21 +175,37 @@ REFLEX_EXPORT namespace reflex::serde::toml
   template <typename T>
   using shape_t = typename serde::detail::field_value<std::remove_cvref_t<T>>::type;
 
+  /** @brief Whether @p T is a table to @p Ser. An overload of the user in place of the one that
+   * comes with is_table may write anything, so it makes the type a value again.
+   */
+  template <typename T, typename Ser>
+  concept own_table_c =
+      is_table<T>
+      and not(is_library_table<T>
+              and reflex::tag_invocable_c<tag_t<serde::serialize>, Ser&, T const&>);
+
   // std::array<char, N> is an aggregate and must stay a scalar, so the str_c
   // guard is load-bearing. pair_c is here because a standalone pair is a one-entry
   // table; without it "k = v" follows the parent's own "key = " and produces
   // "outer = k = v", which is not a document.
-  template <typename T>
+  template <typename T, typename Ser>
   concept header_table_c = (serde::detail::members_c<std::remove_cvref_t<T>>
                             or serde::detail::entries_c<std::remove_cvref_t<T>>
-                            or serde::detail::entry_c<std::remove_cvref_t<T>>)
+                            or serde::detail::entry_c<std::remove_cvref_t<T>>
+                            or own_table_c<std::remove_cvref_t<T>, Ser>)
                        and not str_c<std::remove_cvref_t<T>>
+                       and not serde::detail::sequence_c<std::remove_cvref_t<T>>
                        and not derives_c<std::remove_cvref_t<T>, derive_t<Format>>
                        and not serde::detail::ext_json_type_v<std::remove_cvref_t<T>>;
 
-  template <typename T>
+  template <typename T, typename Ser>
   concept table_array_c = serde::detail::sequence_c<std::remove_cvref_t<T>>
-                      and header_table_c<typename std::remove_cvref_t<T>::value_type>;
+                      and header_table_c<typename std::remove_cvref_t<T>::value_type, Ser>;
+
+  /** @brief A sequence whose elements are is_table, with an overload of the user or without. */
+  template <typename T>
+  concept table_elements_c =
+      serde::detail::sequence_c<T> and is_table<std::remove_cvref_t<typename T::value_type>>;
 
   template <typename T> consteval std::size_t member_count()
   {
@@ -307,7 +324,7 @@ REFLEX_EXPORT namespace reflex::serde::toml
   {
     if constexpr(requires { seq.emplace_back(); })
     {
-      while(seq.size() <= seg.index)
+      while(static_cast<std::size_t>(seq.size()) <= seg.index)
       {
         seq.emplace_back();
       }
@@ -331,7 +348,40 @@ REFLEX_EXPORT namespace reflex::serde::toml
 
   template <typename T>
   concept optional_table_c = optional_c<std::remove_cvref_t<T>>
-                         and object_visitable_c<typename std::remove_cvref_t<T>::value_type>;
+                         and (object_visitable_c<typename std::remove_cvref_t<T>::value_type>
+                              or is_table<typename std::remove_cvref_t<T>::value_type>);
+
+  template <typename Table> consteval std::string no_entries_error()
+  {
+    return std::string(display_string_of(dealias(^^Table)))
+         + " has serde::toml::is_table on and needs a key_type, and an operator[] that takes one and"
+           " gives a reference to the entry";
+  }
+
+  /** @brief The entry of @p table that @p name is the key of, added when it is not there. */
+  template <typename Table> auto& entry_of(Table& table, std::string_view name)
+  {
+    if constexpr(requires(typename Table::key_type key) {
+                   requires std::is_lvalue_reference_v<decltype(table[key])>;
+                 })
+    {
+      using key_type = typename Table::key_type;
+      static_assert(
+          serde::detail::readable_key_c<key_type>, serde::detail::key_type_error<key_type>());
+      if constexpr(serde::detail::coded_key_c<key_type>)
+      {
+        return table[serde::detail::parse_key<key_type>(name)];
+      }
+      else
+      {
+        return table[key_type{name}];
+      }
+    }
+    else
+    {
+      static_assert(false, no_entries_error<Table>());
+    }
+  }
 
   // The entry object_visitor creates on a miss holds null, so the path makes it a
   // table. Only null is converted; anything else is a broken document rule the
@@ -411,6 +461,14 @@ REFLEX_EXPORT namespace reflex::serde::toml
   }
 
   template <bool Skip, typename Node, typename Fn>
+  void table_step(
+      segment                  seg,
+      std::span<segment const> rest,
+      Node&                    node,
+      Fn&                      fn,
+      std::string_view         full);
+
+  template <bool Skip, typename Node, typename Fn>
   void table_descend(
       std::span<segment const> rest,
       Node&                    node,
@@ -430,7 +488,11 @@ REFLEX_EXPORT namespace reflex::serde::toml
       return;
     }
     make_table(node);
-    if constexpr(object_visitable_c<std::remove_cvref_t<Node>>)
+    if constexpr(is_table<std::remove_cvref_t<Node>>)
+    {
+      table_step<Skip>(rest.front(), rest.subspan(1), entry_of(node, rest.front().name), fn, full);
+    }
+    else if constexpr(object_visitable_c<std::remove_cvref_t<Node>>)
     {
       table_visit<Skip>(rest, node, fn, full);
     }
@@ -470,6 +532,18 @@ REFLEX_EXPORT namespace reflex::serde::toml
               full, seg.name));
         }
         table_descend<Skip>(rest, element_at(node.as_array(), seg, full), fn, full, seg.name);
+        return;
+      }
+    }
+    else if constexpr(optional_c<U>)
+    {
+      if(seg.index != no_index)
+      {
+        if(not node.has_value())
+        {
+          node.emplace();
+        }
+        table_step<Skip>(seg, rest, *node, fn, full);
         return;
       }
     }
@@ -588,6 +662,9 @@ REFLEX_EXPORT namespace reflex::serde::toml
 
     // Non-zero inside an array or an inline table, where a [header] has no line.
     int inline_depth_ = 0;
+
+    /** @brief The type whose table begins, from its header to the end of that line, else empty. */
+    std::string_view header_of_;
 
     // The break goes before a line rather than after, so a document has neither a
     // leading nor a trailing newline.
@@ -716,7 +793,7 @@ REFLEX_EXPORT namespace reflex::serde::toml
           {
             comments_.slot.give(*node);
           }
-          serialize(*this, value);
+          write_body(value);
           comments_.slot = {};
         }
         write_comment_lines(block.footer);
@@ -761,6 +838,30 @@ REFLEX_EXPORT namespace reflex::serde::toml
     {}
 
     static constexpr std::string_view format_name = "TOML";
+
+    void write_raw(std::string_view text)
+    {
+      if constexpr(not serde::detail::reads_back_c<OutputIt>)
+      {
+        if(not header_of_.empty()) [[unlikely]]
+        {
+          check_header_line(text);
+        }
+      }
+      serde::detail::serializer_base<OutputIt>::write_raw(text);
+    }
+
+    void write_char(char c)
+    {
+      if constexpr(not serde::detail::reads_back_c<OutputIt>)
+      {
+        if(not header_of_.empty()) [[unlikely]]
+        {
+          check_header_line({&c, 1});
+        }
+      }
+      serde::detail::serializer_base<OutputIt>::write_char(c);
+    }
 
     class path_guard
     {
@@ -820,6 +921,10 @@ REFLEX_EXPORT namespace reflex::serde::toml
     {
       if(wrote_line_)
       {
+        if constexpr(not serde::detail::reads_back_c<OutputIt>)
+        {
+          header_of_ = {};
+        }
         this->write_char('\n');
       }
       wrote_line_ = true;
@@ -899,6 +1004,54 @@ REFLEX_EXPORT namespace reflex::serde::toml
       }
     }
 
+    /** @brief Lets only a comment or the end of the line follow a header.
+     *
+     * @throws std::runtime_error when an overload writes a value there, which is no document
+     */
+    [[gnu::noinline]] void check_header_line(std::string_view text)
+    {
+      const std::size_t first = text.find_first_not_of(" \t");
+      if(first == text.npos)
+      {
+        return;
+      }
+      if(text[first] != '\n' and text[first] != '\r' and text[first] != '#')
+      {
+        throw std::runtime_error(
+            std::format(
+                "TOML: the serialize overload of {} wrote a value on the line of the header of"
+                " '{}'. Turn serde::is_single_value on for the type and leave serde::toml::is_table"
+                " off",
+                header_of_, path_));
+      }
+      header_of_ = {};
+    }
+
+    /** @brief Writes @p value below the header that is there already. An output that appends to a
+     * string is read again after the value, any other is checked at each write.
+     */
+    template <typename T> void write_body(T const& value)
+    {
+      if constexpr(serde::detail::reads_back_c<OutputIt>)
+      {
+        const std::size_t before = serde::detail::text_of(this->out()).size();
+        serialize(*this, value);
+        const std::string_view body = serde::detail::text_of(this->out()).substr(before);
+        if(not body.empty() and body.front() != '\n') [[unlikely]]
+        {
+          header_of_ = display_string_of(dealias(^^T));
+          check_header_line(body);
+          header_of_ = {};
+        }
+      }
+      else
+      {
+        header_of_ = display_string_of(dealias(^^T));
+        serialize(*this, value);
+        header_of_ = {};
+      }
+    }
+
     // `key` arrives already bare or quoted. An empty table still gets its header:
     // [empty] with nothing under it is a distinct TOML value.
     template <typename T> void write_table(std::string_view key, T const& value)
@@ -917,7 +1070,26 @@ REFLEX_EXPORT namespace reflex::serde::toml
         this->write_char('[');
         this->write_raw(path_);
         this->write_char(']');
-        serialize(*this, value);
+        write_body(value);
+      }
+    }
+
+    /** @brief Writes `key = []` for an entry of a map whose list of tables is empty, or its key
+     * would be lost.
+     */
+    template <typename Seq>
+    static void write_empty_array(serializer& ser, std::string_view key, Seq const& value)
+    {
+      if constexpr(optional_c<Seq>)
+      {
+        if(value.has_value())
+        {
+          write_empty_array(ser, key, *value);
+        }
+      }
+      else if(std::ranges::empty(value))
+      {
+        ser.write_runtime_pair(key, value);
       }
     }
 
@@ -925,14 +1097,24 @@ REFLEX_EXPORT namespace reflex::serde::toml
     // no body is one element, not zero.
     template <typename Seq> void write_table_array(std::string_view key, Seq const& value)
     {
-      const path_guard guard{*this, key};
-      for(auto const& elem : value)
+      if constexpr(optional_c<Seq>)
       {
-        begin_line();
-        this->write_raw("[[");
-        this->write_raw(path_);
-        this->write_raw("]]");
-        serialize(*this, elem);
+        if(value.has_value())
+        {
+          write_table_array(key, *value);
+        }
+      }
+      else
+      {
+        const path_guard guard{*this, key};
+        for(auto const& elem : value)
+        {
+          begin_line();
+          this->write_raw("[[");
+          this->write_raw(path_);
+          this->write_raw("]]");
+          write_body(elem);
+        }
       }
     }
 
@@ -1099,14 +1281,21 @@ REFLEX_EXPORT namespace reflex::serde::toml
       }
 
       std::string scratch;
+      if constexpr(detail::table_array_c<shape, serializer>)
+      {
+        for(auto const& [key, val] : value)
+        {
+          write_empty_array(ser, serde::detail::key_name(key, scratch), val);
+        }
+      }
       for(auto const& [key, val] : value)
       {
         const std::string_view text = serde::detail::key_name(key, scratch);
-        if constexpr(detail::table_array_c<shape>)
+        if constexpr(detail::table_array_c<shape, serializer>)
         {
           ser.write_table_array(detail::encoded_key(text), val);
         }
-        else if constexpr(detail::header_table_c<shape>)
+        else if constexpr(detail::header_table_c<shape, serializer>)
         {
           ser.write_table(detail::encoded_key(text), val);
         }
@@ -1188,13 +1377,15 @@ REFLEX_EXPORT namespace reflex::serde::toml
       return ser.comments_.slot.template take<serde::comments_of<Agg> const>();
     }
 
-    template <std::meta::info Member> static constexpr void check_inline_table()
+    template <std::meta::info Member, typename Ser> static constexpr void check_inline_table()
     {
       using shape = detail::shape_t<typename[:type_of(Member):]>;
       static_assert(
           not serde::is_inline_table(Member)
-              or detail::header_table_c<shape>
-              or detail::table_array_c<shape>,
+              or detail::header_table_c<shape, Ser>
+              or detail::table_array_c<shape, Ser>
+              or is_table<shape>
+              or detail::table_elements_c<shape>,
           "serde::inline_table applies to a table or an array of tables");
     }
 
@@ -1209,6 +1400,7 @@ REFLEX_EXPORT namespace reflex::serde::toml
     template <typename OutputIt, options Opts, typename Agg, typename NodePtr>
     static OutputIt write_aggregate(serializer<OutputIt, Opts>& ser, Agg const& value, NodePtr node)
     {
+      using ser_type = serializer<OutputIt, Opts>;
       static constexpr auto type    = decay(type_of(^^value));
       static constexpr auto members = define_static_array(
           nonstatic_data_members_of(type, std::meta::access_context::current()));
@@ -1229,7 +1421,7 @@ REFLEX_EXPORT namespace reflex::serde::toml
           bool first = true;
           template for(constexpr auto member : members)
           {
-            check_inline_table<member>();
+            check_inline_table<member, ser_type>();
             constexpr bool omit = serde::omits_when_empty(member);
             if constexpr(omit)
             {
@@ -1250,10 +1442,21 @@ REFLEX_EXPORT namespace reflex::serde::toml
           using shape              = detail::shape_t<typename[:type_of(member):]>;
           constexpr bool as_inline = serde::is_inline_table(member);
           constexpr bool table_shape =
-              detail::header_table_c<shape> or detail::table_array_c<shape>;
-          check_inline_table<member>();
-          if constexpr(not table_shape or as_inline)
+              detail::header_table_c<shape, ser_type> or detail::table_array_c<shape, ser_type>;
+          check_inline_table<member, ser_type>();
+          constexpr bool optional_list =
+              detail::table_array_c<shape, ser_type>
+              and optional_c<std::remove_cvref_t<typename[:type_of(member):]>>;
+          if constexpr(not table_shape or as_inline or optional_list)
           {
+            if constexpr(optional_list and not as_inline)
+            {
+              auto const& list = value.[:member:];
+              if(not list.has_value() or not std::ranges::empty(*list))
+              {
+                continue;
+              }
+            }
             constexpr bool omit = serde::omits_when_empty(member);
             if constexpr(omit)
             {
@@ -1281,7 +1484,7 @@ REFLEX_EXPORT namespace reflex::serde::toml
         {
           using shape              = detail::shape_t<typename[:type_of(member):]>;
           constexpr bool as_inline = serde::is_inline_table(member);
-          if constexpr(detail::header_table_c<shape> and not as_inline)
+          if constexpr(detail::header_table_c<shape, ser_type> and not as_inline)
           {
             constexpr bool omit = serde::omits_when_empty(member);
             if constexpr(omit)
@@ -1310,7 +1513,7 @@ REFLEX_EXPORT namespace reflex::serde::toml
         {
           using shape              = detail::shape_t<typename[:type_of(member):]>;
           constexpr bool as_inline = serde::is_inline_table(member);
-          if constexpr(detail::table_array_c<shape> and not as_inline)
+          if constexpr(detail::table_array_c<shape, ser_type> and not as_inline)
           {
             constexpr bool omit = serde::omits_when_empty(member);
             if constexpr(omit)
