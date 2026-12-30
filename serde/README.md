@@ -1597,6 +1597,28 @@ options argument, so the override takes `serializer<OutputIt>&`. Its
 deserializer takes `bson::read_options` as its second argument, so the override
 takes `deserializer<It, Opts>&` with `auto Opts`, as for JSON.
 
+### One overload for several formats
+
+An overload generic over the serializer or the deserializer serves every format.
+Where one needs another form, `format_name` tells them apart, on both sides:
+
+```cpp
+template <typename Ser>
+auto tag_invoke(reflex::tag_t<serde::serialize>, Ser& ser, date const& v)
+{
+  if constexpr(Ser::format_name == "BSON")
+  {
+    return serde::serialize(ser, bson::datetime{v.millis()});
+  }
+  else
+  {
+    return serde::serialize(ser, v.to_iso());
+  }
+}
+```
+
+It is `"JSON"`, `"BSON"`, `"YAML"`, `"TOML"`, `"XML"` or `"CSV"`.
+
 ### A type that is one value
 
 A backend writes a range as a sequence, a map entry by entry and an aggregate

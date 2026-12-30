@@ -1347,6 +1347,8 @@ REFLEX_EXPORT namespace reflex::serde::xml
     using base::cursor_;
 
   public:
+    static constexpr std::string_view format_name = "XML";
+
     // bulk_scan, rest() and skip() come from the shared cursor. The
     // using-declarations are load-bearing: the base is dependent, so
     // unqualified lookup inside this template would not find them.

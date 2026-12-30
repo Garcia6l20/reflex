@@ -912,6 +912,60 @@ TEST_CASE("single value: a formatter does not stand in for a missing overload")
   static_assert(sq_formatter_uses<sq_no_overload>() == 0);
 }
 
+struct sq_named
+{
+  std::string text;
+
+  bool operator==(sq_named const&) const = default;
+};
+
+template <> inline constexpr bool reflex::serde::is_single_value<sq_named> = true;
+
+template <typename Ser> auto tag_invoke(tag_t<serde::serialize>, Ser& ser, sq_named const&)
+{
+  return serde::serialize(ser, "to " + std::string{Ser::format_name});
+}
+
+template <typename De>
+sq_named tag_invoke(tag_t<serde::deserialize>, De& de, std::type_identity<sq_named>)
+{
+  return {de.template load<std::string>() + " from " + std::string{De::format_name}};
+}
+
+struct sq_named_row
+{
+  sq_named a;
+};
+
+TEST_CASE("single value: an overload knows its format, writing and reading")
+{
+  const sq_named_row row;
+  const auto         text = [&](auto make, auto read) {
+    const std::string out = sq_dump(make, row);
+    return read(out).a.text;
+  };
+  CHECK_EQ(
+      text(sq_to_json, [](auto& t) { return json::deserializer{t}.template load<sq_named_row>(); }),
+      "to JSON from JSON");
+  CHECK_EQ(
+      text(sq_to_yaml, [](auto& t) { return yaml::deserializer{t}.template load<sq_named_row>(); }),
+      "to YAML from YAML");
+  CHECK_EQ(
+      text(sq_to_toml, [](auto& t) { return toml::deserializer{t}.template load<sq_named_row>(); }),
+      "to TOML from TOML");
+  CHECK_EQ(
+      text(sq_to_xml, [](auto& t) { return xml::deserializer{t}.template load<sq_named_row>(); }),
+      "to XML from XML");
+  CHECK_EQ(
+      text(
+          sq_to_csv,
+          [](auto& t) {
+            return csv::deserializer{t}.template load<std::vector<sq_named_row>>().front();
+          }),
+      "to CSV from CSV");
+  CHECK_EQ(sq_from_bson<sq_named_row>(sq_bson(row)).a.text, "to BSON from BSON");
+}
+
 TEST_CASE("single value: off by default")
 {
   static_assert(not serde::is_single_value<std::vector<int>>);

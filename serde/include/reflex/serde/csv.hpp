@@ -469,6 +469,8 @@ REFLEX_EXPORT namespace reflex::serde::csv
     using base::cursor_;
 
   public:
+    static constexpr std::string_view format_name = "CSV";
+
     using base::base;
     using base::at_end;
     using base::bulk_scan;

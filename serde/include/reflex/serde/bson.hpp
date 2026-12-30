@@ -790,6 +790,8 @@ REFLEX_EXPORT namespace reflex::serde::bson
   template <std::input_iterator It, read_options Opts = read_options{}> class deserializer
   {
   public:
+    static constexpr std::string_view format_name = "BSON";
+
     static constexpr read_options read_opts = Opts;
 
     using range_type = std::ranges::subrange<It, It>;

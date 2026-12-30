@@ -1472,6 +1472,8 @@ REFLEX_EXPORT namespace reflex::serde::json
     using base::at_end;
     using base::base;
 
+    static constexpr std::string_view format_name = "JSON";
+
     static constexpr read_options read_opts = Opts;
 
     template <typename T, auto X>
