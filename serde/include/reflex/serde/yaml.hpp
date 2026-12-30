@@ -1107,6 +1107,7 @@ REFLEX_EXPORT namespace reflex::serde::yaml
     // buffer, not a pool - a key is consumed by object_visit_flat and dead
     // before the next one is read.
     std::string key_buf_;
+    bool        key_quoted_ = false;
 
     // A "---" has been seen, or content has started. Either way a second one is
     // a second document.
@@ -1632,7 +1633,7 @@ REFLEX_EXPORT namespace reflex::serde::yaml
         const std::string_view key = read_key();
         if(at_line_end() or peek_at(0) != ':')
         {
-          throw std::runtime_error(std::format("YAML: expected ':' after the key '{}'", key));
+          throw_no_value_(key);
         }
         advance();
         skip_separation();
@@ -1703,10 +1704,10 @@ REFLEX_EXPORT namespace reflex::serde::yaml
       // a block on the following lines. Only the indent of the next node tells
       // an absent value from a nested one, and next_content_line() is
       // idempotent so asking does not disturb the enclosing loop.
-      if(de.at_line_end())
+      if(de.at_no_value_())
       {
         const std::size_t next = de.next_content_line();
-        if(next == deserializer::npos or not de.deeper_than_block(next))
+        if(next == deserializer::npos or not de.holds_value_(next))
         {
           return std::nullopt;
         }
@@ -1923,6 +1924,14 @@ REFLEX_EXPORT namespace reflex::serde::yaml
       return block_indent_ == no_block or indent > block_indent_;
     }
 
+    /** @brief Whether the line at @p indent is the value of the key just read: it is deeper, or an
+     * entry of a sequence at the indent of the key.
+     */
+    bool holds_value_(std::size_t indent)
+    {
+      return deeper_than_block(indent) or (indent == block_indent_ and at_sequence_entry());
+    }
+
     std::size_t block_indent() const
     {
       return block_indent_;
@@ -2108,7 +2117,7 @@ REFLEX_EXPORT namespace reflex::serde::yaml
         skip_flow_space();
         if(at_end() or peek_at(0) != ':')
         {
-          throw std::runtime_error(std::format("YAML: expected ':' after the key '{}'", key));
+          throw_no_value_(spelled);
         }
         advance();
         skip_flow_space();
@@ -2196,9 +2205,11 @@ REFLEX_EXPORT namespace reflex::serde::yaml
         }
         if(in_single)
         {
-          // A doubled '' closes and immediately reopens, which lands on the
-          // same answer as treating it as an escape.
-          if(c == '\'')
+          if(c == '\'' and peek_at(i + 1) == '\'')
+          {
+            ++i;
+          }
+          else if(c == '\'')
           {
             in_single = false;
           }
@@ -2217,12 +2228,12 @@ REFLEX_EXPORT namespace reflex::serde::yaml
           }
           continue;
         }
-        if(c == '\'')
+        if(i == 0 and c == '\'')
         {
           in_single = true;
           continue;
         }
-        if(c == '"')
+        if(i == 0 and c == '"')
         {
           in_double = true;
           continue;
@@ -2302,18 +2313,48 @@ REFLEX_EXPORT namespace reflex::serde::yaml
       return yaml::string{s.text};
     }
 
+    /** @brief Whether nothing but a comment is left on the line, where a value may start. */
+    bool at_no_value_()
+    {
+      return at_line_end() or peek_at(0) == '#';
+    }
+
+    /** @brief Whether the ':' at @p offset ends the plain scalar before it: white space, the end of
+     * the line or, in a flow collection, a flow indicator comes next.
+     */
+    bool ends_plain_(std::size_t offset)
+    {
+      const char next = peek_at(offset + 1);
+      return next == '\0' or next == ' ' or next == '\t' or is_break(next)
+          or (ctx_ == detail::scan_context::flow and detail::is_flow_indicator(next));
+    }
+
+    /** @brief Refuses @p key, the one read last, which no ':' follows. */
+    [[noreturn]] void throw_no_value_(std::string_view key) const
+    {
+      std::string       message = std::format("YAML: expected ':' after the key '{}'", key);
+      const std::size_t colon   = key_quoted_ ? key.npos : key.find(':');
+      if(colon != key.npos)
+      {
+        message += ". A ':' ends a key only with a space after it";
+        if(not key.substr(colon).starts_with("://"))
+        {
+          message += std::format(": '{}: {}'", key.substr(0, colon), key.substr(colon + 1));
+        }
+      }
+      throw std::runtime_error(message);
+    }
+
     // A mapping key, up to but not including its ':'.
     //
     // The view points into key_buf_ and stays valid only until the next call.
     // That is enough: object_visit_flat compares the key and copies whatever it
     // needs before it invokes the callback, so the value reader - which may
     // read another key - never runs while this one is still needed.
-    //
-    // A plain key may not contain a ':' at all, which is why the terminator
-    // here is the bare colon rather than the ": " a plain *value* stops at.
     std::string_view read_key()
     {
       const char c = peek();
+      key_quoted_  = c == '\'' or c == '"';
       if(c == '\'')
       {
         key_buf_ = read_single_quoted();
@@ -2325,25 +2366,7 @@ REFLEX_EXPORT namespace reflex::serde::yaml
         return key_buf_;
       }
 
-      key_buf_.clear();
-      while(not at_line_end())
-      {
-        const char ch = peek_at(0);
-        if(ch == ':')
-        {
-          break;
-        }
-        if(ctx_ == detail::scan_context::flow and detail::is_flow_indicator(ch))
-        {
-          break;
-        }
-        key_buf_.push_back(ch);
-        advance();
-      }
-      while(not key_buf_.empty() and (key_buf_.back() == ' ' or key_buf_.back() == '\t'))
-      {
-        key_buf_.pop_back();
-      }
+      read_plain_line_(key_buf_);
       return key_buf_;
     }
 
@@ -2364,7 +2387,11 @@ REFLEX_EXPORT namespace reflex::serde::yaml
     // as unquoted empty text so that resolution turns it into one.
     detail::scalar read_scalar()
     {
-      if(at_line_end())
+      if(ctx_ == detail::scan_context::block and at_sequence_entry())
+      {
+        throw std::runtime_error("YAML: expected a scalar and found '- ', a sequence entry");
+      }
+      if(at_no_value_())
       {
         // Nothing after the colon is usually a null, but a plain scalar whose
         // first line is empty looks identical until the next content line is
@@ -2460,12 +2487,12 @@ REFLEX_EXPORT namespace reflex::serde::yaml
     // " #", or - in flow context only - to a flow indicator. Trailing
     // whitespace before the terminator is not part of the scalar.
     //
-    // A fresh string per line rather than appending into a shared one, because
+    // Cleared for each line rather than appended to across lines, because
     // the " #" test looks at the byte before the '#' and the previous line's
     // last byte is not it.
-    std::string read_plain_line_()
+    void read_plain_line_(std::string& out)
     {
-      std::string out;
+      out.clear();
 
       // Bulk path, and the only one in the parser. Everything else reads a byte
       // at a time so that both cursor types run the same code; this one is here
@@ -2518,21 +2545,16 @@ REFLEX_EXPORT namespace reflex::serde::yaml
           {
             out.pop_back();
           }
-          return out;
+          return;
         }
       }
 
       while(not at_line_end())
       {
         const char c = peek_at(0);
-        if(c == ':')
+        if(c == ':' and ends_plain_(0))
         {
-          const char next = peek_at(1);
-          if(next == '\0' or next == ' ' or next == '\t' or is_break(next)
-             or (ctx_ == detail::scan_context::flow and detail::is_flow_indicator(next)))
-          {
-            break;
-          }
+          break;
         }
         // A '#' opens a comment only after whitespace. "http://x#y" is one URL.
         if(c == '#' and not out.empty() and (out.back() == ' ' or out.back() == '\t'))
@@ -2550,6 +2572,12 @@ REFLEX_EXPORT namespace reflex::serde::yaml
       {
         out.pop_back();
       }
+    }
+
+    std::string read_plain_line_()
+    {
+      std::string out;
+      read_plain_line_(out);
       return out;
     }
 
@@ -2759,7 +2787,7 @@ REFLEX_EXPORT namespace reflex::serde::yaml
     // can fall through to its element type.
     bool at_null()
     {
-      if(at_line_end())
+      if(at_no_value_())
       {
         return true;
       }
@@ -3017,7 +3045,7 @@ REFLEX_EXPORT namespace reflex::serde::yaml
       de.advance(); // '-'
       de.skip_separation();
 
-      if(de.at_line_end())
+      if(de.at_no_value_())
       {
         // The entry's value is on the following lines, or there is none.
         const std::size_t inner = de.next_content_line();
@@ -3115,7 +3143,7 @@ REFLEX_EXPORT namespace reflex::serde::yaml
       const std::string_view key = detail::written_key<Map>(spelled, scratch);
       if(de.at_line_end() or de.peek_at(0) != ':')
       {
-        throw std::runtime_error(std::format("YAML: expected ':' after the key '{}'", key));
+        de.throw_no_value_(spelled);
       }
       de.advance(); // ':'
       de.skip_separation();

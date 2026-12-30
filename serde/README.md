@@ -1147,6 +1147,27 @@ exactly as through the JSON backend.
 Quoting defeats resolution, which is what makes a round trip work: `42` loads as
 a number and `'42'` as a string.
 
+### Keys
+
+A `:` ends a plain key only when white space or the end of the line follows it,
+so a URL or a time needs no quotes. In a flow mapping `,`, `[`, `]`, `{` and `}`
+end it too, and a quoted key may touch its value:
+
+```yaml
+http://host: 1            # the key is http://host
+12:30: 2                  # the key is 12:30
+flow: {"a":1, 12:45: 2}   # the keys are a and 12:45
+```
+
+`a:1` is the text `a:1` and no entry. Reading it as a map or a struct throws, and
+the message shows `a: 1`. A `#` after a space starts a comment in a key too, so
+`timeout # seconds: 5` is `timeout` with no value, and throws. Quote such a key.
+After a key it leaves no value: `a: # b` and `color: #fff` are empty text, a null
+or an absent optional. Quote such a value, `color: "#fff"`.
+
+A key with no `:` after it, `{a}` and so `{a:1}`, throws as well. This is
+stricter than YAML on purpose, which gives such a key a null value.
+
 ### Supported
 
 | | |
