@@ -20,6 +20,7 @@
 #include <utility>
 
 #include <reflex/scope_guard.hpp>
+#include <reflex/serde.hpp>
 #include <reflex/serde/comments.hpp>
 #endif
 
@@ -530,17 +531,27 @@ REFLEX_EXPORT namespace reflex::serde::detail
       }
       else
       {
-        serde::commented<T> out{};
-        self.comments_.active = true;
-        scope_guard reset{[&self] {
-          self.comments_.active = false;
-          self.comments_.slot   = {};
-        }};
-        self.begin_commented(out.comments);
-        self.comments_.slot.give(out.comments);
-        out.value = self.template load<T>();
-        self.end_commented(out.comments);
-        return out;
+        auto read = [&self] {
+          serde::commented<T> out{};
+          self.comments_.active = true;
+          scope_guard reset{[&self] {
+            self.comments_.active = false;
+            self.comments_.slot   = {};
+          }};
+          self.begin_commented(out.comments);
+          self.comments_.slot.give(out.comments);
+          out.value = self.template load<T>();
+          self.end_commented(out.comments);
+          return out;
+        };
+        if constexpr(checks_trailing_c<backend>)
+        {
+          return self.outermost(read);
+        }
+        else
+        {
+          return read();
+        }
       }
     }
   };

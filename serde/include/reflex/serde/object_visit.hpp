@@ -25,6 +25,18 @@ REFLEX_EXPORT namespace reflex::serde
     skip,
   };
 
+  /**
+   * @brief What a reader does with text that follows the value it was asked for.
+   *
+   * A field of `json::read_options`, `ignore` by default. Under `error` the outermost `load` throws
+   * when anything but whitespace, or a comment where the options accept them, is left.
+   */
+  enum class trailing
+  {
+    ignore,
+    error,
+  };
+
   namespace detail
   {
     // First eight bytes of a name, little-end first, zero padded. Bounded: it

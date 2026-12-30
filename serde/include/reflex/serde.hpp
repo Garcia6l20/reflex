@@ -123,11 +123,31 @@ REFLEX_EXPORT namespace reflex::serde
   }
   }
 
+  namespace detail
+  {
+  /** @brief A deserializer whose read options make text after the value an error. */
+  template <typename De>
+  concept checks_trailing_c = requires {
+    requires std::remove_cvref_t<De>::read_opts.trailing
+                 == decltype(std::remove_cvref_t<De>::read_opts.trailing)::error;
+  };
+  } // namespace detail
+
   inline constexpr struct serialize_cpo : customization_point_object
   {
   } serialize;
   inline constexpr struct deserialize_cpo : customization_point_object
   {
+    using customization_point_object::operator();
+
+    /** @brief Reads a @p T, and throws when the outermost read leaves text after it. */
+    template <detail::checks_trailing_c De, typename T>
+      requires customizable_c<deserialize_cpo, De&, std::type_identity<T>>
+    T operator()(this deserialize_cpo const& self, De& de, std::type_identity<T> type)
+    {
+      return de.outermost(
+          [&] -> T { return self.customization_point_object::operator()(de, type); });
+    }
   } deserialize;
 
 } // namespace reflex::serde

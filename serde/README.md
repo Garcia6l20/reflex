@@ -525,7 +525,7 @@ template argument.
 
 | backend | `options` | `read_options` |
 |---|---|---|
-| JSON | `indent = 0`, `comments = false` | `comments = false`, `trailing_commas = false`, `unknown_keys = error` |
+| JSON | `indent = 0`, `comments = false` | `comments = false`, `trailing_commas = false`, `unknown_keys = error`, `trailing = ignore` |
 | YAML | `indent = 2`, `comments = false` | `comments = false`, `unknown_keys = error` |
 | TOML | `comments = false` | `comments = false`, `unknown_keys = error` |
 | XML | `indent = 0`, `comments = false` | `comments = false`, `unknown_keys = skip` |
@@ -624,6 +624,34 @@ comments above the key are dropped with it. In TOML a skipped `[header]` drops
 every key and sub-table under it, and the document must still be valid TOML.
 Unknown XML attributes are always ignored. Keys of a `std::map` or a
 `poly::var` destination are never unknown.
+
+### Text after the value
+
+`load` of a JSON deserializer stops at the end of the value and leaves what
+follows. A second `load` reads the next value, after an `ltrim()` when whitespace
+separates the two. For a file that holds one value,
+`json::read_options::trailing` makes what is left an error:
+
+```cpp
+constexpr std::string_view text = R"({"name": "demo"} {"name": "other"})";
+
+json::deserializer both{text};
+both.load<settings>();                       // demo
+both.ltrim();
+both.load<settings>();                       // other
+
+json::deserializer de{text, std::cw<json::read_options{.trailing = serde::trailing::error}>};
+de.load<settings>();                         // throws "Unexpected text after the JSON value"
+```
+
+Whitespace after the value is accepted, and so are comments when `comments` is
+on. An unterminated comment throws too, with its own message. The check belongs
+to the outermost read, by `load`, `load_commented` or `serde::deserialize`: the
+reads of a `tag_invoke` overload, for the parts of its value, check nothing.
+
+The other backends have no such option. TOML and CSV read to the end of the
+input. XML and BSON leave what follows the value, and so does YAML after a flow
+collection, a `...` line or a less indented line.
 
 ### Keeping comments across a read and a write
 

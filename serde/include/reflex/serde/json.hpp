@@ -881,6 +881,16 @@ REFLEX_EXPORT namespace reflex::serde::json
     }
     return {std::move(out), first_kept};
   }
+
+  /** @brief How many reads of one deserializer are running, one inside the other. */
+  struct read_depth
+  {
+    std::size_t running = 0;
+  };
+
+  /** @brief Stands in for read_depth in a reader that ignores what follows the value. */
+  struct no_read_depth
+  {};
   } // namespace detail
 
   /** @brief Output options of json::serializer, its second template argument. */
@@ -898,6 +908,7 @@ REFLEX_EXPORT namespace reflex::serde::json
     bool                comments        = false;
     bool                trailing_commas = false;
     serde::unknown_keys unknown_keys    = serde::unknown_keys::error;
+    serde::trailing     trailing        = serde::trailing::ignore;
 
     constexpr bool operator==(read_options const&) const = default;
   };
@@ -1517,10 +1528,38 @@ REFLEX_EXPORT namespace reflex::serde::json
 
   private:
     friend base;
+    friend serde::deserialize_cpo;
     friend struct detail::json_access;
 
     [[no_unique_address]] typename[:Opts.comments ? ^^detail::comment_capture
                                                   : ^^serde::detail::no_comment_state:] comments_{};
+
+    [[no_unique_address]] typename[:Opts.trailing == serde::trailing::error
+                                        ? ^^detail::read_depth
+                                        : ^^detail::no_read_depth:] depth_{};
+
+    /** @brief Calls @p read, and when no other read is running throws if it left anything but
+     * whitespace and accepted comments. Called by deserialize and load_commented, which nest.
+     */
+    template <typename Read>
+    std::invoke_result_t<Read&> outermost(Read&& read)
+      requires(Opts.trailing == serde::trailing::error)
+    {
+      auto value = [this, &read] {
+        ++depth_.running;
+        scope_guard leave{[this] { --depth_.running; }};
+        return read();
+      }();
+      if(depth_.running == 0)
+      {
+        ltrim();
+        if(not at_end())
+        {
+          throw std::runtime_error("Unexpected text after the JSON value");
+        }
+      }
+      return value;
+    }
 
     /** @brief Reads the document header into @p node's leading lines, called by load_commented. */
     template <typename Node>
