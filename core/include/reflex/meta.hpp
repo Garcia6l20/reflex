@@ -229,9 +229,39 @@ REFLEX_EXPORT namespace reflex::meta
     return false;
   }
 
+  /** @brief the annotations of @p R, empty for a template or an unnamed bit-field
+   *
+   * `annotations_of` describes a type, type alias, variable, function, function
+   * parameter, namespace, enumerator, base class relationship or non-static
+   * data member, and throws on anything else. A walk over a class runs into two
+   * of those: `members_of` hands back a member function template, a variable
+   * template and a nested class template alongside the rest, and it hands back
+   * an unnamed bit-field, which reports `is_nonstatic_data_member()` false.
+   * Both come back empty. An annotation is accepted on a template declaration
+   * and is readable on a specialization, so the emptiness is what the
+   * implementation can describe and not what the declaration carries.
+   *
+   * Anything else propagates. `annotations_of_with` takes a raw `info`, so a
+   * caller can reach `annotations_of` with a value reflection or a
+   * `data_member_spec`; both throw on GCC 16.2.1 and neither is a query anyone
+   * means to make, so they become a diagnostic instead of a member that
+   * silently fails to publish.
+   *
+   * The kind is tested up front rather than caught, since `try` is rejected
+   * under `-fno-exceptions` even in a consteval function.
+   */
+  consteval auto annotations_of_or_empty(info R) -> std::vector<info>
+  {
+    if(is_template(R) or (is_bit_field(R) and not has_identifier(R)))
+    {
+      return {};
+    }
+    return annotations_of(R);
+  }
+
   consteval auto annotations_of_with(info R, info A)
   {
-    return annotations_of(R) | std::views::filter([A](auto R) {
+    return annotations_of_or_empty(R) | std::views::filter([A](auto R) {
              if(is_template(A))
              {
                return is_template_instance_of(type_of(R), A);
