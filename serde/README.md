@@ -1207,21 +1207,30 @@ collection does not continue. Both fold in real YAML; use `|` or `>` here.
 
 ### Not supported
 
-Each of these throws with a message naming the feature, rather than being
-mis-parsed:
+Each of these throws, rather than being mis-parsed:
 
-- anchors `&a` and aliases `*a`
-- explicit tags (`!!str`, `!foo`)
-- merge keys (`<<:`)
 - more than one document in a stream (a single leading `---` is accepted)
 - `%YAML` / `%TAG` directives
 - a tab used to indent a node
 - a multi-line **quoted** scalar, and a multi-line plain scalar inside a flow
   collection
 
-Explicit-key syntax (`? key`) is **not** in that list, and not because it works:
-`? a` is currently read as the plain scalar `"? a"` rather than refused. That is
-a gap, not a feature.
+These are **not** in that list, and not because they work. They are read as plain
+text, with no error, which is a gap and not a feature:
+
+| document | `yaml::value` |
+|---|---|
+| an anchor, `a: &b 1` | `{"a": "&b 1"}` |
+| an alias, `a: *b` | `{"a": "*b"}`, never the value of the anchor |
+| a tag, `a: !!str 1` or `a: !foo 1` | `{"a": "!!str 1"}`, `{"a": "!foo 1"}` |
+| a merge key, `<<: *b` | a key named `<<` with the text `*b`, nothing is merged |
+| an explicit key, `? a` | the text `? a` |
+| an anchor or a tag, then a deeper list: `a: !!seq`, `  - 1`, `  - 2` | `{"a": "!!seq - 1 - 2"}`, the list is folded into the text |
+| an anchor or a tag on a line of its own above the root, `&r`, `a: 1` | the text `&r`, the rest of the document is lost |
+
+A `std::string` gets the same text. A number or a `bool` throws, since the text is
+none, and so does an anchor or a tag with a block mapping below it. Do not load a
+document that uses them.
 
 Over-indentation inside a block is an error rather than being tolerated, which
 is stricter than most YAML readers. Since a plain value does continue onto

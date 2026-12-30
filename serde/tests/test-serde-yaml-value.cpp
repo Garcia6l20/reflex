@@ -158,3 +158,22 @@ TEST_CASE("yaml value: an entry of a sequence is no key")
           {"- b", 2}
   });
 }
+
+TEST_CASE("yaml value: a text that starts like a number")
+{
+  for(const std::string text : {"0x4-rev", "0x",  "0o",   "0o8", "0xg", "0x1p3", "0x1_0", "0o17z",
+                                "0x4 b",   "0x4", "0o17", "1e",  "1-2", "12:30", "+0x1",  "-0x1",
+                                "0b1",     "1_0", ".",    "-",   "+",   ".e1",   "01"})
+  {
+    CAPTURE(text);
+    const yaml::value value{text};
+    CHECK(yv_load<yaml::value>(yv_dump(value)) == value);
+    const yaml::value nested{yaml::object{{text, yaml::value{yaml::array{value, value}}}}};
+    CHECK(yv_load<yaml::value>(yv_dump(nested)) == nested);
+    CHECK(yv_load<bson::value>(yv_dump(bson::value{text})) == bson::value{text});
+  }
+  CHECK_EQ(yv_dump(yaml::value{std::string{"0x4-rev"}}), "0x4-rev");
+  CHECK(yv_load<yaml::value>("0x1F\n") == yaml::value{31.0});
+  CHECK(yv_load<yaml::value>("0o17\n") == yaml::value{15.0});
+  CHECK(yv_load<yaml::value>("0x4-rev\n") == yaml::value{std::string{"0x4-rev"}});
+}

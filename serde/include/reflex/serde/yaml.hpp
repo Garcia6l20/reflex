@@ -2300,7 +2300,8 @@ REFLEX_EXPORT namespace reflex::serde::yaml
       }
       // yaml::number is a double, and the floating-point parse knows no base
       // prefix: hex and octal go through the integral parser, then widen.
-      if(s.text.starts_with("0x") or s.text.starts_with("0o"))
+      if((s.text.starts_with("0x") or s.text.starts_with("0o"))
+         and detail::matches_int<detail::yaml_numbers>(s.text))
       {
         return static_cast<yaml::number>(
             detail::parse_number<detail::yaml_numbers, long long>(s.text, "YAML"));
