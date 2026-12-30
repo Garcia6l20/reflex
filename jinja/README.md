@@ -82,6 +82,38 @@ An unknown variable evaluates to `null`. A call resolves against `funcs` first
 and the [builtin table](#builtins) second, and an unknown name throws naming
 itself.
 
+A key that a map does not hold evaluates to `null` too, and rendering never adds
+one to a bound map:
+
+```cpp
+std::map<std::string, int> ports{{"http", 80}};
+expr::context ctx{"ports"_na = ports};
+
+render(parse("{{ ports.https }}"), ctx);                // null
+render(parse("{{ ports.https | default(443) }}"), ctx); // 443
+ports.size();                                           // 1
+```
+
+The keys may be `char` too, or an enum with a formatter, `{{ limits.red }}`. A
+name that is no key of the map's type, `{{ limits.nosuch }}`, is `null` like a key
+that is not there.
+
+A path through a missing key, `{{ ports.https.name }}`, is `null` as well. These
+throw on a `null`, for a missing key as for an unknown variable:
+
+- arithmetic and the ordering operators, `{{ ports.https + 1 }}`,
+  `{% if ports.https > 1024 %}`,
+- most filters, `{{ ports.https | abs }}`,
+- `{% for %}`,
+- a member after an index or a parenthesis, `{{ (ports.https).name }}`.
+
+`default` gives a value to go on with, `{{ (ports.https | default(0)) + 1 }}`.
+`==` and `!=` do not throw, and a `null` equals neither `0`, `""` nor `false`.
+
+A name that a bound aggregate has no member for throws. A type with a
+`serde::object_visitor` of your own is read through its `lookup`. Without one its
+call operator is used, and an entry that it adds on a miss is added here too.
+
 ---
 
 ## Tags

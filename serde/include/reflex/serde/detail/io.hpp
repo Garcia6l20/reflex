@@ -20,6 +20,7 @@
 #include <utility>
 
 #include <reflex/scope_guard.hpp>
+#include <reflex/serde.hpp>
 #include <reflex/serde/comments.hpp>
 #endif
 
@@ -111,6 +112,26 @@ REFLEX_EXPORT namespace reflex::serde::detail
     using type                      = typename OutputIt::container_type;
     static constexpr bool available = true;
   };
+
+  /** @brief An iterator that appends to a string, whose text can be read while it is written. */
+  template <typename OutputIt>
+  concept reads_back_c =
+      requires { typename OutputIt::container_type; }
+      and std::same_as<OutputIt, std::back_insert_iterator<typename OutputIt::container_type>>
+      and std::convertible_to<typename OutputIt::container_type const&, std::string_view>;
+
+  /** @brief The text of the string @p out appends to, valid until the next write. */
+  template <reads_back_c OutputIt> std::string_view text_of(OutputIt const& out)
+  {
+    struct access : OutputIt
+    {
+      static typename OutputIt::container_type const& get(OutputIt const& it)
+      {
+        return *(it.*(&access::container));
+      }
+    };
+    return access::get(out);
+  }
 
   // Shared serializer state and entry point. A backend serializer derives from
   // this, declares a `format_name` (and an optional `format_hint`) static member
@@ -370,6 +391,79 @@ REFLEX_EXPORT namespace reflex::serde::detail
     }
   }
 
+  /** @brief The output of a serializer that writes one element of an outer one, for the overload of
+   * a type a backend cannot take apart. Values reach @p Sink through serialize.
+   */
+  template <typename Sink> struct element_output
+  {
+    using difference_type = std::ptrdiff_t;
+
+    Sink* sink = nullptr;
+
+    element_output& operator*()
+    {
+      return *this;
+    }
+    element_output& operator++()
+    {
+      return *this;
+    }
+    element_output operator++(int)
+    {
+      return *this;
+    }
+    template <typename Byte>
+      requires(sizeof(Byte) == 1)
+    element_output& operator=(Byte)
+    {
+      throw std::logic_error("An element is written with serialize, not as raw text or bytes");
+    }
+  };
+
+  /** @brief The input of a deserializer that reads one element of an outer one. It holds nothing:
+   * values come from @p Source through load.
+   */
+  template <typename Source> struct element_input
+  {
+    using value_type      = std::byte;
+    using difference_type = std::ptrdiff_t;
+
+    std::byte operator*() const
+    {
+      return {};
+    }
+    element_input& operator++()
+    {
+      return *this;
+    }
+    element_input operator++(int)
+    {
+      return *this;
+    }
+    bool operator==(element_input const&) const = default;
+  };
+
+  /** @brief The deserializer @p De over an element_input, with the source it reads. */
+  template <typename De, typename Source> struct element_deserializer : De
+  {
+    Source source;
+
+    explicit element_deserializer(Source from)
+        : De(element_input<Source>{}, element_input<Source>{}), source{from}
+    {}
+  };
+
+  /** @brief Marks the one value of an element as written or read.
+   * @throws std::logic_error at the second one
+   */
+  inline void take_element(bool& taken)
+  {
+    if(std::exchange(taken, true))
+    {
+      throw std::logic_error("An overload wrote or read more than one value for one element");
+    }
+  }
+
   // What load<T>() reads: T, or the backend's default_load_type when T is omitted.
   template <typename Backend, typename T> struct loaded_type
   {
@@ -530,17 +624,27 @@ REFLEX_EXPORT namespace reflex::serde::detail
       }
       else
       {
-        serde::commented<T> out{};
-        self.comments_.active = true;
-        scope_guard reset{[&self] {
-          self.comments_.active = false;
-          self.comments_.slot   = {};
-        }};
-        self.begin_commented(out.comments);
-        self.comments_.slot.give(out.comments);
-        out.value = self.template load<T>();
-        self.end_commented(out.comments);
-        return out;
+        auto read = [&self] {
+          serde::commented<T> out{};
+          self.comments_.active = true;
+          scope_guard reset{[&self] {
+            self.comments_.active = false;
+            self.comments_.slot   = {};
+          }};
+          self.begin_commented(out.comments);
+          self.comments_.slot.give(out.comments);
+          out.value = self.template load<T>();
+          self.end_commented(out.comments);
+          return out;
+        };
+        if constexpr(checks_trailing_c<backend>)
+        {
+          return self.outermost(read);
+        }
+        else
+        {
+          return read();
+        }
       }
     }
   };

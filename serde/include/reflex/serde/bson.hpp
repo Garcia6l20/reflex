@@ -59,7 +59,8 @@ static_assert(bson_scalar_c<bson::code_w_scope> and not seq_c<bson::code_w_scope
 
 template <typename T>
 concept byte_seq_c =
-    seq_c<T> and std::same_as<typename std::remove_cvref_t<T>::value_type, std::byte>;
+    serde::detail::sequence_c<T>
+    and std::same_as<typename std::remove_cvref_t<T>::value_type, std::byte>;
 
 enum class bson_type : std::uint8_t
 {
@@ -428,11 +429,12 @@ constexpr void write_document_value(bytes& out, std::string_view key, T const& v
   append_element_header(out, detail::bson_type::document, key);
 
   make_document(out, [&](bytes& doc) {
-    if constexpr(map_c<T>)
+    if constexpr(serde::detail::entries_c<T>)
     {
+      std::string scratch;
       for(auto const& [member_key, member_value] : value)
       {
-        write_element(doc, std::string_view(member_key), member_value);
+        write_element(doc, serde::detail::key_name(member_key, scratch), member_value);
       }
     }
     else
@@ -475,11 +477,19 @@ constexpr void write_array_value(bytes& out, std::string_view key, T const& valu
   });
 }
 
+/** @brief Writes @p value through its serialize overload, as the element @p key. */
+template <typename T>
+void write_overloaded(bytes& out, std::string_view key, T const& value);
+
 template <typename T> constexpr void write_element(bytes& out, std::string_view key, T const& value)
 {
   using value_t = std::decay_t<T>;
 
-  if constexpr(std::same_as<value_t, null_t>)
+  if constexpr(serde::detail::opaque_c<value_t>)
+  {
+    write_overloaded(out, key, value);
+  }
+  else if constexpr(std::same_as<value_t, null_t>)
   {
     append_element_header(out, detail::bson_type::null, key);
   }
@@ -631,11 +641,11 @@ template <typename T> constexpr void write_element(bytes& out, std::string_view 
     append(out, std::byte{0x00});
     out.append_range(value);
   }
-  else if constexpr(seq_c<value_t>)
+  else if constexpr(serde::detail::sequence_c<value_t>)
   {
     write_array_value(out, key, value);
   }
-  else if constexpr(map_c<value_t> or aggregate_c<value_t>)
+  else if constexpr(serde::detail::entries_c<value_t> or serde::detail::members_c<value_t>)
   {
     write_document_value(out, key, value);
   }
@@ -657,14 +667,17 @@ template <typename T> constexpr void write_element(bytes& out, std::string_view 
 template <typename T> constexpr void encode_root(bytes& out, T const& value)
 {
   using U = std::decay_t<T>;
-  if constexpr(map_c<U> or (aggregate_c<U> and !bson_scalar_c<U> and !seq_c<U>))
+  if constexpr(
+      serde::detail::entries_c<U>
+      or (serde::detail::members_c<U> and !bson_scalar_c<U> and !serde::detail::sequence_c<U>))
   {
     make_document(out, [&](bytes& doc) {
       if constexpr(map_c<U>)
       {
+        std::string scratch;
         for(auto const& [member_key, member_value] : value)
         {
-          write_element(doc, std::string_view(member_key), member_value);
+          write_element(doc, serde::detail::key_name(member_key, scratch), member_value);
         }
       }
       else
@@ -715,6 +728,38 @@ REFLEX_EXPORT namespace reflex::serde::bson
     static constexpr std::string_view format_name = "BSON";
   };
 
+  namespace detail
+  {
+  /** @brief The element an overload writes. */
+  struct element_sink
+  {
+    bytes*           out = nullptr;
+    std::string_view key;
+    bool             taken = false;
+  };
+
+  using element_serializer = serializer<serde::detail::element_output<element_sink>>;
+
+  /** @brief The element an overload reads, from the document @p De reads. */
+  template <typename De> struct element_source
+  {
+    De*       document = nullptr;
+    bson_type type{};
+    bool      taken = false;
+  };
+  } // namespace detail
+
+  template <typename T>
+    requires(not serde::detail::opaque_c<T>)
+  auto tag_invoke(
+      tag_default_t<serde::serialize>, detail::element_serializer & ser, T const& value)
+  {
+    auto out = ser.out();
+    serde::detail::take_element(out.sink->taken);
+    detail::write_element(*out.sink->out, out.sink->key, value);
+    return out;
+  }
+
   template <typename... TArgs>
   serializer(std::vector<TArgs...>&)
       -> serializer<std::back_insert_iterator<std::vector<TArgs...>>>;
@@ -745,6 +790,8 @@ REFLEX_EXPORT namespace reflex::serde::bson
   template <std::input_iterator It, read_options Opts = read_options{}> class deserializer
   {
   public:
+    static constexpr std::string_view format_name = "BSON";
+
     static constexpr read_options read_opts = Opts;
 
     using range_type = std::ranges::subrange<It, It>;
@@ -1188,7 +1235,19 @@ REFLEX_EXPORT namespace reflex::serde::bson
     {
       using value_t = std::decay_t<T>;
 
-      if constexpr(std::same_as<value_t, null_t>)
+      if constexpr(serde::detail::opaque_c<value_t>)
+      {
+        using source_type  = detail::element_source<deserializer>;
+        using element_base = bson::deserializer<serde::detail::element_input<source_type>, Opts>;
+        serde::detail::element_deserializer<element_base, source_type> element{
+            source_type{this, type}};
+        value = static_cast<element_base&>(element).template load<value_t>();
+        if(not element.source.taken)
+        {
+          throw std::logic_error("BSON: a deserialize overload read no value for its element");
+        }
+      }
+      else if constexpr(std::same_as<value_t, null_t>)
       {
         if(type != detail::bson_type::null)
         {
@@ -1358,7 +1417,7 @@ REFLEX_EXPORT namespace reflex::serde::bson
           std::ranges::fill(std::span{value}.subspan(n), std::byte{0});
         }
       }
-      else if constexpr(seq_c<value_t>)
+      else if constexpr(serde::detail::sequence_c<value_t>)
       {
         if(type != detail::bson_type::array)
         {
@@ -1376,7 +1435,7 @@ REFLEX_EXPORT namespace reflex::serde::bson
           push(std::move(elem));
         });
       }
-      else if constexpr(map_c<value_t>)
+      else if constexpr(serde::detail::entries_c<value_t>)
       {
         if(type != detail::bson_type::document)
         {
@@ -1386,7 +1445,7 @@ REFLEX_EXPORT namespace reflex::serde::bson
         read_document([this, &value](detail::bson_type elem_type, std::string_view key) {
           typename value_t::mapped_type mapped{};
           read_element(elem_type, mapped);
-          value[typename value_t::key_type{key}] = std::move(mapped);
+          serde::detail::store_entry(value, key, std::move(mapped));
         });
       }
       else if constexpr(
@@ -1851,6 +1910,7 @@ REFLEX_EXPORT namespace reflex::serde::bson
       -> deserializer<std::istreambuf_iterator<CharT>>;
 
   template <bson_output_iterator_c OutputIt, typename T>
+    requires(not serde::detail::opaque_c<T>)
   OutputIt tag_invoke(tag_default_t<serde::serialize>, serializer<OutputIt> & ser, T const& value)
   {
     // When the serializer was handed the byte container itself, encode straight into it,
@@ -1930,7 +1990,25 @@ REFLEX_EXPORT namespace reflex::serde::bson
     return deserialize(de, std::type_identity<bson::value>{});
   }
 
+  template <typename De, read_options Opts, typename T>
+    requires(not serde::detail::opaque_c<T>)
+  T tag_invoke(
+      tag_default_t<serde::deserialize>,
+      deserializer<serde::detail::element_input<detail::element_source<De>>, Opts>& de,
+      std::type_identity<T>)
+  {
+    using source_type = detail::element_source<De>;
+    using element     = serde::detail::element_deserializer<
+            deserializer<serde::detail::element_input<source_type>, Opts>, source_type>;
+    auto& source = static_cast<element&>(de).source;
+    serde::detail::take_element(source.taken);
+    T value{};
+    source.document->read_element(source.type, value);
+    return value;
+  }
+
   template <std::input_iterator It, read_options Opts, typename T>
+    requires(not serde::detail::opaque_c<T>)
   T tag_invoke(
       tag_default_t<serde::deserialize>, deserializer<It, Opts> & de, std::type_identity<T>)
   {
@@ -1968,7 +2046,7 @@ REFLEX_EXPORT namespace reflex::serde::bson
         {
           typename U::mapped_type mapped{};
           de.read_element(type, mapped);
-          value[typename U::key_type{key}] = std::move(mapped);
+          serde::detail::store_entry(value, key, std::move(mapped));
         }
         else
         {
@@ -2004,6 +2082,18 @@ REFLEX_EXPORT namespace reflex::serde::bson
 
 namespace reflex::serde::bson::detail
 {
+template <typename T>
+void write_overloaded(bytes& out, std::string_view key, T const& value)
+{
+  element_sink       sink{&out, key};
+  element_serializer ser{serde::detail::element_output<element_sink>{&sink}};
+  serialize(ser, value);
+  if(not sink.taken)
+  {
+    throw std::logic_error("BSON: a serialize overload wrote no value for its element");
+  }
+}
+
 inline constexpr std::array<std::string_view, 16> ext_json_keys{
     "$binary",        "$code",         "$date",      "$dbPointer",  "$maxKey", "$minKey",
     "$numberDecimal", "$numberDouble", "$numberInt", "$numberLong", "$oid",    "$regularExpression",

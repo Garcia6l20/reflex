@@ -31,7 +31,7 @@ REFLEX_EXPORT namespace reflex::serde::json
       template for(constexpr auto t : var_type::infos::base_types)
       {
         using T = [:t:];
-        if constexpr(aggregate_c<T>)
+        if constexpr(serde::detail::members_c<T>)
         {
           types.push_back(t);
         }
@@ -99,9 +99,9 @@ REFLEX_EXPORT namespace reflex::serde::json
   }
 
   // The cold half: \u, and every malformed escape. `next` yields the next body
-  // byte and throws when there is none, `emit` takes the decoded byte. Both
+  // byte and throws when there is none, `put` takes the decoded byte. Both
   // cursors share this so the escape semantics exist in exactly one place.
-  template <typename Next, typename Emit> void decode_rare_escape(char esc, Next&& next, Emit&& emit)
+  template <typename Next, typename Emit> void decode_rare_escape(char esc, Next&& next, Emit&& put)
   {
     switch(esc)
     {
@@ -118,7 +118,7 @@ REFLEX_EXPORT namespace reflex::serde::json
         {
           throw std::runtime_error("\\uXXXX escapes not implemented");
         }
-        emit(static_cast<char>(cp));
+        put(static_cast<char>(cp));
         return;
       }
       default:
@@ -127,16 +127,16 @@ REFLEX_EXPORT namespace reflex::serde::json
   }
 
   // One escape, whichever kind. The common seven stay inline at the call site.
-  template <typename Next, typename Emit> void decode_escape(Next&& next, Emit&& emit)
+  template <typename Next, typename Emit> void decode_escape(Next&& next, Emit&& put)
   {
     const char esc    = next();
     const int  simple = simple_escape(esc);
     if(simple >= 0)
     {
-      emit(static_cast<char>(simple));
+      put(static_cast<char>(simple));
       return;
     }
-    decode_rare_escape(esc, next, emit);
+    decode_rare_escape(esc, next, put);
   }
 
   // What may legally follow a number: a structural character, or whitespace
@@ -434,6 +434,7 @@ REFLEX_EXPORT namespace reflex::serde::json
     [[gnu::always_inline]] static inline void
         read_member_value(De& de, Map& value, Cap& cap, std::string_view key)
     {
+      serde::detail::check_new_key(value, key);
       auto load_member = [&de, &cap, &value]<typename V>(V& v) {
         cap.enter(value, v);
         load_object_member(de, v);
@@ -711,9 +712,9 @@ REFLEX_EXPORT namespace reflex::serde::json
     template <typename Ser, typename Agg>
     static void write_commented_object(Ser& ser, Agg const& value)
     {
-      using node_type       = serde::comments_of<Agg>;
-      auto&            emit = ser.comments_;
-      node_type const* node = emit.slot.template take<node_type const>();
+      using node_type        = serde::comments_of<Agg>;
+      auto&            state = ser.comments_;
+      node_type const* node  = state.slot.template take<node_type const>();
       std::string_view deferred;
 
       typename Ser::nest members;
@@ -763,7 +764,7 @@ REFLEX_EXPORT namespace reflex::serde::json
         {
           if(node != nullptr)
           {
-            emit.slot.give(node->[:node_member:]);
+            state.slot.give(node->[:node_member:]);
           }
         }
         reflex::visit(
@@ -771,8 +772,8 @@ REFLEX_EXPORT namespace reflex::serde::json
               write_alternative<std::remove_cvref_t<decltype(member_value)>>(ser, v);
             },
             member_value);
-        const bool written_inside = emit.slot.node == nullptr;
-        emit.slot                 = {};
+        const bool written_inside = state.slot.node == nullptr;
+        state.slot                = {};
         if(node != nullptr and (scalar_node or not written_inside))
         {
           deferred = serde::comment(node->[:node_member:]).trailing;
@@ -881,6 +882,16 @@ REFLEX_EXPORT namespace reflex::serde::json
     }
     return {std::move(out), first_kept};
   }
+
+  /** @brief How many reads of one deserializer are running, one inside the other. */
+  struct read_depth
+  {
+    std::size_t running = 0;
+  };
+
+  /** @brief Stands in for read_depth in a reader that ignores what follows the value. */
+  struct no_read_depth
+  {};
   } // namespace detail
 
   /** @brief Output options of json::serializer, its second template argument. */
@@ -898,6 +909,7 @@ REFLEX_EXPORT namespace reflex::serde::json
     bool                comments        = false;
     bool                trailing_commas = false;
     serde::unknown_keys unknown_keys    = serde::unknown_keys::error;
+    serde::trailing     trailing        = serde::trailing::ignore;
 
     constexpr bool operator==(read_options const&) const = default;
   };
@@ -949,6 +961,17 @@ REFLEX_EXPORT namespace reflex::serde::json
         }
       }
       return Opts.indent;
+    }
+
+    /** @brief Writes an object key as a JSON string. */
+    template <typename K> void write_key(K const& key)
+    {
+      static_assert(
+          not serde::detail::overridden_key_c<K, serializer>
+              and not serde::detail::overridden_text_c<K, serializer>,
+          serde::detail::overridden_key_error<K>());
+      std::string scratch;
+      detail::write_quoted(*this, serde::detail::key_name(key, scratch));
     }
 
     /** @brief Writes a line break and the indent of the current depth. */
@@ -1224,7 +1247,7 @@ REFLEX_EXPORT namespace reflex::serde::json
       return ser.out();
     }
 
-    template <derives_c<derive_t<Format>> T>
+    template <serde::detail::formatted_c T>
     friend OutputIt tag_invoke(tag_t<serde::serialize>, serializer& ser, T const& value)
     {
       // The rendered text has to be scanned before it reaches the sink, so it
@@ -1243,7 +1266,7 @@ REFLEX_EXPORT namespace reflex::serde::json
       return ser.out();
     }
 
-    template <seq_c Seq>
+    template <serde::detail::sequence_c Seq>
     friend OutputIt tag_invoke(tag_t<serde::serialize>, serializer& ser, Seq const& value)
     {
       ser.write_char('[');
@@ -1278,13 +1301,13 @@ REFLEX_EXPORT namespace reflex::serde::json
       return ser.out();
     }
 
-    template <pair_c Pair>
+    template <serde::detail::entry_c Pair>
     friend OutputIt tag_invoke(tag_t<serde::serialize>, serializer& ser, Pair const& value)
     {
       ser.write_char('{');
       nest entry;
       entry.item(ser);
-      serialize(ser, value.first);
+      ser.write_key(value.first);
       ser.write_raw(key_separator);
       reflex::visit(
           [&ser](const auto& v) {
@@ -1295,11 +1318,12 @@ REFLEX_EXPORT namespace reflex::serde::json
       return ser.out();
     }
 
-    template <map_c Map>
+    template <serde::detail::entries_c Map>
     friend OutputIt tag_invoke(tag_t<serde::serialize>, serializer& ser, Map const& value)
     {
       static_assert(
-          not serde::detail::ext_json_type_v<std::remove_cvref_t<typename Map::key_type>>,
+          serde::detail::hooked_key_c<typename Map::key_type>
+              or not serde::detail::ext_json_type_v<std::remove_cvref_t<typename Map::key_type>>,
           std::string(display_string_of(dealias(^^typename Map::key_type)))
               + " cannot be a JSON object key: its Extended JSON form is a document, not a "
                 "string");
@@ -1311,7 +1335,7 @@ REFLEX_EXPORT namespace reflex::serde::json
       for(const auto& [key, val] : value)
       {
         entries.item(ser);
-        serialize(ser, key);
+        ser.write_key(key);
         ser.write_raw(key_separator);
         reflex::visit(
             [&ser]<typename U>(const U& v) {
@@ -1371,8 +1395,13 @@ REFLEX_EXPORT namespace reflex::serde::json
   serializer(std::ostringstream & out) -> serializer<std::ostreambuf_iterator<char>>;
   REFLEX_SERDE_TAGGED_SERIALIZER_DEDUCTION_GUIDES(serializer);
 
-  template <typename OutputIt, options Opts, aggregate_c Agg, typename TagT = std::false_type>
-    requires(not(str_c<Agg> or seq_c<Agg>)) // std::array<char> may be considered as an aggregate
+  template <
+      typename OutputIt,
+      options                  Opts,
+      serde::detail::members_c Agg,
+      typename TagT = std::false_type>
+    // std::array<char> may be considered as an aggregate
+    requires(not(str_c<Agg> or serde::detail::sequence_c<Agg>))
   OutputIt tag_invoke(
       tag_default_t<serde::serialize>, serializer<OutputIt, Opts> & ser, Agg const& value,
       TagT = {})
@@ -1442,6 +1471,8 @@ REFLEX_EXPORT namespace reflex::serde::json
   public:
     using base::at_end;
     using base::base;
+
+    static constexpr std::string_view format_name = "JSON";
 
     static constexpr read_options read_opts = Opts;
 
@@ -1517,10 +1548,38 @@ REFLEX_EXPORT namespace reflex::serde::json
 
   private:
     friend base;
+    friend serde::deserialize_cpo;
     friend struct detail::json_access;
 
     [[no_unique_address]] typename[:Opts.comments ? ^^detail::comment_capture
                                                   : ^^serde::detail::no_comment_state:] comments_{};
+
+    [[no_unique_address]] typename[:Opts.trailing == serde::trailing::error
+                                        ? ^^detail::read_depth
+                                        : ^^detail::no_read_depth:] depth_{};
+
+    /** @brief Calls @p read, and when no other read is running throws if it left anything but
+     * whitespace and accepted comments. Called by deserialize and load_commented, which nest.
+     */
+    template <typename Read>
+    std::invoke_result_t<Read&> outermost(Read&& read)
+      requires(Opts.trailing == serde::trailing::error)
+    {
+      auto value = [this, &read] {
+        ++depth_.running;
+        scope_guard leave{[this] { --depth_.running; }};
+        return read();
+      }();
+      if(depth_.running == 0)
+      {
+        ltrim();
+        if(not at_end())
+        {
+          throw std::runtime_error("Unexpected text after the JSON value");
+        }
+      }
+      return value;
+    }
 
     /** @brief Reads the document header into @p node's leading lines, called by load_commented. */
     template <typename Node>
@@ -2187,7 +2246,7 @@ REFLEX_EXPORT namespace reflex::serde::json
       throw std::runtime_error("Expected 'true' or 'false'");
     }
 
-    template <derives_c<derive_t<Parse>> T>
+    template <serde::detail::parsed_c T>
     friend auto tag_invoke(tag_t<serde::deserialize>, deserializer& de, std::type_identity<T>)
     {
       auto token  = de.template load<heapless::string<64>>();
@@ -2201,7 +2260,7 @@ REFLEX_EXPORT namespace reflex::serde::json
       return std::move(result).value();
     }
 
-    template <seq_c Seq>
+    template <serde::detail::sequence_c Seq>
     friend auto tag_invoke(tag_t<serde::deserialize>, deserializer& de, std::type_identity<Seq>)
     {
       de.skip_to_value();
@@ -2346,7 +2405,7 @@ REFLEX_EXPORT namespace reflex::serde::json
       {
         return false;
       }
-      else if constexpr(not aggregate_c<T>)
+      else if constexpr(not serde::detail::members_c<T>)
       {
         return false;
       }
@@ -2401,10 +2460,14 @@ REFLEX_EXPORT namespace reflex::serde::json
         not(meta::is_template_instance_of(^^Map, ^^poly::var)
             // std::array<char> may be considered as a visitable object
             or str_c<Map>
-            or seq_c<Map>))
+            or serde::detail::sequence_c<Map>))
   auto tag_invoke(
       tag_default_t<serde::deserialize>, deserializer<InputIt, Opts> & de, std::type_identity<Map>)
   {
+    static_assert(
+        not serde::detail::overridden_keys<
+            Map, serializer<std::back_insert_iterator<std::string>>, true>(),
+        serde::detail::overridden_keys_error<Map>());
     if constexpr(Opts.comments and serde::detail::reflected_aggregate_c<Map>)
     {
       if(detail::json_access::commenting(de))
@@ -2413,6 +2476,14 @@ REFLEX_EXPORT namespace reflex::serde::json
       }
     }
     return detail::json_access::read_object<Map, false>(de);
+  }
+
+  template <typename InputIt, read_options Opts, serde::detail::unreadable_map_c Map>
+  Map tag_invoke(
+      tag_default_t<serde::deserialize>, deserializer<InputIt, Opts>&, std::type_identity<Map>)
+  {
+    static_assert(false, serde::detail::key_type_error<typename Map::key_type>());
+    std::unreachable();
   }
 
 } // namespace reflex::serde::json

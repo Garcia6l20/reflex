@@ -480,5 +480,5 @@ TEST_CASE("reflex::serde::yaml capture: an empty skipped key keeps its parent's 
   CHECK(ya_load_skip<ya_holder>("e:\n  a: 1\n  junk:\n  - x\n").value == ya_holder{{1}, 0});
   CHECK_THROWS_WITH(
       std::ignore = ya_load_skip<ya_holder>("e:\n  a: 1\n  junk:\n- x\nb: 2\n"),
-      "YAML: expected ':' after the key '- x'");
+      doctest::Contains("YAML: expected a key and found '- '"));
 }

@@ -57,16 +57,69 @@ REFLEX_EXPORT namespace reflex::meta
     }
   };
 
-  consteval auto member_named(
-      meta::info R, std::string_view name, access_context ctx = access_context::current())
-      -> meta::info
+  /** @brief The member of @p R whose identifier is @p name.
+   *
+   * @param R the scope to search: a class type, or any scope `members_of` accepts
+   * @param name the identifier to match, compared exactly
+   * @param ctx the access context the lookup is performed from. Defaults to the
+   *        caller's, so a private member is found from inside its own class and
+   *        not from outside it. Pass `access_context::unchecked()` to ignore
+   *        access entirely
+   * @param recursive when true, and @p R is a class type, base classes are
+   *        searched as well
+   * @return the member, or `meta::null` when @p name names nothing reachable
+   *
+   * A recursive lookup takes @p R's own members first, so a member shadows one
+   * of the same name in a base. Bases are then searched depth first in
+   * declaration order and the first match wins, which means a name declared in
+   * two unrelated bases resolves to the one declared first rather than being
+   * reported as ambiguous. A member that @p ctx cannot access does not shadow:
+   * from outside @p R, its private member does not hide a public one of a base,
+   * where C++ name lookup stops at the private one and refuses it.
+   *
+   * ```cpp
+   * struct base    { int value; };
+   * struct derived : base { int other; };
+   *
+   * static_assert(member_named(^^derived, "value") == meta::null);
+   * static_assert(member_named(^^derived, "value", true) != meta::null);
+   * ```
+   */
+  consteval auto member_named(meta::info       R,
+                              std::string_view name,
+                              access_context   ctx       = access_context::current(),
+                              bool             recursive = false) -> meta::info
   {
     for(std::meta::info field : members_of(R, ctx) | std::views::filter(has_identifier))
     {
       if(identifier_of(field) == name)
         return field;
     }
+    if(recursive and is_type(R) and is_class_type(R))
+    {
+      for(auto base : bases_of(R, ctx))
+      {
+        if(auto found = member_named(dealias(type_of(base)), name, ctx, true); found != null)
+        {
+          return found;
+        }
+      }
+    }
     return null;
+  }
+
+  /** @brief The member of @p R whose identifier is @p name, searching bases.
+   *
+   * Spelling of the same lookup that puts @p recursive next to the name, for
+   * the common case where the default access context is wanted. @p ctx stays a
+   * default argument so it is still evaluated at the call site.
+   */
+  consteval auto member_named(meta::info       R,
+                              std::string_view name,
+                              bool             recursive,
+                              access_context   ctx = access_context::current()) -> meta::info
+  {
+    return member_named(R, name, ctx, recursive);
   }
 
   template <std::size_t template_max_args = 16> consteval bool has_call_operator(meta::info R)
@@ -176,22 +229,99 @@ REFLEX_EXPORT namespace reflex::meta
     return false;
   }
 
-  consteval auto annotations_of_with(info R, info A)
+  /** @brief the annotations of @p R, empty for a template or an unnamed bit-field
+   *
+   * `annotations_of` describes a type, type alias, variable, function, function
+   * parameter, namespace, enumerator, base class relationship or non-static
+   * data member, and throws on anything else. A walk over a class runs into two
+   * of those: `members_of` hands back a member function template, a variable
+   * template and a nested class template alongside the rest, and it hands back
+   * an unnamed bit-field, which reports `is_nonstatic_data_member()` false.
+   * Both come back empty. An annotation is accepted on a template declaration
+   * and is readable on a specialization, so the emptiness is what the
+   * implementation can describe and not what the declaration carries.
+   *
+   * Anything else propagates. `annotations_of_with` takes a raw `info`, so a
+   * caller can reach `annotations_of` with a value reflection or a
+   * `data_member_spec`; both throw on GCC 16.2.1 and neither is a query anyone
+   * means to make, so they become a diagnostic instead of a member that
+   * silently fails to publish.
+   *
+   * The kind is tested up front rather than caught, since `try` is rejected
+   * under `-fno-exceptions` even in a consteval function.
+   */
+  consteval auto annotations_of_or_empty(info R) -> std::vector<info>
   {
-    return annotations_of(R) | std::views::filter([A](auto R) {
-             if(is_template(A))
-             {
-               return is_template_instance_of(type_of(R), A);
-             }
-             else if(is_type(A))
-             {
-               return decay(type_of(R)) == decay(A);
-             }
-             else
-             {
-               return constant_of(R) == constant_of(A);
-             }
-           });
+    if(is_template(R) or (is_bit_field(R) and not has_identifier(R)))
+    {
+      return {};
+    }
+    return annotations_of(R);
+  }
+
+  namespace detail
+  {
+  template <typename Visitor>
+  consteval void visit_annotations_of_with(info R, info A, Visitor visit)
+  {
+    if(is_type(A))
+    {
+      const auto wanted = decay(A);
+      for(auto a : annotations_of_or_empty(R))
+      {
+        if(decay(type_of(a)) == wanted and not visit(a))
+        {
+          return;
+        }
+      }
+    }
+    else if(is_template(A))
+    {
+      for(auto a : annotations_of_or_empty(R))
+      {
+        if(is_template_instance_of(type_of(a), A) and not visit(a))
+        {
+          return;
+        }
+      }
+    }
+    else
+    {
+      for(auto a : annotations_of_or_empty(R))
+      {
+        if(constant_of(a) == constant_of(A) and not visit(a))
+        {
+          return;
+        }
+      }
+    }
+  }
+
+  consteval auto first_annotation_of_with(info R, info A) -> info
+  {
+    info found = null;
+    visit_annotations_of_with(R, A, [&](info a) {
+      found = a;
+      return false;
+    });
+    return found;
+  }
+  } // namespace detail
+
+  /** @brief the annotations of @p R that match @p A, in the order they are written
+   *
+   * @param R any reflection `annotations_of_or_empty` takes
+   * @param A a type, for the annotations of that type, a template, for those of
+   *        a specialization of it, or a value, for those equal to it
+   */
+  consteval auto annotations_of_with(info R, info A) -> std::vector<info>
+  {
+    std::vector<info> found;
+    detail::visit_annotations_of_with(R, A, [&](info a) {
+      found.push_back(a);
+      return true;
+    });
+    return found;
   }
 
   /** @brief the value of @p R's annotation of type @p AnnotationType
@@ -204,24 +334,24 @@ REFLEX_EXPORT namespace reflex::meta
    */
   template <typename AnnotationType> consteval decltype(auto) annotation_value_of_with(info R)
   {
-    auto annotations = annotations_of_with(R, ^^AnnotationType);
-    if(annotations.empty())
+    const auto annotation = detail::first_annotation_of_with(R, ^^AnnotationType);
+    if(annotation == null)
     {
       REFLEX_META_ERROR("No such annotation", R);
     }
     else if constexpr(std::is_class_v<AnnotationType> or std::is_union_v<AnnotationType>)
     {
-      return extract<AnnotationType const&>(constant_of(annotations.front()));
+      return extract<AnnotationType const&>(constant_of(annotation));
     }
     else
     {
-      return extract<AnnotationType>(constant_of(annotations.front()));
+      return extract<AnnotationType>(constant_of(annotation));
     }
   }
 
   consteval bool has_annotation(info R, info A)
   {
-    return not std::ranges::empty(annotations_of_with(R, A));
+    return detail::first_annotation_of_with(R, A) != null;
   }
 
   consteval auto nonstatic_data_members_annotated_with(

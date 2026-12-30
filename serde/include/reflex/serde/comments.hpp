@@ -20,6 +20,7 @@
 #endif
 
 #include <reflex/const_check.hpp>
+#include <reflex/serde/single_value.hpp>
 
 REFLEX_EXPORT namespace reflex::serde
 {
@@ -81,7 +82,7 @@ REFLEX_EXPORT namespace reflex::serde
    */
   template <typename T>
   concept reflected_aggregate_c =
-      aggregate_c<T> and not str_c<T> and not seq_c<T> and not array_of_c<T> and not map_c<T>;
+      members_c<T> and not str_c<T> and not seq_c<T> and not array_of_c<T> and not map_c<T>;
 
   template <typename T> struct comment_holder;
 

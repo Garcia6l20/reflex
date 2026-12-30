@@ -123,11 +123,102 @@ REFLEX_EXPORT namespace reflex::serde
   }
   }
 
+  namespace detail
+  {
+  /** @brief A deserializer whose read options make text after the value an error. */
+  template <typename De>
+  concept checks_trailing_c = requires {
+    requires std::remove_cvref_t<De>::read_opts.trailing
+                 == decltype(std::remove_cvref_t<De>::read_opts.trailing)::error;
+  };
+  } // namespace detail
+
   inline constexpr struct serialize_cpo : customization_point_object
   {
   } serialize;
   inline constexpr struct deserialize_cpo : customization_point_object
   {
+    using customization_point_object::operator();
+
+    /** @brief Reads a @p T, and throws when the outermost read leaves text after it. */
+    template <detail::checks_trailing_c De, typename T>
+      requires customizable_c<deserialize_cpo, De&, std::type_identity<T>>
+    T operator()(this deserialize_cpo const& self, De& de, std::type_identity<T> type)
+    {
+      return de.outermost(
+          [&] -> T { return self.customization_point_object::operator()(de, type); });
+    }
   } deserialize;
+
+  namespace detail
+  {
+  /** @brief Stands for a @p K in a call, and finds the overloads written for @p K only: the ones of
+   * a serializer for every type with derive(Format) do not take it, nor the ones for a base.
+   */
+  template <typename K> struct key_probe
+  {
+    template <std::same_as<K> T> operator T const&() const;
+  };
+
+  /** @brief An enum with a serialize overload of its own for @p Ser, which is no map key. */
+  template <typename K, typename Ser>
+  concept overridden_key_c =
+      enum_key_c<K>
+      and not hooked_key_c<K>
+      and (tag_invocable_c<tag_t<serialize>, Ser&, key_probe<K> const&>
+           or (not derives_c<K, derive_t<Format>>
+               and tag_invocable_c<tag_t<serialize>, Ser&, K const&>));
+
+  /** @brief A string class with a serialize overload of its own for @p Ser, which may write another
+   * text than the one it converts to.
+   */
+  template <typename K, typename Ser>
+  concept overridden_text_c = std::is_class_v<K>
+                          and str_c<K>
+                          and not hooked_key_c<K>
+                          and not str_c<key_probe<K>>
+                          and tag_invocable_c<tag_t<serialize>, Ser&, key_probe<K> const&>;
+
+  /** @brief Whether @p Map has keys that @p Ser would write through an overload of their own, with
+   * @p Texts string classes too.
+   */
+  template <typename Map, typename Ser, bool Texts> consteval bool overridden_keys()
+  {
+    if constexpr(entries_c<Map> and not members_c<Map>)
+    {
+      return overridden_key_c<typename Map::key_type, Ser>
+          or (Texts and overridden_text_c<typename Map::key_type, Ser>);
+    }
+    else
+    {
+      return false;
+    }
+  }
+
+  template <typename Map> consteval std::string overridden_keys_error()
+  {
+    if constexpr(map_c<Map>)
+    {
+      return overridden_key_error<typename Map::key_type>();
+    }
+    else
+    {
+      return {};
+    }
+  }
+  } // namespace detail
+
+  template <typename Ser, detail::opaque_c T>
+  void tag_invoke(tag_default_t<serialize>, Ser&, T const&)
+  {
+    static_assert(false, detail::opaque_error<T>("serialize"));
+  }
+
+  template <typename De, detail::opaque_c T>
+  T tag_invoke(tag_default_t<deserialize>, De&, std::type_identity<T>)
+  {
+    static_assert(false, detail::opaque_error<T>("deserialize"));
+    std::unreachable();
+  }
 
 } // namespace reflex::serde

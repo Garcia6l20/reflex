@@ -44,13 +44,14 @@ REFLEX_EXPORT namespace reflex::serde::xml
   // XML text content holds a single scalar value. These map to the element's
   // text node; everything else nests as child elements (see xml_field_c).
   template <typename T>
-  concept xml_text_c = number_c<T>
-                    or std::same_as<T, bool>
-                    or std::same_as<T, char>
-                    or enum_c<T>
-                    or str_c<T>
-                    or char_array_c<T>
-                    or derives_c<T, derive_t<Format>>;
+  concept xml_text_c = not serde::detail::opaque_c<T>
+                   and (number_c<T>
+                        or std::same_as<T, bool>
+                        or std::same_as<T, char>
+                        or enum_c<T>
+                        or str_c<T>
+                        or char_array_c<T>
+                        or derives_c<T, derive_t<Format>>);
 
   // Marks a member as an XML attribute rather than a child element:
   //   struct Price { [[= xml::attribute]] std::string currency; double amount; };
@@ -158,12 +159,15 @@ REFLEX_EXPORT namespace reflex::serde::xml
 
   template <typename T>
   concept aggregate_element_c =
-      aggregate_c<T> and not str_c<T> and not seq_c<T> and not array_of_c<T>;
+      serde::detail::members_c<T>
+      and not str_c<T>
+      and not serde::detail::sequence_c<T>
+      and not array_of_c<T>;
 
   // A single element maps to text or a nested aggregate. Sequences of sequences
   // and optionals of sequences have no repeated-element representation.
   template <typename T>
-  concept xml_leaf_c = xml_text_c<T> or aggregate_element_c<T>;
+  concept xml_leaf_c = xml_text_c<T> or aggregate_element_c<T> or serde::detail::opaque_c<T>;
 
   // A member maps to a child element (or repeated elements). It is a leaf, an
   // optional leaf, or a sequence of leaves.
@@ -174,7 +178,7 @@ REFLEX_EXPORT namespace reflex::serde::xml
     {
       return xml_leaf_c<typename field_value<F>::type>;
     }
-    else if constexpr(seq_c<F> and not array_of_c<F>)
+    else if constexpr(serde::detail::sequence_c<F> and not array_of_c<F>)
     {
       return xml_leaf_c<typename F::value_type>;
     }
@@ -592,7 +596,7 @@ REFLEX_EXPORT namespace reflex::serde::xml
       }
       // an empty optional emits no element
     }
-    else if constexpr(seq_c<F> and not array_of_c<F>)
+    else if constexpr(serde::detail::sequence_c<F> and not array_of_c<F>)
     {
       if constexpr(commented)
       {
@@ -663,7 +667,7 @@ REFLEX_EXPORT namespace reflex::serde::xml
         {
           here = here and value.[:member:].has_value();
         }
-        else if constexpr(seq_c<F> and not array_of_c<F>)
+        else if constexpr(serde::detail::sequence_c<F> and not array_of_c<F>)
         {
           here = here and not value.[:member:].empty();
         }
@@ -1343,6 +1347,8 @@ REFLEX_EXPORT namespace reflex::serde::xml
     using base::cursor_;
 
   public:
+    static constexpr std::string_view format_name = "XML";
+
     // bulk_scan, rest() and skip() come from the shared cursor. The
     // using-declarations are load-bearing: the base is dependent, so
     // unqualified lookup inside this template would not find them.
@@ -2431,7 +2437,7 @@ REFLEX_EXPORT namespace reflex::serde::xml
                 if(cap.active)
                 {
                   constexpr auto cm      = serde::detail::comment_member_of<member>();
-                  constexpr bool is_seq  = seq_c<F> and not array_of_c<F>;
+                  constexpr bool is_seq  = serde::detail::sequence_c<F> and not array_of_c<F>;
                   constexpr bool is_tree = serde::detail::comment_tree_c<
                       std::remove_cvref_t<decltype(cap.node->[:cm:])>>;
                   if(cap.node == nullptr)
@@ -2457,7 +2463,7 @@ REFLEX_EXPORT namespace reflex::serde::xml
                   }
                 }
               }
-              if constexpr(seq_c<F> and not array_of_c<F>)
+              if constexpr(serde::detail::sequence_c<F> and not array_of_c<F>)
               {
                 using E = typename F::value_type;
                 value.[:member:].push_back(

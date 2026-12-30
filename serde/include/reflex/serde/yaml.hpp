@@ -161,12 +161,44 @@ REFLEX_EXPORT namespace reflex::serde::yaml
   // mapping. Leaving it out puts "k: v" after the parent's own "key: " and
   // produces "outer: k: v", which is not a document.
   template <typename T>
-  concept block_node_c = (aggregate_c<std::remove_cvref_t<T>>
-                          or seq_c<std::remove_cvref_t<T>>
-                          or map_c<std::remove_cvref_t<T>>
-                          or pair_c<std::remove_cvref_t<T>>
+  concept block_node_c = (serde::detail::members_c<std::remove_cvref_t<T>>
+                          or serde::detail::sequence_c<std::remove_cvref_t<T>>
+                          or serde::detail::entries_c<std::remove_cvref_t<T>>
+                          or serde::detail::entry_c<std::remove_cvref_t<T>>
                           or serde::detail::ext_json_type_v<std::remove_cvref_t<T>>)
                      and not str_c<std::remove_cvref_t<T>>;
+
+  /** @brief @p key as the writer spells it when @p Map has integer keys and @p key is one the way
+   * a value may be, `0x40` or `+1`, and as it is otherwise.
+   * @throws std::runtime_error when the integer is out of range
+   */
+  template <typename Map>
+  std::string_view written_key(std::string_view key, [[maybe_unused]] std::string& scratch)
+  {
+    if constexpr(serde::detail::entries_c<Map> and not serde::detail::members_c<Map>)
+    {
+      using key_type = typename Map::key_type;
+      if constexpr(serde::detail::decimal_key_c<key_type>)
+      {
+        std::optional<key_type> value;
+        try
+        {
+          value = serde::detail::parse_integer<yaml_numbers, key_type>(key, key, "YAML");
+        }
+        catch(std::runtime_error const&)
+        {
+          return key;
+        }
+        if(not value)
+        {
+          serde::detail::throw_key_range<key_type>(key);
+        }
+        scratch = serde::detail::key_text(*value);
+        return scratch;
+      }
+    }
+    return key;
+  }
 
   template <typename T> consteval std::size_t member_count()
   {
@@ -177,11 +209,11 @@ REFLEX_EXPORT namespace reflex::serde::yaml
   // goes inline as [] or {} - which is also the only way YAML can spell one.
   template <typename T> bool is_inline_empty(T const& value)
   {
-    if constexpr(seq_c<T> or map_c<T>)
+    if constexpr(serde::detail::sequence_c<T> or serde::detail::entries_c<T>)
     {
       return value.empty();
     }
-    else if constexpr(aggregate_c<T>)
+    else if constexpr(serde::detail::members_c<T>)
     {
       return member_count<T>() == 0 or serde::omits_every_member(value);
     }
@@ -609,7 +641,7 @@ REFLEX_EXPORT namespace reflex::serde::yaml
     template <typename T> bool inline_empty_(T const& value) const
     {
       if constexpr(
-          aggregate_c<T> and not seq_c<T> and not map_c<T>
+          serde::detail::members_c<T> and not serde::detail::sequence_c<T> and not map_c<T>
           and reflex::tag_invocable_c<tag_t<serde::serialize>, serializer&, T const&>)
       {
         return false;
@@ -715,6 +747,26 @@ REFLEX_EXPORT namespace reflex::serde::yaml
         this->write_raw("{}");
       }
       emit_footer_(serde::comment(node).footer);
+    }
+
+    /** @brief Writes a mapping key through the scalar writer, which quotes what would not read back
+     * as itself.
+     */
+    template <typename K> void write_key(K const& key)
+    {
+      static_assert(
+          not serde::detail::overridden_key_c<K, serializer>
+              and not serde::detail::overridden_text_c<K, serializer>,
+          serde::detail::overridden_key_error<K>());
+      if constexpr(serde::detail::integer_key_c<K> and not serde::detail::hooked_key_c<K>)
+      {
+        serialize(*this, key);
+      }
+      else
+      {
+        std::string scratch;
+        serialize(*this, serde::detail::key_name(key, scratch));
+      }
     }
 
     void write_dash()
@@ -852,7 +904,7 @@ REFLEX_EXPORT namespace reflex::serde::yaml
     // same decision as a mapping value, minus the leading space the "- "
     // already supplied and minus the line break: a block child starts right
     // after the dash, which is YAML's compact notation.
-    template <seq_c Seq>
+    template <serde::detail::sequence_c Seq>
     friend OutputIt tag_invoke(tag_t<serde::serialize>, serializer& ser, Seq const& value)
     {
       if(value.empty())
@@ -880,15 +932,9 @@ REFLEX_EXPORT namespace reflex::serde::yaml
     // rendered and re-quoted: that way an int key stays plain so it resolves
     // back to an int, while a std::string key goes through the scalar writer
     // and picks up quotes only when a plain form would change its type.
-    template <map_c Map>
+    template <serde::detail::entries_c Map>
     friend OutputIt tag_invoke(tag_t<serde::serialize>, serializer& ser, Map const& value)
     {
-      static_assert(
-          not detail::block_node_c<typename Map::key_type>,
-          std::string(display_string_of(dealias(^^typename Map::key_type)))
-              + " cannot be a YAML mapping key: a composite key needs the explicit-key syntax"
-                " ('? '), which this backend does not support");
-
       if(value.empty())
       {
         ser.write_raw("{}");
@@ -904,7 +950,7 @@ REFLEX_EXPORT namespace reflex::serde::yaml
           ser.newline();
         }
         first = false;
-        serialize(ser, key);
+        ser.write_key(key);
         ser.write_char(':');
         ser.write_member(val);
       }
@@ -913,11 +959,11 @@ REFLEX_EXPORT namespace reflex::serde::yaml
 
     // A standalone pair is a one-entry mapping. block_node_c names pair_c for
     // this reason.
-    template <pair_c Pair>
+    template <serde::detail::entry_c Pair>
     friend OutputIt tag_invoke(tag_t<serde::serialize>, serializer& ser, Pair const& value)
     {
       auto const block = ser.enter_block_();
-      serialize(ser, value.first);
+      ser.write_key(value.first);
       ser.write_char(':');
       ser.write_member(value.second);
       return ser.out();
@@ -935,7 +981,7 @@ REFLEX_EXPORT namespace reflex::serde::yaml
           value);
     }
 
-    template <derives_c<derive_t<Format>> T>
+    template <serde::detail::formatted_c T>
     friend OutputIt tag_invoke(tag_t<serde::serialize>, serializer& ser, T const& value)
     {
       // The rendered text has to be scanned by write_scalar before it reaches the
@@ -991,8 +1037,9 @@ REFLEX_EXPORT namespace reflex::serde::yaml
 
   // A block mapping, one "key: value" per line at this node's depth. No braces,
   // no separators: the extent of the mapping is its indentation.
-  template <typename OutputIt, options Opts, aggregate_c Agg>
-    requires(not(str_c<Agg> or seq_c<Agg>)) // std::array<char, N> is an aggregate
+  template <typename OutputIt, options Opts, serde::detail::members_c Agg>
+    // std::array<char, N> is an aggregate
+    requires(not(str_c<Agg> or serde::detail::sequence_c<Agg>))
   OutputIt tag_invoke(
       tag_default_t<serde::serialize>, serializer<OutputIt, Opts> & ser, Agg const& value)
   {
@@ -1060,6 +1107,7 @@ REFLEX_EXPORT namespace reflex::serde::yaml
     // buffer, not a pool - a key is consumed by object_visit_flat and dead
     // before the next one is read.
     std::string key_buf_;
+    bool        key_quoted_ = false;
 
     // A "---" has been seen, or content has started. Either way a second one is
     // a second document.
@@ -1585,7 +1633,7 @@ REFLEX_EXPORT namespace reflex::serde::yaml
         const std::string_view key = read_key();
         if(at_line_end() or peek_at(0) != ':')
         {
-          throw std::runtime_error(std::format("YAML: expected ':' after the key '{}'", key));
+          throw_no_value_(key);
         }
         advance();
         skip_separation();
@@ -1656,19 +1704,29 @@ REFLEX_EXPORT namespace reflex::serde::yaml
       // a block on the following lines. Only the indent of the next node tells
       // an absent value from a nested one, and next_content_line() is
       // idempotent so asking does not disturb the enclosing loop.
-      if(de.at_line_end())
+      if(de.at_no_value_())
       {
         const std::size_t next = de.next_content_line();
-        if(next == deserializer::npos or not de.deeper_than_block(next))
+        if(next == deserializer::npos or not de.holds_value_(next))
         {
           return std::nullopt;
         }
-        return de.template load<T>();
       }
       if(de.at_null())
       {
-        de.read_scalar();
-        return std::nullopt;
+        const detail::scalar s = de.read_scalar();
+        if(detail::is_null_text(s.text))
+        {
+          return std::nullopt;
+        }
+        if constexpr(str_c<T> and serde::detail::string_sink_c<T>)
+        {
+          return string_from_<T>(s.text);
+        }
+        else
+        {
+          throw std::runtime_error(std::format("YAML: expected a null, got '{}'", s.text));
+        }
       }
       return de.template load<T>();
     }
@@ -1763,16 +1821,20 @@ REFLEX_EXPORT namespace reflex::serde::yaml
       requires serde::detail::string_sink_c<Str>
     friend auto tag_invoke(tag_t<serde::deserialize>, deserializer& de, std::type_identity<Str>)
     {
-      const auto s = de.read_scalar();
+      return string_from_<Str>(de.read_scalar().text);
+    }
 
+    /** @brief @p text as a @p Str, which may have a fixed size. */
+    template <serde::detail::string_sink_c Str> static Str string_from_(std::string_view text)
+    {
       Str value{};
       if constexpr(requires { value.append(std::string_view{}); })
       {
-        value.append(std::string_view{s.text});
+        value.append(text);
       }
       else if constexpr(serde::detail::growable_string_sink_c<Str>)
       {
-        for(const char c : s.text)
+        for(const char c : text)
         {
           value.push_back(c);
         }
@@ -1780,7 +1842,7 @@ REFLEX_EXPORT namespace reflex::serde::yaml
       else
       {
         auto it = std::begin(value);
-        for(const char c : s.text)
+        for(const char c : text)
         {
           if(it == std::end(value))
           {
@@ -1821,7 +1883,7 @@ REFLEX_EXPORT namespace reflex::serde::yaml
             -> var_type
     {
       const std::size_t indent = de.next_content_line();
-      if(indent == deserializer::npos or not de.deeper_than_block(indent))
+      if(indent == deserializer::npos or not de.holds_value_(indent))
       {
         return var_type{}; // an absent value; the cursor stays parked
       }
@@ -1846,7 +1908,7 @@ REFLEX_EXPORT namespace reflex::serde::yaml
       return de.template resolve_scalar<var_type>();
     }
 
-    template <derives_c<derive_t<Parse>> T>
+    template <serde::detail::parsed_c T>
     friend auto tag_invoke(tag_t<serde::deserialize>, deserializer& de, std::type_identity<T>)
     {
       const auto s      = de.read_scalar();
@@ -1874,6 +1936,14 @@ REFLEX_EXPORT namespace reflex::serde::yaml
     bool deeper_than_block(std::size_t indent) const
     {
       return block_indent_ == no_block or indent > block_indent_;
+    }
+
+    /** @brief Whether the line at @p indent is the value of the key just read: it is deeper, or an
+     * entry of a sequence at the indent of the key.
+     */
+    bool holds_value_(std::size_t indent)
+    {
+      return deeper_than_block(indent) or (indent == block_indent_ and at_sequence_entry());
     }
 
     std::size_t block_indent() const
@@ -2055,15 +2125,18 @@ REFLEX_EXPORT namespace reflex::serde::yaml
       while(true)
       {
         skip_flow_space();
-        const std::string_view key = read_key();
+        const std::string_view spelled = read_key();
+        std::string            scratch;
+        const std::string_view key = detail::written_key<Map>(spelled, scratch);
         skip_flow_space();
         if(at_end() or peek_at(0) != ':')
         {
-          throw std::runtime_error(std::format("YAML: expected ':' after the key '{}'", key));
+          throw_no_value_(spelled);
         }
         advance();
         skip_flow_space();
 
+        serde::detail::check_new_key(value, key, spelled);
         auto load_member = [&]<typename V>(V& v) {
           v = this->template load<std::remove_cvref_t<V>>();
         };
@@ -2146,9 +2219,11 @@ REFLEX_EXPORT namespace reflex::serde::yaml
         }
         if(in_single)
         {
-          // A doubled '' closes and immediately reopens, which lands on the
-          // same answer as treating it as an escape.
-          if(c == '\'')
+          if(c == '\'' and peek_at(i + 1) == '\'')
+          {
+            ++i;
+          }
+          else if(c == '\'')
           {
             in_single = false;
           }
@@ -2167,12 +2242,12 @@ REFLEX_EXPORT namespace reflex::serde::yaml
           }
           continue;
         }
-        if(c == '\'')
+        if(i == 0 and c == '\'')
         {
           in_single = true;
           continue;
         }
-        if(c == '"')
+        if(i == 0 and c == '"')
         {
           in_double = true;
           continue;
@@ -2239,7 +2314,8 @@ REFLEX_EXPORT namespace reflex::serde::yaml
       }
       // yaml::number is a double, and the floating-point parse knows no base
       // prefix: hex and octal go through the integral parser, then widen.
-      if(s.text.starts_with("0x") or s.text.starts_with("0o"))
+      if((s.text.starts_with("0x") or s.text.starts_with("0o"))
+         and detail::matches_int<detail::yaml_numbers>(s.text))
       {
         return static_cast<yaml::number>(
             detail::parse_number<detail::yaml_numbers, long long>(s.text, "YAML"));
@@ -2252,18 +2328,61 @@ REFLEX_EXPORT namespace reflex::serde::yaml
       return yaml::string{s.text};
     }
 
+    /** @brief Whether the plain scalar that starts here is the next @p length characters. */
+    bool ends_value_(std::size_t length)
+    {
+      std::size_t end = length;
+      while(peek_at(end) == ' ' or peek_at(end) == '\t')
+      {
+        ++end;
+      }
+      const char c = peek_at(end);
+      return c == '\0' or is_break(c) or (c == '#' and end > length)
+          or (ctx_ == detail::scan_context::flow and detail::is_flow_indicator(c));
+    }
+
+    /** @brief Whether nothing but a comment is left on the line, where a value may start. */
+    bool at_no_value_()
+    {
+      return at_line_end() or peek_at(0) == '#';
+    }
+
+    /** @brief Whether the ':' at @p offset ends the plain scalar before it: white space, the end of
+     * the line or, in a flow collection, a flow indicator comes next.
+     */
+    bool ends_plain_(std::size_t offset)
+    {
+      const char next = peek_at(offset + 1);
+      return next == '\0' or next == ' ' or next == '\t' or is_break(next)
+          or (ctx_ == detail::scan_context::flow and detail::is_flow_indicator(next));
+    }
+
+    /** @brief Refuses @p key, the one read last, which no ':' follows. */
+    [[noreturn]] void throw_no_value_(std::string_view key) const
+    {
+      std::string       message = std::format("YAML: expected ':' after the key '{}'", key);
+      const std::size_t colon   = key_quoted_ ? key.npos : key.find(':');
+      if(colon != key.npos)
+      {
+        message += ". A ':' ends a key only with a space after it";
+        if(not key.substr(colon).starts_with("://"))
+        {
+          message += std::format(": '{}: {}'", key.substr(0, colon), key.substr(colon + 1));
+        }
+      }
+      throw std::runtime_error(message);
+    }
+
     // A mapping key, up to but not including its ':'.
     //
     // The view points into key_buf_ and stays valid only until the next call.
     // That is enough: object_visit_flat compares the key and copies whatever it
     // needs before it invokes the callback, so the value reader - which may
     // read another key - never runs while this one is still needed.
-    //
-    // A plain key may not contain a ':' at all, which is why the terminator
-    // here is the bare colon rather than the ": " a plain *value* stops at.
     std::string_view read_key()
     {
       const char c = peek();
+      key_quoted_  = c == '\'' or c == '"';
       if(c == '\'')
       {
         key_buf_ = read_single_quoted();
@@ -2274,26 +2393,14 @@ REFLEX_EXPORT namespace reflex::serde::yaml
         key_buf_ = read_double_quoted();
         return key_buf_;
       }
+      if(ctx_ == detail::scan_context::block and at_sequence_entry())
+      {
+        throw std::runtime_error(
+            "YAML: expected a key and found '- ', a sequence entry. A sequence is the value of a"
+            " key, or a document of its own");
+      }
 
-      key_buf_.clear();
-      while(not at_line_end())
-      {
-        const char ch = peek_at(0);
-        if(ch == ':')
-        {
-          break;
-        }
-        if(ctx_ == detail::scan_context::flow and detail::is_flow_indicator(ch))
-        {
-          break;
-        }
-        key_buf_.push_back(ch);
-        advance();
-      }
-      while(not key_buf_.empty() and (key_buf_.back() == ' ' or key_buf_.back() == '\t'))
-      {
-        key_buf_.pop_back();
-      }
+      read_plain_line_(key_buf_);
       return key_buf_;
     }
 
@@ -2314,7 +2421,11 @@ REFLEX_EXPORT namespace reflex::serde::yaml
     // as unquoted empty text so that resolution turns it into one.
     detail::scalar read_scalar()
     {
-      if(at_line_end())
+      if(ctx_ == detail::scan_context::block and at_sequence_entry())
+      {
+        throw std::runtime_error("YAML: expected a scalar and found '- ', a sequence entry");
+      }
+      if(at_no_value_())
       {
         // Nothing after the colon is usually a null, but a plain scalar whose
         // first line is empty looks identical until the next content line is
@@ -2410,12 +2521,12 @@ REFLEX_EXPORT namespace reflex::serde::yaml
     // " #", or - in flow context only - to a flow indicator. Trailing
     // whitespace before the terminator is not part of the scalar.
     //
-    // A fresh string per line rather than appending into a shared one, because
+    // Cleared for each line rather than appended to across lines, because
     // the " #" test looks at the byte before the '#' and the previous line's
     // last byte is not it.
-    std::string read_plain_line_()
+    void read_plain_line_(std::string& out)
     {
-      std::string out;
+      out.clear();
 
       // Bulk path, and the only one in the parser. Everything else reads a byte
       // at a time so that both cursor types run the same code; this one is here
@@ -2468,21 +2579,16 @@ REFLEX_EXPORT namespace reflex::serde::yaml
           {
             out.pop_back();
           }
-          return out;
+          return;
         }
       }
 
       while(not at_line_end())
       {
         const char c = peek_at(0);
-        if(c == ':')
+        if(c == ':' and ends_plain_(0))
         {
-          const char next = peek_at(1);
-          if(next == '\0' or next == ' ' or next == '\t' or is_break(next)
-             or (ctx_ == detail::scan_context::flow and detail::is_flow_indicator(next)))
-          {
-            break;
-          }
+          break;
         }
         // A '#' opens a comment only after whitespace. "http://x#y" is one URL.
         if(c == '#' and not out.empty() and (out.back() == ' ' or out.back() == '\t'))
@@ -2500,6 +2606,12 @@ REFLEX_EXPORT namespace reflex::serde::yaml
       {
         out.pop_back();
       }
+    }
+
+    std::string read_plain_line_()
+    {
+      std::string out;
+      read_plain_line_(out);
       return out;
     }
 
@@ -2706,17 +2818,22 @@ REFLEX_EXPORT namespace reflex::serde::yaml
 
     // True when the value about to be read is a null: an empty value, '~', or
     // one of the "null" spellings. Decided without consuming, so an optional
-    // can fall through to its element type.
+    // can fall through to its element type. In a block, the plain scalar may
+    // still go on with a deeper line, which only read_scalar() finds out.
     bool at_null()
     {
-      if(at_line_end())
+      if(at_no_value_())
       {
         return true;
       }
       const char c = peek_at(0);
+      if(ctx_ == detail::scan_context::flow and (c == ',' or c == ']' or c == '}'))
+      {
+        return true;
+      }
       if(c == '~')
       {
-        return terminates_token_(peek_at(1));
+        return ends_value_(1);
       }
       if(c != 'n' and c != 'N')
       {
@@ -2729,7 +2846,7 @@ REFLEX_EXPORT namespace reflex::serde::yaml
           (c == 'n' and c1 == 'u' and c2 == 'l' and c3 == 'l')     // null
           or (c == 'N' and c1 == 'u' and c2 == 'l' and c3 == 'l')  // Null
           or (c == 'N' and c1 == 'U' and c2 == 'L' and c3 == 'L'); // NULL
-      return spelled and terminates_token_(peek_at(4));
+      return spelled and ends_value_(4);
     }
 
   private:
@@ -2907,6 +3024,14 @@ REFLEX_EXPORT namespace reflex::serde::yaml
       return de.template read_mapping_commented_<Agg>(base, node);
     }
 
+    /** @brief Counts the comments captured so far as lines of the value that starts here, which are
+     * dropped with it and not left to the next key.
+     */
+    template <typename De> static void claim_comments(De& de)
+    {
+      ++de.comments_.scan;
+    }
+
     template <typename De> static void skip_unknown_value(De& de, std::size_t base)
     {
       de.skip_unknown_value_(base);
@@ -2932,7 +3057,7 @@ REFLEX_EXPORT namespace reflex::serde::yaml
   // The same collapse means the sequence cannot tell its own end from the
   // parent's next key by indent alone. A line at the sequence's indent that is
   // not an entry ends the sequence, rather than being an error.
-  template <typename InputIt, read_options Opts, seq_c Seq>
+  template <typename InputIt, read_options Opts, serde::detail::sequence_c Seq>
   auto tag_invoke(
       tag_default_t<serde::deserialize>, deserializer<InputIt, Opts> & de, std::type_identity<Seq>)
   {
@@ -2953,6 +3078,13 @@ REFLEX_EXPORT namespace reflex::serde::yaml
       }
       throw std::runtime_error("YAML: expected '- ' at the start of a sequence");
     }
+    if constexpr(Opts.comments)
+    {
+      if(not de.deeper_than_block(base))
+      {
+        detail::read_access::claim_comments(de);
+      }
+    }
 
     Seq value{};
     using elem_type = typename std::remove_cvref_t<Seq>::value_type;
@@ -2967,7 +3099,7 @@ REFLEX_EXPORT namespace reflex::serde::yaml
       de.advance(); // '-'
       de.skip_separation();
 
-      if(de.at_line_end())
+      if(de.at_no_value_())
       {
         // The entry's value is on the following lines, or there is none.
         const std::size_t inner = de.next_content_line();
@@ -3024,10 +3156,14 @@ REFLEX_EXPORT namespace reflex::serde::yaml
         not(meta::is_template_instance_of(^^Map, ^^poly::var)
             // std::array<char, N> may be considered a visitable object
             or str_c<Map>
-            or seq_c<Map>))
+            or serde::detail::sequence_c<Map>))
   auto tag_invoke(
       tag_default_t<serde::deserialize>, deserializer<InputIt, Opts> & de, std::type_identity<Map>)
   {
+    static_assert(
+        not serde::detail::overridden_keys<
+            Map, serializer<std::back_insert_iterator<std::string>>, true>(),
+        serde::detail::overridden_keys_error<Map>());
     const std::size_t base = de.next_content_line();
 
     // Nothing here, or nothing deep enough to open a block: an absent value.
@@ -3056,14 +3192,17 @@ REFLEX_EXPORT namespace reflex::serde::yaml
 
     while(true)
     {
-      const std::string_view key = de.read_key();
+      const std::string_view spelled = de.read_key();
+      std::string            scratch;
+      const std::string_view key = detail::written_key<Map>(spelled, scratch);
       if(de.at_line_end() or de.peek_at(0) != ':')
       {
-        throw std::runtime_error(std::format("YAML: expected ':' after the key '{}'", key));
+        de.throw_no_value_(spelled);
       }
       de.advance(); // ':'
       de.skip_separation();
 
+      serde::detail::check_new_key(value, key, spelled);
       auto load_member = [&]<typename V>(V& v) { v = de.template load<std::remove_cvref_t<V>>(); };
       if constexpr(Opts.unknown_keys == serde::unknown_keys::skip)
       {
@@ -3103,6 +3242,14 @@ REFLEX_EXPORT namespace reflex::serde::yaml
       }
     }
     return value;
+  }
+
+  template <typename InputIt, read_options Opts, serde::detail::unreadable_map_c Map>
+  Map tag_invoke(
+      tag_default_t<serde::deserialize>, deserializer<InputIt, Opts>&, std::type_identity<Map>)
+  {
+    static_assert(false, serde::detail::key_type_error<typename Map::key_type>());
+    std::unreachable();
   }
 
 } // namespace reflex::serde::yaml

@@ -15,6 +15,7 @@
 #endif
 
 #include <reflex/const_check.hpp>
+#include <reflex/serde/single_value.hpp>
 
 REFLEX_EXPORT namespace reflex::serde
 {

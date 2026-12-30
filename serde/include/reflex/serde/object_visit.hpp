@@ -11,6 +11,9 @@
 #include <cstring>
 #endif
 
+#include <reflex/serde/single_value.hpp>
+#include <reflex/serde/detail/map_key.hpp>
+
 REFLEX_EXPORT namespace reflex::serde
 {
   /**
@@ -23,6 +26,18 @@ REFLEX_EXPORT namespace reflex::serde
   {
     error,
     skip,
+  };
+
+  /**
+   * @brief What a reader does with text that follows the value it was asked for.
+   *
+   * A field of `json::read_options`, `ignore` by default. Under `error` the outermost `load` throws
+   * when anything but whitespace, or a comment where the options accept them, is left.
+   */
+  enum class trailing
+  {
+    ignore,
+    error,
   };
 
   namespace detail
@@ -72,7 +87,7 @@ REFLEX_EXPORT namespace reflex::serde
 
   template <typename T> struct object_visitor;
 
-  template <aggregate_c T> struct object_visitor<T>
+  template <detail::members_c T> struct object_visitor<T>
   {
     static constexpr auto __access_context = std::meta::access_context::current();
 
@@ -193,16 +208,16 @@ REFLEX_EXPORT namespace reflex::serde
   namespace detail
   {
     // A key reaches the visitor as document text, so a map is only visitable
-    // when its key type can be built from that text. `try_emplace` is what
+    // when its key type can be made from that text. `try_emplace` is what
     // insert-on-miss needs and it also keeps out std::multimap, whose
     // duplicate keys no single visit can name.
     template <typename T>
     concept visitable_map_c =
-        map_c<T>
+        entries_c<T>
         // A type that is both an aggregate and a map keeps being read through
         // its members, which is what it has always been read through.
-        and not aggregate_c<T>
-        and std::constructible_from<typename T::key_type, std::string_view>
+        and not detail::members_c<T>
+        and readable_key_c<typename T::key_type>
         and requires(T& map, typename T::key_type key) {
               map.find(key);
               map.try_emplace(std::move(key));
@@ -214,8 +229,49 @@ REFLEX_EXPORT namespace reflex::serde
     template <typename Fn, decays_to_c<T> Map>
     static inline constexpr decltype(auto) operator()(Fn&& fn, std::string_view key, Map&& map)
     {
-      typename T::key_type k{key};
+      using key_type = typename T::key_type;
+      if constexpr(not detail::coded_key_c<key_type>)
+      {
+        return visit_key(std::forward<Fn>(fn), key_type{key}, map);
+      }
+      else if constexpr(not std::is_const_v<std::remove_reference_t<Map>>)
+      {
+        return visit_key(std::forward<Fn>(fn), detail::parse_key<key_type>(key), map);
+      }
+      else
+      {
+        if(auto k = detail::key_from_text<key_type>(key))
+        {
+          visit_key(std::forward<Fn>(fn), *std::move(k), map);
+        }
+      }
+    }
 
+    /** @brief Calls @p fn with the entry @p key names, and adds none when there is none. */
+    template <typename Fn, decays_to_c<T> Map>
+    static inline constexpr void lookup(Fn&& fn, std::string_view key, Map&& map)
+    {
+      using key_type  = typename T::key_type;
+      const auto find = [&](key_type const& k) {
+        if(auto it = map.find(k); it != map.end())
+        {
+          std::forward<Fn>(fn)(it->second);
+        }
+      };
+      if constexpr(not detail::coded_key_c<key_type>)
+      {
+        find(key_type{key});
+      }
+      else if(auto k = detail::key_from_text<key_type>(key))
+      {
+        find(*k);
+      }
+    }
+
+  private:
+    template <typename Fn, typename Map>
+    static inline constexpr decltype(auto) visit_key(Fn&& fn, typename T::key_type k, Map& map)
+    {
       auto it = map.find(k);
       if(it != map.end())
       {
@@ -227,7 +283,7 @@ REFLEX_EXPORT namespace reflex::serde
         // aggregate: the entry the document names is created and handed over.
         // A const map cannot create it and reports the miss the way the
         // poly::obj visitor does, by leaving the callback uncalled.
-        if constexpr(not std::is_const_v<std::remove_reference_t<Map>>)
+        if constexpr(not std::is_const_v<Map>)
         {
           return std::forward<Fn>(fn)(map.try_emplace(std::move(k)).first->second);
         }
@@ -334,6 +390,55 @@ REFLEX_EXPORT namespace reflex::serde
       return matched;
     }
   }
+
+  namespace detail
+  {
+  /**
+   * @brief Visit the one member named by the whole @p key, as `object_visit_flat` does, and add no
+   * entry to a map that has none of that name.
+   *
+   * For a caller that only reads, where `object_visit_flat` serves a reader that fills the object.
+   * @p fn is left uncalled on such a miss. An aggregate still throws for a name it does not have.
+   */
+  template <object_visitable_c T, typename Fn>
+  constexpr void object_lookup_flat(std::string_view key, T && value, Fn && fn)
+  {
+    using visitor = object_visitor<std::decay_t<T>>;
+    if constexpr(requires {
+                   visitor::lookup(std::forward<Fn>(fn), key, std::forward<T>(value));
+                 })
+    {
+      visitor::lookup(std::forward<Fn>(fn), key, std::forward<T>(value));
+    }
+    else
+    {
+      visitor{}(std::forward<Fn>(fn), key, std::forward<T>(value));
+    }
+  }
+
+  /**
+   * @brief `object_lookup_flat` along a dotted path. @p fn is left uncalled when a segment names
+   * nothing, or a value with no members.
+   */
+  template <object_visitable_c T, typename Fn>
+  constexpr void object_lookup(std::string_view key, T && value, Fn && fn)
+  {
+    const auto dot = key.find('.');
+    if(dot == std::string_view::npos)
+    {
+      object_lookup_flat(key, std::forward<T>(value), std::forward<Fn>(fn));
+      return;
+    }
+    object_lookup_flat(
+        key.substr(0, dot), std::forward<T>(value),
+        [&]<typename N>([[maybe_unused]] N&& nested) -> void {
+          if constexpr(object_visitable_c<std::decay_t<N>>)
+          {
+            object_lookup(key.substr(dot + 1), std::forward<N>(nested), std::forward<Fn>(fn));
+          }
+        });
+  }
+  } // namespace detail
 
   // Longest dotted path object_visit will split. Keys reach this function
   // straight from a document, so the segment count is input-controlled and the

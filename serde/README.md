@@ -492,6 +492,95 @@ round-trips to an equal value.
 
 ---
 
+## Map keys
+
+JSON, BSON, YAML and TOML write a map key as text and read it back:
+
+```cpp
+enum class color { red, green };
+
+json::serializer{out}.dump(std::map<int, int>{{-5, 2}});           // {"-5":2}
+json::serializer{out}.dump(std::map<color, int>{{color::red, 1}}); // {"red":1}
+yaml::serializer{out}.dump(std::map<int, int>{{-5, 2}});           // -5: 2
+
+json::deserializer{std::string_view{R"({"-5":2})"}}.load<std::map<int, int>>();
+```
+
+| key type | text |
+|---|---|
+| a type that converts to a `std::string_view` | that text |
+| an integer | its decimal digits |
+| `bool` | `true`, `false` |
+| `char` | the character |
+| an enum | what `std::format` gives when it has a formatter, `derive(Format)` included, otherwise the name of the enumerator |
+
+JSON, TOML and BSON take only the text the writer produces: `"01"`, `"+1"` and
+`"0x1"` do not name an `int`, and the reader throws. YAML also takes each
+spelling of an integer that it takes for a value, `0x40` or `+1`, and writes
+decimal digits.
+
+A key that is in the map twice throws too, `64` and `0x40` in YAML included.
+When the keys are strings the last one wins in JSON, YAML and BSON. An enum
+value without a name throws when written.
+
+Any other type becomes a key with a specialization of `serde::map_key`, which
+has both directions:
+
+```cpp
+struct tile
+{
+  int x = 0;
+  int y = 0;
+
+  auto operator<=>(tile const&) const = default;
+};
+
+template <> struct reflex::serde::map_key<tile>
+{
+  static std::string to_text(tile const& key)
+  {
+    return std::format("{}.{}", key.x, key.y);
+  }
+  static std::optional<tile> from_text(std::string_view text);
+};
+
+json::serializer{out}.dump(std::map<tile, int>{{{1, 2}, 3}}); // {"1.2":3}
+```
+
+- Declare it in the header of the type, right after it. A file that does not see
+  it writes other keys for an enum or a string class, and nothing reports that.
+- `to_text` returns a `std::string` or a `std::string_view`. `from_text` returns
+  the key, or a `std::optional` that is empty for text that names no key. The
+  reader then throws `Key 'x' is no tile`. A lookup from a jinja template gives
+  null, as for a key that is not in the map, and never adds one. An exception of
+  `from_text` passes through, and stops the rendering of such a template.
+- It is used in every format, before a `serialize` overload, a formatter or a
+  conversion to `std::string_view`. An enum may have one too.
+- The keys follow the rules above. Text that `from_text` takes and `to_text`
+  writes another way throws, so a type that ignores case reads `a` and refuses
+  `A`. A key that is in the map twice throws, also when the type is a string
+  class.
+
+`std::filesystem::path` has one. A path is UTF-8 text with `/` between its parts,
+also on Windows.
+
+A `char const*` and a `std::array<char, N>` are keys for writing only, as in
+`dump(std::pair{"a", 1})`. The array ends at its first null character. Reading
+such a map is a compile error, read the keys as `std::string`.
+
+Every other key type is a compile error that names the type, for writing and for
+reading: a floating point number, `std::byte`, a sequence, an optional, or a
+class that a `std::string_view` can only construct. An enum with a `serialize`
+overload of its own is an error in JSON, YAML and TOML: a key is read back by
+the name of the enumerator, whatever the overload writes. So is a string class
+with one in JSON and YAML: a key is the text it converts to. Specialize
+`serde::map_key`, or convert the keys to `std::string`. For an enum,
+`derive(Format, Parse)` in place of the overload does it too.
+
+XML and CSV have no maps.
+
+---
+
 ## Options, pretty output and comments
 
 The JSON, YAML, TOML and XML serializers and deserializers take an options
@@ -525,7 +614,7 @@ template argument.
 
 | backend | `options` | `read_options` |
 |---|---|---|
-| JSON | `indent = 0`, `comments = false` | `comments = false`, `trailing_commas = false`, `unknown_keys = error` |
+| JSON | `indent = 0`, `comments = false` | `comments = false`, `trailing_commas = false`, `unknown_keys = error`, `trailing = ignore` |
 | YAML | `indent = 2`, `comments = false` | `comments = false`, `unknown_keys = error` |
 | TOML | `comments = false` | `comments = false`, `unknown_keys = error` |
 | XML | `indent = 0`, `comments = false` | `comments = false`, `unknown_keys = skip` |
@@ -624,6 +713,34 @@ comments above the key are dropped with it. In TOML a skipped `[header]` drops
 every key and sub-table under it, and the document must still be valid TOML.
 Unknown XML attributes are always ignored. Keys of a `std::map` or a
 `poly::var` destination are never unknown.
+
+### Text after the value
+
+`load` of a JSON deserializer stops at the end of the value and leaves what
+follows. A second `load` reads the next value, after an `ltrim()` when whitespace
+separates the two. For a file that holds one value,
+`json::read_options::trailing` makes what is left an error:
+
+```cpp
+constexpr std::string_view text = R"({"name": "demo"} {"name": "other"})";
+
+json::deserializer both{text};
+both.load<settings>();                       // demo
+both.ltrim();
+both.load<settings>();                       // other
+
+json::deserializer de{text, std::cw<json::read_options{.trailing = serde::trailing::error}>};
+de.load<settings>();                         // throws "Unexpected text after the JSON value"
+```
+
+Whitespace after the value is accepted, and so are comments when `comments` is
+on. An unterminated comment throws too, with its own message. The check belongs
+to the outermost read, by `load`, `load_commented` or `serde::deserialize`: the
+reads of a `tag_invoke` overload, for the parts of its value, check nothing.
+
+The other backends have no such option. TOML and CSV read to the end of the
+input. XML and BSON leave what follows the value, and so does YAML after a flow
+collection, a `...` line or a less indented line.
 
 ### Keeping comments across a read and a write
 
@@ -847,7 +964,7 @@ YAML:
 - A comment on the root's own line has no place in the tree.
 - A comment between flush sequence entries, at the key's column, becomes the
   next key's leading comment, or is dropped when a later entry of that
-  sequence has a comment of its own.
+  sequence has a comment of its own. One above the first entry is dropped.
 - A comment indented deeper than its neighbours after a scalar value is
   dropped.
 - The footer of an aggregate written as `{}` reads back as the next key's
@@ -1030,6 +1147,27 @@ exactly as through the JSON backend.
 Quoting defeats resolution, which is what makes a round trip work: `42` loads as
 a number and `'42'` as a string.
 
+### Keys
+
+A `:` ends a plain key only when white space or the end of the line follows it,
+so a URL or a time needs no quotes. In a flow mapping `,`, `[`, `]`, `{` and `}`
+end it too, and a quoted key may touch its value:
+
+```yaml
+http://host: 1            # the key is http://host
+12:30: 2                  # the key is 12:30
+flow: {"a":1, 12:45: 2}   # the keys are a and 12:45
+```
+
+`a:1` is the text `a:1` and no entry. Reading it as a map or a struct throws, and
+the message shows `a: 1`. A `#` after a space starts a comment in a key too, so
+`timeout # seconds: 5` is `timeout` with no value, and throws. Quote such a key.
+After a key it leaves no value: `a: # b` and `color: #fff` are empty text, a null
+or an absent optional. Quote such a value, `color: "#fff"`.
+
+A key with no `:` after it, `{a}` and so `{a:1}`, throws as well. This is
+stricter than YAML on purpose, which gives such a key a null value.
+
 ### Supported
 
 | | |
@@ -1069,21 +1207,30 @@ collection does not continue. Both fold in real YAML; use `|` or `>` here.
 
 ### Not supported
 
-Each of these throws with a message naming the feature, rather than being
-mis-parsed:
+Each of these throws, rather than being mis-parsed:
 
-- anchors `&a` and aliases `*a`
-- explicit tags (`!!str`, `!foo`)
-- merge keys (`<<:`)
 - more than one document in a stream (a single leading `---` is accepted)
 - `%YAML` / `%TAG` directives
 - a tab used to indent a node
 - a multi-line **quoted** scalar, and a multi-line plain scalar inside a flow
   collection
 
-Explicit-key syntax (`? key`) is **not** in that list, and not because it works:
-`? a` is currently read as the plain scalar `"? a"` rather than refused. That is
-a gap, not a feature.
+These are **not** in that list, and not because they work. They are read as plain
+text, with no error, which is a gap and not a feature:
+
+| document | `yaml::value` |
+|---|---|
+| an anchor, `a: &b 1` | `{"a": "&b 1"}` |
+| an alias, `a: *b` | `{"a": "*b"}`, never the value of the anchor |
+| a tag, `a: !!str 1` or `a: !foo 1` | `{"a": "!!str 1"}`, `{"a": "!foo 1"}` |
+| a merge key, `<<: *b` | a key named `<<` with the text `*b`, nothing is merged |
+| an explicit key, `? a` | the text `? a` |
+| an anchor or a tag, then a deeper list: `a: !!seq`, `  - 1`, `  - 2` | `{"a": "!!seq - 1 - 2"}`, the list is folded into the text |
+| an anchor or a tag on a line of its own above the root, `&r`, `a: 1` | the text `&r`, the rest of the document is lost |
+
+A `std::string` gets the same text. A number or a `bool` throws, since the text is
+none, and so does an anchor or a tag with a block mapping below it. Do not load a
+document that uses them.
 
 Over-indentation inside a block is an error rather than being tolerated, which
 is stricter than most YAML readers. Since a plain value does continue onto
@@ -1166,7 +1313,7 @@ struct Probe
 | `std::vector<int>` | `key = [1, 2, 3]`, on one line |
 | an aggregate | `[key]` and then its body |
 | `std::vector<Aggregate>` | `[[key]]` once per element |
-| `std::map<std::string, T>` | `[key]` and then one entry per map key |
+| `std::map<K, T>` | `[key]` and then one entry per map key |
 | `std::vector<std::vector<Aggregate>>` | inline, since an inline array has no line for a header |
 | an empty `std::optional` | nothing, key included |
 | `std::pair<K, V>` | a one-entry table |
@@ -1191,7 +1338,8 @@ MapDoc{{{"a", {true, 1}}, {"has space", {false, 2}}}};
 An empty aggregate still gets its header: `[child]` with nothing under it is a
 distinct TOML value and dropping the header would lose it. An empty
 `std::vector<Aggregate>` writes nothing at all, because `[[items]]` with no body
-is one element rather than zero.
+is one element rather than zero. As the entry of a map, and in a `std::optional`
+member, it is written `items = []`, since the key or the list would be lost.
 
 An empty `std::optional` drops its key. TOML has no null, so writing anything
 would be a lie and omission is what a TOML reader expects. An inline table has a
@@ -1218,9 +1366,10 @@ struct Endpoint
 ```
 
 It applies to an aggregate, a map, a sequence of aggregates and an optional of
-one. On a scalar member it fails a `static_assert`. JSON and YAML ignore it. In a commented dump the
-member keeps its leading and trailing comments, and its footer and the comments
-of its inner members are dropped, since an inline table has no line for them.
+one. On a scalar member it fails a `static_assert`. JSON and YAML ignore it. In a
+commented dump the member keeps its leading and trailing comments, and its footer
+and the comments of its inner members are dropped, since an inline table has no
+line for them.
 
 ### Strings
 
@@ -1449,6 +1598,101 @@ The same pattern applies to `reflex::serde::bson`. Its serializer has no
 options argument, so the override takes `serializer<OutputIt>&`. Its
 deserializer takes `bson::read_options` as its second argument, so the override
 takes `deserializer<It, Opts>&` with `auto Opts`, as for JSON.
+
+### One overload for several formats
+
+An overload generic over the serializer or the deserializer serves every format.
+Where one needs another form, `format_name` tells them apart, on both sides:
+
+```cpp
+template <typename Ser>
+auto tag_invoke(reflex::tag_t<serde::serialize>, Ser& ser, date const& v)
+{
+  if constexpr(Ser::format_name == "BSON")
+  {
+    return serde::serialize(ser, bson::datetime{v.millis()});
+  }
+  else
+  {
+    return serde::serialize(ser, v.to_iso());
+  }
+}
+```
+
+It is `"JSON"`, `"BSON"`, `"YAML"`, `"TOML"`, `"XML"` or `"CSV"`.
+
+### A type that is one value
+
+A backend writes a range as a sequence, a map entry by entry and an aggregate
+member by member. BSON and CSV never ask a member for its overloads. Turn
+`serde::is_single_value` on for a type that is one value with overloads of its
+own, such as the string, the date or the hash map of another library:
+
+```cpp
+template <> inline constexpr bool reflex::serde::is_single_value<MyString> = true;
+
+template <typename Ser>
+auto tag_invoke(reflex::tag_t<serde::serialize>, Ser& ser, MyString const& v)
+{
+  return serde::serialize(ser, v.to_std_string());
+}
+
+template <typename De>
+MyString tag_invoke(
+    reflex::tag_t<serde::deserialize>, De& de, std::type_identity<MyString>)
+{
+  return MyString{de.template load<std::string>()};
+}
+```
+
+Every backend then uses the overloads wherever the type appears: a member, an
+optional, an element of a sequence, the value of a map. An overload may write a
+sequence or a map where the format has one. CSV has neither in a cell, and XML
+has neither in a single element.
+
+- An overload writes and reads exactly one value, through `serialize` and
+  `load`. BSON throws a `std::logic_error` for none, BSON and CSV for a second
+  one. The other formats do not check it.
+- A missing overload is a compile error that names the type, also when the type
+  is an aggregate or has `derive(Format)`.
+- An XML attribute or an `xml::text` member cannot be of such a type.
+- `load_commented` gives such a member one comment block, not a block for each
+  of its members.
+- `serde::object_visit` and a jinja template no longer see the members of such a
+  type: `{{ p.x }}` is null.
+
+As a map key the type needs a `serde::map_key`, see [Map keys](#map-keys).
+
+In TOML such a type is a value beside its key, so a map of another library is an
+inline table, and a `[header]` for it throws. `serde::toml::is_table`, in
+`reflex/serde/toml_table.hpp`, makes it a table as a `std::map` is, written under
+a `[header]` and read from headers, dotted keys and inline tables:
+
+```cpp
+template <> inline constexpr bool reflex::serde::is_single_value<MyMap>  = true;
+template <> inline constexpr bool reflex::serde::toml::is_table<MyMap> = true;
+
+template <typename Ser>
+auto tag_invoke(reflex::tag_t<serde::serialize>, Ser& ser, MyMap const& v)
+{
+  return serde::serialize(ser, v.to_std_map());
+}
+```
+
+The type needs a `key_type`, which follows the rules for [map keys](#map-keys),
+and an `operator[]` that gives a reference to an entry and adds it when it is not
+there. `serde::inline_table` on a member still puts it on one line. An aggregate
+and a `std::map` are tables without the trait.
+
+An overload that writes a value where a table with a `[header]` belongs, for an
+aggregate too, throws instead of leaving a broken file. A value written through
+`ser.out()` is only seen when the output appends to a `std::string`, not in a
+stream or a `std::back_inserter` of a `std::vector<char>`. Turn `is_single_value`
+on and leave `is_table` off for a type that is a text or a number.
+
+Both traits are off by default. `is_single_value` has no effect on a type that
+converts to a `std::string_view`, which is a string already, on a `std::optional`, and on a
+type `reflex::visit` opens, such as a `std::variant`.
 
 ---
 
