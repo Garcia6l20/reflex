@@ -430,9 +430,10 @@ constexpr void write_document_value(bytes& out, std::string_view key, T const& v
   make_document(out, [&](bytes& doc) {
     if constexpr(map_c<T>)
     {
+      std::string scratch;
       for(auto const& [member_key, member_value] : value)
       {
-        write_element(doc, std::string_view(member_key), member_value);
+        write_element(doc, serde::detail::key_name(member_key, scratch), member_value);
       }
     }
     else
@@ -662,9 +663,10 @@ template <typename T> constexpr void encode_root(bytes& out, T const& value)
     make_document(out, [&](bytes& doc) {
       if constexpr(map_c<U>)
       {
+        std::string scratch;
         for(auto const& [member_key, member_value] : value)
         {
-          write_element(doc, std::string_view(member_key), member_value);
+          write_element(doc, serde::detail::key_name(member_key, scratch), member_value);
         }
       }
       else
@@ -1386,7 +1388,7 @@ REFLEX_EXPORT namespace reflex::serde::bson
         read_document([this, &value](detail::bson_type elem_type, std::string_view key) {
           typename value_t::mapped_type mapped{};
           read_element(elem_type, mapped);
-          value[typename value_t::key_type{key}] = std::move(mapped);
+          serde::detail::store_entry(value, key, std::move(mapped));
         });
       }
       else if constexpr(
@@ -1968,7 +1970,7 @@ REFLEX_EXPORT namespace reflex::serde::bson
         {
           typename U::mapped_type mapped{};
           de.read_element(type, mapped);
-          value[typename U::key_type{key}] = std::move(mapped);
+          serde::detail::store_entry(value, key, std::move(mapped));
         }
         else
         {

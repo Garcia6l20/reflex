@@ -11,6 +11,8 @@
 #include <cstring>
 #endif
 
+#include <reflex/serde/detail/map_key.hpp>
+
 REFLEX_EXPORT namespace reflex::serde
 {
   /**
@@ -205,7 +207,7 @@ REFLEX_EXPORT namespace reflex::serde
   namespace detail
   {
     // A key reaches the visitor as document text, so a map is only visitable
-    // when its key type can be built from that text. `try_emplace` is what
+    // when its key type can be made from that text. `try_emplace` is what
     // insert-on-miss needs and it also keeps out std::multimap, whose
     // duplicate keys no single visit can name.
     template <typename T>
@@ -214,7 +216,7 @@ REFLEX_EXPORT namespace reflex::serde
         // A type that is both an aggregate and a map keeps being read through
         // its members, which is what it has always been read through.
         and not aggregate_c<T>
-        and std::constructible_from<typename T::key_type, std::string_view>
+        and readable_key_c<typename T::key_type>
         and requires(T& map, typename T::key_type key) {
               map.find(key);
               map.try_emplace(std::move(key));
@@ -226,8 +228,49 @@ REFLEX_EXPORT namespace reflex::serde
     template <typename Fn, decays_to_c<T> Map>
     static inline constexpr decltype(auto) operator()(Fn&& fn, std::string_view key, Map&& map)
     {
-      typename T::key_type k{key};
+      using key_type = typename T::key_type;
+      if constexpr(not detail::coded_key_c<key_type>)
+      {
+        return visit_key(std::forward<Fn>(fn), key_type{key}, map);
+      }
+      else if constexpr(not std::is_const_v<std::remove_reference_t<Map>>)
+      {
+        return visit_key(std::forward<Fn>(fn), detail::parse_key<key_type>(key), map);
+      }
+      else
+      {
+        if(auto k = detail::key_from_text<key_type>(key))
+        {
+          visit_key(std::forward<Fn>(fn), *std::move(k), map);
+        }
+      }
+    }
 
+    /** @brief Calls @p fn with the entry @p key names, and adds none when there is none. */
+    template <typename Fn, decays_to_c<T> Map>
+    static inline constexpr void lookup(Fn&& fn, std::string_view key, Map&& map)
+    {
+      using key_type  = typename T::key_type;
+      const auto find = [&](key_type const& k) {
+        if(auto it = map.find(k); it != map.end())
+        {
+          std::forward<Fn>(fn)(it->second);
+        }
+      };
+      if constexpr(not detail::coded_key_c<key_type>)
+      {
+        find(key_type{key});
+      }
+      else if(auto k = detail::key_from_text<key_type>(key))
+      {
+        find(*k);
+      }
+    }
+
+  private:
+    template <typename Fn, typename Map>
+    static inline constexpr decltype(auto) visit_key(Fn&& fn, typename T::key_type k, Map& map)
+    {
       auto it = map.find(k);
       if(it != map.end())
       {
@@ -239,7 +282,7 @@ REFLEX_EXPORT namespace reflex::serde
         // aggregate: the entry the document names is created and handed over.
         // A const map cannot create it and reports the miss the way the
         // poly::obj visitor does, by leaving the callback uncalled.
-        if constexpr(not std::is_const_v<std::remove_reference_t<Map>>)
+        if constexpr(not std::is_const_v<Map>)
         {
           return std::forward<Fn>(fn)(map.try_emplace(std::move(k)).first->second);
         }
@@ -250,16 +293,6 @@ REFLEX_EXPORT namespace reflex::serde
               "a const object cannot create the entry a missed key names, so there is nothing to "
               "return: give this visit a callback returning void");
         }
-      }
-    }
-
-    /** @brief Calls @p fn with the entry @p key names, and adds none when there is none. */
-    template <typename Fn, decays_to_c<T> Map>
-    static inline constexpr void lookup(Fn&& fn, std::string_view key, Map&& map)
-    {
-      if(auto it = map.find(typename T::key_type{key}); it != map.end())
-      {
-        std::forward<Fn>(fn)(it->second);
       }
     }
   };

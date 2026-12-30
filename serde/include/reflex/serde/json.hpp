@@ -434,6 +434,7 @@ REFLEX_EXPORT namespace reflex::serde::json
     [[gnu::always_inline]] static inline void
         read_member_value(De& de, Map& value, Cap& cap, std::string_view key)
     {
+      serde::detail::check_new_key(value, key);
       auto load_member = [&de, &cap, &value]<typename V>(V& v) {
         cap.enter(value, v);
         load_object_member(de, v);
@@ -962,6 +963,29 @@ REFLEX_EXPORT namespace reflex::serde::json
       return Opts.indent;
     }
 
+    /** @brief Writes an object key as a JSON string. Text, and a type made from text, go through
+     * serialize.
+     */
+    template <typename K> void write_key(K const& key)
+    {
+      static_assert(
+          not serde::detail::overridden_key_c<K, serializer>,
+          serde::detail::overridden_key_error<K>());
+      static_assert(
+          not serde::detail::refused_key_c<K>
+              and (not aggregate_c<K> or str_c<K>
+                   or reflex::tag_invocable_c<tag_t<serde::serialize>, serializer&, K const&>),
+          serde::detail::key_type_error<K>());
+      if constexpr(serde::detail::coded_key_c<K>)
+      {
+        detail::write_quoted(*this, serde::detail::key_text(key));
+      }
+      else
+      {
+        serialize(*this, key);
+      }
+    }
+
     /** @brief Writes a line break and the indent of the current depth. */
     void newline()
       requires(Opts.indent > 0)
@@ -1295,7 +1319,7 @@ REFLEX_EXPORT namespace reflex::serde::json
       ser.write_char('{');
       nest entry;
       entry.item(ser);
-      serialize(ser, value.first);
+      ser.write_key(value.first);
       ser.write_raw(key_separator);
       reflex::visit(
           [&ser](const auto& v) {
@@ -1322,7 +1346,7 @@ REFLEX_EXPORT namespace reflex::serde::json
       for(const auto& [key, val] : value)
       {
         entries.item(ser);
-        serialize(ser, key);
+        ser.write_key(key);
         ser.write_raw(key_separator);
         reflex::visit(
             [&ser]<typename U>(const U& v) {
@@ -2444,6 +2468,10 @@ REFLEX_EXPORT namespace reflex::serde::json
   auto tag_invoke(
       tag_default_t<serde::deserialize>, deserializer<InputIt, Opts> & de, std::type_identity<Map>)
   {
+    static_assert(
+        not serde::detail::overridden_keys<
+            Map, serializer<std::back_insert_iterator<std::string>>>(),
+        serde::detail::overridden_keys_error<Map>());
     if constexpr(Opts.comments and serde::detail::reflected_aggregate_c<Map>)
     {
       if(detail::json_access::commenting(de))
@@ -2452,6 +2480,14 @@ REFLEX_EXPORT namespace reflex::serde::json
       }
     }
     return detail::json_access::read_object<Map, false>(de);
+  }
+
+  template <typename InputIt, read_options Opts, serde::detail::unreadable_map_c Map>
+  Map tag_invoke(
+      tag_default_t<serde::deserialize>, deserializer<InputIt, Opts>&, std::type_identity<Map>)
+  {
+    static_assert(false, serde::detail::key_type_error<typename Map::key_type>());
+    std::unreachable();
   }
 
 } // namespace reflex::serde::json

@@ -168,6 +168,41 @@ REFLEX_EXPORT namespace reflex::serde::yaml
                           or serde::detail::ext_json_type_v<std::remove_cvref_t<T>>)
                      and not str_c<std::remove_cvref_t<T>>;
 
+  /** @brief @p key as the writer spells it when @p Map has integer keys and @p key is one the way
+   * a value may be, `0x40` or `+1`, and as it is otherwise.
+   * @throws std::runtime_error when the integer is out of range
+   */
+  template <typename Map>
+  std::string_view written_key(std::string_view key, [[maybe_unused]] std::string& scratch)
+  {
+    if constexpr(map_c<Map> and not aggregate_c<Map>)
+    {
+      using key_type = typename Map::key_type;
+      if constexpr(
+          serde::detail::integer_key_c<key_type>
+          and not std::same_as<key_type, bool>
+          and not std::same_as<key_type, char>)
+      {
+        std::optional<key_type> value;
+        try
+        {
+          value = serde::detail::parse_integer<yaml_numbers, key_type>(key, key, "YAML");
+        }
+        catch(std::runtime_error const&)
+        {
+          return key;
+        }
+        if(not value)
+        {
+          serde::detail::throw_key_range<key_type>(key);
+        }
+        scratch = serde::detail::key_text(*value);
+        return scratch;
+      }
+    }
+    return key;
+  }
+
   template <typename T> consteval std::size_t member_count()
   {
     return nonstatic_data_members_of(^^T, std::meta::access_context::current()).size();
@@ -717,6 +752,32 @@ REFLEX_EXPORT namespace reflex::serde::yaml
       emit_footer_(serde::comment(node).footer);
     }
 
+    /** @brief Writes a mapping key through the scalar writer, which quotes what would not read back
+     * as itself.
+     */
+    template <typename K> void write_key(K const& key)
+    {
+      static_assert(
+          not detail::block_node_c<K>,
+          std::string(display_string_of(dealias(^^K)))
+              + " cannot be a YAML mapping key: a composite key needs the explicit-key syntax"
+                " ('? '), which this backend does not support");
+      static_assert(
+          not serde::detail::overridden_key_c<K, serializer>,
+          serde::detail::overridden_key_error<K>());
+      static_assert(
+          detail::block_node_c<K> or not serde::detail::refused_key_c<K>,
+          serde::detail::key_type_error<K>());
+      if constexpr(serde::detail::enum_key_c<K>)
+      {
+        serialize(*this, serde::detail::key_text(key));
+      }
+      else
+      {
+        serialize(*this, key);
+      }
+    }
+
     void write_dash()
     {
       this->write_char('-');
@@ -883,12 +944,6 @@ REFLEX_EXPORT namespace reflex::serde::yaml
     template <map_c Map>
     friend OutputIt tag_invoke(tag_t<serde::serialize>, serializer& ser, Map const& value)
     {
-      static_assert(
-          not detail::block_node_c<typename Map::key_type>,
-          std::string(display_string_of(dealias(^^typename Map::key_type)))
-              + " cannot be a YAML mapping key: a composite key needs the explicit-key syntax"
-                " ('? '), which this backend does not support");
-
       if(value.empty())
       {
         ser.write_raw("{}");
@@ -904,7 +959,7 @@ REFLEX_EXPORT namespace reflex::serde::yaml
           ser.newline();
         }
         first = false;
-        serialize(ser, key);
+        ser.write_key(key);
         ser.write_char(':');
         ser.write_member(val);
       }
@@ -917,7 +972,7 @@ REFLEX_EXPORT namespace reflex::serde::yaml
     friend OutputIt tag_invoke(tag_t<serde::serialize>, serializer& ser, Pair const& value)
     {
       auto const block = ser.enter_block_();
-      serialize(ser, value.first);
+      ser.write_key(value.first);
       ser.write_char(':');
       ser.write_member(value.second);
       return ser.out();
@@ -2055,7 +2110,9 @@ REFLEX_EXPORT namespace reflex::serde::yaml
       while(true)
       {
         skip_flow_space();
-        const std::string_view key = read_key();
+        const std::string_view spelled = read_key();
+        std::string            scratch;
+        const std::string_view key = detail::written_key<Map>(spelled, scratch);
         skip_flow_space();
         if(at_end() or peek_at(0) != ':')
         {
@@ -2064,6 +2121,7 @@ REFLEX_EXPORT namespace reflex::serde::yaml
         advance();
         skip_flow_space();
 
+        serde::detail::check_new_key(value, key, spelled);
         auto load_member = [&]<typename V>(V& v) {
           v = this->template load<std::remove_cvref_t<V>>();
         };
@@ -3028,6 +3086,10 @@ REFLEX_EXPORT namespace reflex::serde::yaml
   auto tag_invoke(
       tag_default_t<serde::deserialize>, deserializer<InputIt, Opts> & de, std::type_identity<Map>)
   {
+    static_assert(
+        not serde::detail::overridden_keys<
+            Map, serializer<std::back_insert_iterator<std::string>>>(),
+        serde::detail::overridden_keys_error<Map>());
     const std::size_t base = de.next_content_line();
 
     // Nothing here, or nothing deep enough to open a block: an absent value.
@@ -3056,7 +3118,9 @@ REFLEX_EXPORT namespace reflex::serde::yaml
 
     while(true)
     {
-      const std::string_view key = de.read_key();
+      const std::string_view spelled = de.read_key();
+      std::string            scratch;
+      const std::string_view key = detail::written_key<Map>(spelled, scratch);
       if(de.at_line_end() or de.peek_at(0) != ':')
       {
         throw std::runtime_error(std::format("YAML: expected ':' after the key '{}'", key));
@@ -3064,6 +3128,7 @@ REFLEX_EXPORT namespace reflex::serde::yaml
       de.advance(); // ':'
       de.skip_separation();
 
+      serde::detail::check_new_key(value, key, spelled);
       auto load_member = [&]<typename V>(V& v) { v = de.template load<std::remove_cvref_t<V>>(); };
       if constexpr(Opts.unknown_keys == serde::unknown_keys::skip)
       {
@@ -3103,6 +3168,14 @@ REFLEX_EXPORT namespace reflex::serde::yaml
       }
     }
     return value;
+  }
+
+  template <typename InputIt, read_options Opts, serde::detail::unreadable_map_c Map>
+  Map tag_invoke(
+      tag_default_t<serde::deserialize>, deserializer<InputIt, Opts>&, std::type_identity<Map>)
+  {
+    static_assert(false, serde::detail::key_type_error<typename Map::key_type>());
+    std::unreachable();
   }
 
 } // namespace reflex::serde::yaml

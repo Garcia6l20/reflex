@@ -492,6 +492,56 @@ round-trips to an equal value.
 
 ---
 
+## Map keys
+
+JSON, BSON, YAML and TOML write a map key as text and read it back:
+
+```cpp
+enum class color { red, green };
+
+json::serializer{out}.dump(std::map<int, int>{{-5, 2}});           // {"-5":2}
+json::serializer{out}.dump(std::map<color, int>{{color::red, 1}}); // {"red":1}
+yaml::serializer{out}.dump(std::map<int, int>{{-5, 2}});           // -5: 2
+
+json::deserializer{std::string_view{R"({"-5":2})"}}.load<std::map<int, int>>();
+```
+
+| key type | text |
+|---|---|
+| a string type | itself |
+| an integer | its decimal digits |
+| `bool` | `true`, `false` |
+| `char` | the character |
+| an enum | what `std::format` gives when it has a formatter, `derive(Format)` included, otherwise the name of the enumerator |
+
+JSON, TOML and BSON take only the text the writer produces: `"01"`, `"+1"` and
+`"0x1"` do not name an `int`, and the reader throws. YAML also takes each
+spelling of an integer that it takes for a value, `0x40` or `+1`, and writes
+decimal digits.
+
+A key that is in the map twice throws too, `64` and `0x40` in YAML included.
+When the keys are strings the last one wins in JSON, YAML and BSON. An enum
+value without a name throws when written.
+
+Any other type a `std::string_view` can construct is a key as well. It is
+written the way its values are, which must be text. BSON needs the type to
+convert to a `std::string_view`.
+
+A `char const*` and a `std::array<char, N>` are keys for writing only, as in
+`dump(std::pair{"a", 1})`. The array ends at its first null character. Reading
+such a map is a compile error, read the keys as `std::string`.
+
+Every other key type is a compile error, for writing and for reading: a floating
+point number, `std::byte`, a sequence, an optional, or a type with a formatter
+or a `serialize` overload that cannot be made from text. So is an enum with a
+`serialize` overload of its own for the serializer: a key is read back by the
+name of the enumerator, whatever the overload writes. Drop the overload for
+`derive(Format, Parse)`, or convert the keys to `std::string`.
+
+XML and CSV have no maps.
+
+---
+
 ## Options, pretty output and comments
 
 The JSON, YAML, TOML and XML serializers and deserializers take an options
@@ -1194,7 +1244,7 @@ struct Probe
 | `std::vector<int>` | `key = [1, 2, 3]`, on one line |
 | an aggregate | `[key]` and then its body |
 | `std::vector<Aggregate>` | `[[key]]` once per element |
-| `std::map<std::string, T>` | `[key]` and then one entry per map key |
+| `std::map<K, T>` | `[key]` and then one entry per map key |
 | `std::vector<std::vector<Aggregate>>` | inline, since an inline array has no line for a header |
 | an empty `std::optional` | nothing, key included |
 | `std::pair<K, V>` | a one-entry table |

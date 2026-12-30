@@ -308,7 +308,8 @@ static_assert(object_visitable_c<std::map<std::string, int>>);
 static_assert(object_visitable_c<std::unordered_map<std::string, int>>);
 static_assert(object_visitable_c<std::map<std::string, int> const&>);
 static_assert(not object_visitable_c<std::multimap<std::string, int>>);
-static_assert(not object_visitable_c<std::map<int, int>>);
+static_assert(object_visitable_c<std::map<int, int>>);
+static_assert(not object_visitable_c<std::map<double, int>>);
 static_assert(not object_visitable_c<std::vector<int>>);
 
 struct holder

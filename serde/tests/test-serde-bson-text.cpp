@@ -517,10 +517,10 @@ text_keyed text_keyed_sample()
 }
 }
 
-TEST_CASE("reflex::serde::bson: string, int and enum map keys write as before")
+TEST_CASE("reflex::serde::bson: string, int and enum map keys")
 {
   const auto sample = text_keyed_sample();
-  CHECK_EQ(json_of(sample), R"({"s":{"a":1},"i":{-5:2},"e":{"green":3}})");
+  CHECK_EQ(json_of(sample), R"({"s":{"a":1},"i":{"-5":2},"e":{"green":3}})");
   CHECK_EQ(yaml_of(sample), "s:\n  a: 1\ni:\n  -5: 2\ne:\n  green: 3");
   CHECK_EQ(toml_of(sample), "[s]\na = 1\n[i]\n-5 = 2\n[e]\ngreen = 3");
 }

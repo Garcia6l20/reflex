@@ -94,6 +94,10 @@ render(parse("{{ ports.https | default(443) }}"), ctx); // 443
 ports.size();                                           // 1
 ```
 
+The keys may be `char` too, or an enum with a formatter, `{{ limits.red }}`. A
+name that is no key of the map's type, `{{ limits.nosuch }}`, is `null` like a key
+that is not there.
+
 A path through a missing key, `{{ ports.https.name }}`, is `null` as well. These
 throw on a `null`, for a missing key as for an unknown variable:
 

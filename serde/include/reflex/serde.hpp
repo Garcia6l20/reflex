@@ -150,4 +150,48 @@ REFLEX_EXPORT namespace reflex::serde
     }
   } deserialize;
 
+  namespace detail
+  {
+  /** @brief Stands for a @p K in a call, and finds the overloads written for @p K only: the ones of
+   * a serializer for every type with derive(Format) do not take it, nor the ones for a base.
+   */
+  template <typename K> struct key_probe
+  {
+    template <std::same_as<K> T> operator T const&() const;
+  };
+
+  /** @brief An enum with a serialize overload of its own for @p Ser, which is no map key. */
+  template <typename K, typename Ser>
+  concept overridden_key_c =
+      enum_key_c<K>
+      and (tag_invocable_c<tag_t<serialize>, Ser&, key_probe<K> const&>
+           or (not derives_c<K, derive_t<Format>>
+               and tag_invocable_c<tag_t<serialize>, Ser&, K const&>));
+
+  /** @brief Whether @p Map has keys that @p Ser would write through an overload of their own. */
+  template <typename Map, typename Ser> consteval bool overridden_keys()
+  {
+    if constexpr(map_c<Map> and not aggregate_c<Map>)
+    {
+      return overridden_key_c<typename Map::key_type, Ser>;
+    }
+    else
+    {
+      return false;
+    }
+  }
+
+  template <typename Map> consteval std::string overridden_keys_error()
+  {
+    if constexpr(map_c<Map>)
+    {
+      return overridden_key_error<typename Map::key_type>();
+    }
+    else
+    {
+      return {};
+    }
+  }
+  } // namespace detail
+
 } // namespace reflex::serde

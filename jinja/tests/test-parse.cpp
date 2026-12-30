@@ -814,6 +814,61 @@ TEST_CASE("reflex::jinja: a missing key of a bound map, named after a parenthesi
   CHECK(ports.size() == 1);
 }
 
+enum class [[= derive(Format)]] lookup_color
+{
+  red,
+  green,
+};
+
+struct lookup_keys
+{
+  std::map<lookup_color, int> colors{{lookup_color::green, 5}};
+  std::map<char, int>         letters{{'a', 1}};
+  std::map<int, int>          numbers{{1, 2}};
+
+  bool operator==(lookup_keys const&) const = default;
+};
+
+TEST_CASE_TEMPLATE(
+    "reflex::jinja: a name that is no key of the map is null", T, lookup_keys, lookup_keys const)
+{
+  T          maps{};
+  auto       ctx     = expr::context{"c"_na = maps};
+  const auto renders = [&ctx](std::string_view text) { return render(jinja::parse(text), ctx); };
+
+  CHECK(renders("{{ c.colors.green }}{{ c.letters.a }}") == "51");
+
+  CHECK(renders("{{ c.colors.red }}") == "null");
+  CHECK(renders("{{ c.letters.b }}") == "null");
+
+  CHECK(renders("{{ c.colors.blue }}") == "null");
+  CHECK(renders("{{ c.letters.ab }}") == "null");
+  CHECK(renders("{{ c.numbers.x }}") == "null");
+  CHECK(renders("{{ c.colors.blue | default('d') }}") == "d");
+
+  CHECK(maps == lookup_keys{});
+}
+
+struct lookup_keyed_structs
+{
+  std::map<lookup_color, lookup_leaf> colors{{lookup_color::green, {}}};
+  std::map<char, lookup_leaf>         letters{{'a', {}}};
+  std::map<int, lookup_leaf>          numbers{{1, {}}};
+};
+
+TEST_CASE_TEMPLATE(
+    "reflex::jinja: a struct under a key that is no text", T, lookup_keyed_structs,
+    lookup_keyed_structs const)
+{
+  T          object{};
+  auto       ctx     = expr::context{"c"_na = object};
+  const auto renders = [&ctx](std::string_view text) { return render(jinja::parse(text), ctx); };
+
+  CHECK(renders("{{ c.colors.green.v }}{{ c.letters.a.v }}") == "77");
+  CHECK(renders("{{ c.colors.red.v }}") == "null");
+  CHECK(renders("{{ c.numbers.x.v }}") == "null");
+}
+
 template <typename ValueT> ValueT jinja_format(std::span<ValueT const> args)
 {
   if(args.size() > 2)

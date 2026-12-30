@@ -171,13 +171,17 @@ REFLEX_EXPORT namespace reflex::serde::toml
 
   template <typename K> std::string_view key_view(K const& key, std::string& scratch)
   {
+    static_assert(
+        not serde::detail::refused_key_c<K>
+            and (str_c<K> or serde::detail::coded_key_c<K> or std::formattable<K, char>),
+        serde::detail::key_type_error<K>());
     if constexpr(str_c<std::remove_cvref_t<K>>)
     {
       return string_view_of(key);
     }
-    else if constexpr(std::same_as<std::remove_cvref_t<K>, char>)
+    else if constexpr(serde::detail::coded_key_c<K>)
     {
-      scratch.assign(1, key);
+      scratch = serde::detail::key_text(key);
       return scratch;
     }
     else
@@ -1051,6 +1055,9 @@ REFLEX_EXPORT namespace reflex::serde::toml
           not serde::detail::ext_json_type_v<std::remove_cvref_t<typename Map::key_type>>,
           std::string(display_string_of(dealias(^^typename Map::key_type)))
               + " cannot be a TOML key: its Extended JSON form is a table, not a string");
+      static_assert(
+          not serde::detail::overridden_key_c<typename Map::key_type, serializer>,
+          serde::detail::overridden_key_error<typename Map::key_type>());
 
       using shape = detail::shape_t<typename Map::mapped_type>;
 
@@ -1135,6 +1142,10 @@ REFLEX_EXPORT namespace reflex::serde::toml
     template <pair_c Pair>
     friend OutputIt tag_invoke(tag_t<serde::serialize>, serializer& ser, Pair const& value)
     {
+      using key_type = std::remove_cvref_t<decltype(value.first)>;
+      static_assert(
+          not serde::detail::overridden_key_c<key_type, serializer>,
+          serde::detail::overridden_key_error<key_type>());
       std::string            scratch;
       const std::string_view key = detail::key_view(value.first, scratch);
       if(ser.inline_mode())
@@ -1943,6 +1954,10 @@ REFLEX_EXPORT namespace reflex::serde::toml
       {
         throw std::runtime_error("TOML: a key has no value");
       }
+      if(count == 1)
+      {
+        serde::detail::check_new_key(value, keys.front());
+      }
 
       // table_visit, not serde::object_visit: this callback is what reads the
       // value, so an unwalkable path has to be reported or the cursor is left on
@@ -2708,6 +2723,10 @@ REFLEX_EXPORT namespace reflex::serde::toml
   auto tag_invoke(
       tag_default_t<serde::deserialize>, deserializer<InputIt, Opts> & de, std::type_identity<Map>)
   {
+    static_assert(
+        not serde::detail::overridden_keys<
+            Map, serializer<std::back_insert_iterator<std::string>>>(),
+        serde::detail::overridden_keys_error<Map>());
     Map                                                    value{};
     const typename deserializer<InputIt, Opts>::lift_scope lifting{
         de, detail::lifts_members<Map>()};
@@ -2732,6 +2751,14 @@ REFLEX_EXPORT namespace reflex::serde::toml
       detail::lift_members(value);
     }
     return value;
+  }
+
+  template <typename InputIt, read_options Opts, serde::detail::unreadable_map_c Map>
+  Map tag_invoke(
+      tag_default_t<serde::deserialize>, deserializer<InputIt, Opts>&, std::type_identity<Map>)
+  {
+    static_assert(false, serde::detail::key_type_error<typename Map::key_type>());
+    std::unreachable();
   }
 
 } // namespace reflex::serde::toml
