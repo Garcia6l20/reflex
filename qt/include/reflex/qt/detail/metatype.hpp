@@ -69,12 +69,21 @@ consteval std::string qualified_name_of(meta::info R)
   return scope_prefix_of(R) + std::string{meta::identifier_of(R)};
 }
 
+/** @brief whether one file declares both @p A and @p B */
+consteval bool declared_together(meta::info A, meta::info B)
+{
+  return std::string_view{source_location_of(A).file_name()} == source_location_of(B).file_name();
+}
+
 /** @brief the alias the `QFlags` specialization @p R is declared as
  *
  * moc echoes the alias the author wrote, and `type_of` on a data member answers
  * the specialization rather than the alias it was spelled with, so the spelling
  * has to be found again. It sits next to the enumeration, which is where
  * `Q_DECLARE_FLAGS` puts it. `meta::null` when that scope declares none.
+ *
+ * One of a namespace in another file does not count: a translation unit may see
+ * the enumeration without it, and has to give the same answer.
  */
 consteval meta::info flags_alias_of(meta::info R)
 {
@@ -82,10 +91,12 @@ consteval meta::info flags_alias_of(meta::info R)
   {
     return meta::null;
   }
-  const auto scope = meta::parent_of(meta::dealias(meta::template_arguments_of(R)[0]));
+  const auto keys  = meta::dealias(meta::template_arguments_of(R)[0]);
+  const auto scope = meta::parent_of(keys);
   for(auto member : meta::members_of(scope, meta::access_context::unchecked()))
   {
-    if(meta::is_type_alias(member) and meta::dealias(member) == R)
+    if(meta::is_type_alias(member) and meta::dealias(member) == R
+       and (meta::is_type(scope) or declared_together(member, keys)))
     {
       return member;
     }

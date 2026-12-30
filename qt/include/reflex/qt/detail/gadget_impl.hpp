@@ -8,10 +8,13 @@
 #include <QtCore/qmetatype.h>
 #include <QtCore/qobjectdefs.h>
 
+#include <algorithm>
 #include <cstddef>
 #include <cstring>
 #include <ranges>
+#include <span>
 #include <utility>
+#include <vector>
 
 namespace reflex::qt::detail
 {
@@ -75,6 +78,88 @@ inline bool take_encoded_index(void** a, QMetaObject const& meta_object, int met
   return true;
 }
 
+/** @brief the enumerations and the `QFlags` that @p Properties have as a type, each once */
+consteval auto enum_types_of(std::span<const meta::info> Properties) -> std::vector<meta::info>
+{
+  std::vector<meta::info> list;
+  for(auto p : Properties)
+  {
+    if(const auto T = normalized_type_of(declared_type_of(p));
+       is_enum_or_flags(T) and not std::ranges::contains(list, T))
+    {
+      list.push_back(T);
+    }
+  }
+  return list;
+}
+
+/** @brief whether Qt meets the metaobject of @p Class on the way from @p Super up its bases
+ *
+ * An `object` may have a published struct for a base that its metaobject does not
+ * link, so deriving @p Class is not enough.
+ */
+consteval bool reaches_meta_object_of(meta::info Super, meta::info Class)
+{
+  if(meta::is_subclass_of(Class, ^^QObject, meta::access_context::unchecked()))
+  {
+    return meta::is_same_type(Super, Class)
+        or meta::is_subclass_of(Super, Class, meta::access_context::unchecked());
+  }
+  for(auto c = dealias(Super); c != meta::null; c = linked_base_of(c))
+  {
+    if(meta::is_same_type(c, Class))
+    {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** @brief an @ref enum_scope for each namespace, and each other class, that publishes some of
+ * @p Enums
+ *
+ * None for a class that @p Super reaches anyway. Qt looks for a class by name, and
+ * this one would hide the real one, with all its enumerations, from a moc class
+ * under @p Super.
+ *
+ * It holds these enumerations and no other, so the metaobject of a class depends
+ * on nothing but the class. The metaobject of a class that holds one is not
+ * linked: Qt follows such links without a guard, and two classes with
+ * enumerations for each other would send it in circles.
+ */
+consteval auto related_enum_scopes_of(meta::info Super, std::span<const meta::info> Enums)
+    -> std::vector<meta::info>
+{
+  std::vector<std::vector<meta::info>> scopes;
+  for(auto T : Enums)
+  {
+    if(not is_namespace_enum(T)
+       and not(is_class_enum(T)
+               and not reaches_meta_object_of(Super, parent_of(enum_declaration_of(T)))))
+    {
+      continue;
+    }
+    const auto known = std::ranges::find_if(
+        scopes,
+        [scope = parent_of(enum_declaration_of(T))](auto const& arguments)
+        { return parent_of(enum_declaration_of(arguments[1])) == scope; });
+    if(known == scopes.end())
+    {
+      scopes.push_back({^^class_info_list<>, T});
+    }
+    else
+    {
+      known->push_back(T);
+    }
+  }
+  std::vector<meta::info> list;
+  for(auto const& arguments : scopes)
+  {
+    list.push_back(substitute(^^enum_scope, arguments));
+  }
+  return list;
+}
+
 /** @brief links the metaobject of the published class @p T, wherever it is kept */
 template <typename T> constexpr QMetaObject::SuperData super_data_of();
 
@@ -123,6 +208,40 @@ template <typename Super> struct gadget_impl
     }
   }
 
+  /** @brief the metaobjects holding the enumerations @p Super has properties of, `nullptr` last
+   *
+   * `QMetaProperty` looks there for an enumeration that is not the class' own.
+   * Qt finds those of its `Qt` namespace by itself.
+   */
+  static constexpr auto related = [] consteval
+  {
+    static constexpr auto enums = define_static_array(enum_types_of(strings::properties));
+
+    std::vector<QMetaObject::SuperData> list;
+    template for(constexpr auto scope : define_static_array(related_enum_scopes_of(^^Super, enums)))
+    {
+      list.push_back(&[:scope:]::staticMetaObject);
+    }
+    template for(constexpr auto e : enums)
+    {
+      using value_type = [:e:];
+      if constexpr(QtPrivate::IsQEnumHelper<value_type>::Value)
+      {
+        const QMetaObject* scope = QtPrivate::MetaObjectForType<value_type>::value();
+        if(scope != &Qt::staticMetaObject
+           and not std::ranges::contains(list, scope, &QMetaObject::SuperData::direct))
+        {
+          list.push_back(scope);
+        }
+      }
+    }
+    if(not list.empty())
+    {
+      list.push_back(nullptr);
+    }
+    return define_static_array(list);
+  }();
+
   static constexpr QMetaObject metaObject()
   {
     return {
@@ -130,7 +249,7 @@ template <typename Super> struct gadget_impl
          qt_staticMetaObjectStaticContent<tag>.stringdata,
          qt_staticMetaObjectStaticContent<tag>.data,
          qt_static_metacall,
-         nullptr,
+         related.data(),
          qt_staticMetaObjectRelocatingContent<tag>.metaTypes,
          nullptr}
     };
@@ -363,4 +482,46 @@ template <typename Super> struct gadget_impl
 #endif
   }
 };
+
+template <typename ClassInfos, typename... Enums> struct enum_scope
+{
+  static constexpr QMetaObject metaObject()
+  {
+    using impl = gadget_impl<enum_scope>;
+    using tag  = impl::tag;
+
+    return {
+        {nullptr,
+         impl::template qt_staticMetaObjectStaticContent<tag>.stringdata,
+         impl::template qt_staticMetaObjectStaticContent<tag>.data,
+         nullptr,
+         nullptr,
+         impl::template qt_staticMetaObjectRelocatingContent<tag>.metaTypes,
+         nullptr}
+    };
+  }
+
+  static inline const QMetaObject staticMetaObject = metaObject();
+};
 }
+
+QT_BEGIN_NAMESPACE
+namespace QtPrivate
+{
+/** @brief what `Q_ENUM` and `Q_ENUM_NS` answer through a function reflection cannot declare */
+template <reflex::qt::detail::published_enum T> struct MetaObjectForType<T, void>
+{
+  using scope = reflex::qt::detail::enum_scope<reflex::qt::detail::class_info_list<>, T>;
+
+  static constexpr const QMetaObject* value()
+  {
+    return &scope::staticMetaObject;
+  }
+
+  static constexpr const QMetaObject* metaObjectFunction(const QMetaTypeInterface*)
+  {
+    return value();
+  }
+};
+}
+QT_END_NAMESPACE

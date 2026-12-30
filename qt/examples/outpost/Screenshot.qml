@@ -12,7 +12,7 @@ Main {
 
     function endInFlight() {
         game.startOver()
-        game.build(Tower.Kind.mortar, 1, 2)
+        game.build(Outpost.TowerKind.mortar, 1, 2)
         game.startWave()
         game.advance(21)
         while (game.creeps.count > 1)
@@ -45,9 +45,9 @@ Main {
             Scores.record(won, 10, 0, true)
         for (const next of [2, 3, 1, 3, 2, 1]) {
             const [gun, frost, mortar] = places[game.map - 1]
-            game.selected = game.build(Tower.Kind.mortar, ...mortar)
-            game.build(Tower.Kind.frost, ...frost)
-            game.build(Tower.Kind.gun, ...gun)
+            game.selected = game.build(Outpost.TowerKind.mortar, ...mortar)
+            game.build(Outpost.TowerKind.frost, ...frost)
+            game.build(Outpost.TowerKind.gun, ...gun)
             game.hovered = { column: gun[0], row: gun[1] }
             game.startWave()
             while (game.playing && game.shells.count === 0)
@@ -71,17 +71,17 @@ Main {
         }
         game.openMap(map)
         const [first, second, third, last, pointer] = places[map - 1]
-        game.build(Tower.Kind.gun, ...first)
-        game.build(Tower.Kind.frost, ...second)
-        const mortar = game.build(Tower.Kind.mortar, ...third)
+        game.build(Outpost.TowerKind.gun, ...first)
+        game.build(Outpost.TowerKind.frost, ...second)
+        const mortar = game.build(Outpost.TowerKind.mortar, ...third)
         for (let wave = 0; wave < 4; ++wave) {
             game.startWave()
             game.advance(1000)
         }
-        game.build(Tower.Kind.gun, ...last)
+        game.build(Outpost.TowerKind.gun, ...last)
         game.startWave()
         game.advance(70)
-        game.kind = Tower.Kind.mortar
+        game.kind = Outpost.TowerKind.mortar
         game.hovered = { column: pointer[0], row: pointer[1] }
         game.selected = mortar
         if (game.map !== map || game.towers.count !== 4 || !game.playing || game.selected === null) {

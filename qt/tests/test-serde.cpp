@@ -86,6 +86,32 @@ struct catalog
 };
 } // namespace shop
 
+namespace [[= qt::publish]] shelf
+{
+enum class kind
+{
+  gun,
+  mortar
+};
+enum trait
+{
+  slow   = 1,
+  splash = 2
+};
+using traits = QFlags<trait>;
+
+struct tower : qt::gadget<tower>
+{
+  [[= qt::prop{}]] traits          does;
+  [[= qt::prop{}]] QMap<kind, int> sold;
+
+  bool operator==(tower const& o) const
+  {
+    return does == o.does and sold == o.sold;
+  }
+};
+} // namespace shelf
+
 using shop::effect;
 using shop::effects;
 
@@ -283,6 +309,15 @@ TEST_CASE("serde: Qt types as the root")
       QMap<QString, shop::offer>{
           {QStringLiteral("a"), full_offer()}
   });
+}
+
+TEST_CASE("serde: the enumerations of a published namespace read back in every format")
+{
+  shelf::tower tower;
+  tower.does = shelf::traits{shelf::slow} | shelf::splash;
+  tower.sold = {{shelf::kind::mortar, 3}};
+  CHECK(dump(to_json, tower) == R"({"does":["slow","splash"],"sold":{"mortar":3}})");
+  check_text_formats(tower);
 }
 
 TEST_CASE("serde: the text of each Qt type")

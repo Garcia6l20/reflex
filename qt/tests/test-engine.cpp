@@ -188,6 +188,24 @@ TEST_CASE("the engine reads adopted gadgets as QML value types")
   CHECK(root->property("trunkSum").toInt() == 7 * 7 + 8 * 10 + 9);
 }
 
+TEST_CASE("QML names an enumeration through its published namespace")
+{
+  application();
+
+  QQmlApplicationEngine engine;
+  const auto            errors = load_errors(engine);
+  INFO("QQmlComponent::errors(): " << errors);
+  CHECK(errors.empty());
+
+  engine.loadFromModule("Reflex.EngineTest", "Main");
+  REQUIRE_FALSE(engine.rootObjects().isEmpty());
+
+  auto* const root = engine.rootObjects().constFirst();
+  CHECK(root->property("shifted").toBool());
+  CHECK(root->property("inGear").toBool());
+  CHECK(root->property("paint").toInt() == 2);
+}
+
 TEST_CASE("QML writes a value type as a whole, unless it is declared .structured = false")
 {
   application();

@@ -839,3 +839,38 @@ public:
     return 2;
   }
 };
+
+/** @brief a namespace with enumerations, mirroring `twin_space` */
+namespace mirror_space
+{
+Q_NAMESPACE
+QML_NAMED_ELEMENT(Space)
+
+enum class Kind
+{
+  Gun,
+  Frost = 5
+};
+Q_ENUM_NS(Kind)
+
+enum Trait : unsigned char
+{
+  Slow   = 1,
+  Splash = 2
+};
+Q_ENUM_NS(Trait)
+Q_DECLARE_FLAGS(Traits, Trait)
+Q_FLAG_NS(Traits)
+}
+
+/** @brief a class with properties over them, mirroring `twin_spaced` */
+class mirror_spaced : public QObject
+{
+  Q_OBJECT
+  Q_PROPERTY(mirror_space::Kind kind MEMBER kind CONSTANT)
+  Q_PROPERTY(mirror_space::Traits traits MEMBER traits CONSTANT)
+
+public:
+  mirror_space::Kind   kind = mirror_space::Kind::Frost;
+  mirror_space::Traits traits;
+};

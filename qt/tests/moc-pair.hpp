@@ -626,3 +626,26 @@ struct twin_overriding : mocqt::object<twin_overriding, twin_overridable>
     return 2;
   }
 };
+
+/** @brief a published namespace, matching `mirror_space` */
+namespace [[= mocqt::publish, = mocqt::qml{.name = "Space"}]] twin_space
+{
+enum class Kind
+{
+  Gun,
+  Frost = 5
+};
+enum Trait : unsigned char
+{
+  Slow   = 1,
+  Splash = 2
+};
+using Traits = QFlags<Trait>;
+}
+
+/** @brief a class with properties over its enumerations, matching `mirror_spaced` */
+struct twin_spaced : mocqt::object<twin_spaced>
+{
+  [[= mocqt::prop{.constant = true}]] twin_space::Kind   kind = twin_space::Kind::Frost;
+  [[= mocqt::prop{.constant = true}]] twin_space::Traits traits;
+};

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <reflex/enum.hpp>
 #include <reflex/qt/qml.hpp>
 
 #include <QtCore/qflags.h>
@@ -15,7 +16,7 @@
 
 namespace qt = reflex::qt;
 
-namespace outpost
+namespace [[= qt::publish, = qt::qml{.name = "Outpost"}]] outpost
 {
 /** @brief how finely a cell is divided, for positions, distances and speeds */
 inline constexpr int cell_units = 1000;
@@ -146,6 +147,26 @@ struct[[= qt::qml{.name = "shotStats"}]] shot_stats : qt::gadget<shot_stats>
     return damage == other.damage and period == other.period and range == other.range;
   }
 };
+
+enum class TowerKind
+{
+  gun,
+  frost,
+  mortar
+};
+
+/** @brief the price of a new tower of @p kind */
+constexpr auto price_of(TowerKind kind) -> int
+{
+  constexpr std::array prices{25, 30, 45};
+  return prices[int(kind)];
+}
+
+inline auto name_of(TowerKind kind) -> QString
+{
+  const auto name = reflex::enum_value_name(kind);
+  return QString::fromUtf8(name.data(), qsizetype(name.size()));
+}
 
 /** @brief a shot that reaches every creep around the place where it lands */
 struct[[= qt::qml{.name = "splashStats"}]] splash_stats : qt::gadget<splash_stats, shot_stats>

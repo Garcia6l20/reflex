@@ -43,9 +43,9 @@ def use_qt(project, env, modules, *, required=False):
 def add_metatypes(name, sources, *, env=None, link=(), include_roots=()):
     """Declare the metatypes exporter for a REFLEX_QT_MODULE translation unit.
 
-    ``sources`` is the TU holding the module body, whose ``main`` calls
-    ``reflex::qt::moc::write_metatypes<module>(argv[1], opts)``. It is built as
-    a program, run once, and its JSON document is what
+    ``sources`` is the TU holding the module body, whose ``main`` returns
+    ``reflex::qt::moc::export_main<module>(argc, argv)``. It is built as a
+    program, run once, and its JSON document is what
     ``QtQmlModule(metatypes=[...])`` consumes.
 
     ``include_roots`` are the exporter's include directories, and the ones it
@@ -59,6 +59,9 @@ def add_metatypes(name, sources, *, env=None, link=(), include_roots=()):
     paths, so that is what ``std::source_location`` records and what the
     exporter needs to complete them; it refuses to guess it from its own
     working directory.
+
+    A published namespace needs a variable that reflection cannot declare. The
+    exporter writes it to a header next to the document, which names that header.
 
     Returns the document's path and the command target that writes it.
     """
@@ -83,9 +86,17 @@ def add_metatypes(name, sources, *, env=None, link=(), include_roots=()):
 
     run = "" if platform.system() == "Windows" else "./"
     command = env.Command(
-        target=output,
+        target=[output, output.with_name(f"{name}-namespaces.hpp")],
         source=[exporter],
-        command=[f"{run}${{SOURCES[0]}}", "$TARGET", "-C", str(build_dir), *flags],
+        command=[
+            f"{run}${{SOURCES[0]}}",
+            "${TARGETS[0]}",
+            "-N",
+            "${TARGETS[1]}",
+            "-C",
+            str(build_dir),
+            *flags,
+        ],
         name=f"{name}-metatypes",
         write_if_different=True,
     )

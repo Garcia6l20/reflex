@@ -1464,6 +1464,60 @@ TEST_CASE("README: qt::skip and qt::publish on enums")
   CHECK(mo.property(mo.indexOfProperty("speed")).enumerator().isValid());
 }
 
+namespace [[= qt::publish, = qt::qml{.name = "Shop"}]] shop
+{
+enum class State { open, closed };
+
+enum Trait { Cheap = 1, Fast = 2 };
+using Traits = QFlags<Trait>;
+
+struct counter : qt::object<counter>
+{
+  [[= qt::prop{}]] State  now = State::open;
+  [[= qt::prop{}]] Traits kind;
+};
+}
+
+TEST_CASE("README: enumerations of a namespace")
+{
+  const QMetaObject& mo = shop::counter::staticMetaObject;
+  CHECK(mo.property(mo.indexOfProperty("now")).isEnumType());
+  CHECK(mo.property(mo.indexOfProperty("kind")).isFlagType());
+
+  shop::counter c;
+  CHECK(c.property("now").toString() == QStringLiteral("open"));
+  CHECK(c.setProperty("now", QStringLiteral("closed")));
+  CHECK(c.now == shop::State::closed);
+
+  const QMetaObject* held = QMetaType::fromType<shop::State>().metaObject();
+  REQUIRE(held != nullptr);
+  CHECK(held->enumerator(0).keyToValue("closed") == 1);
+}
+
+namespace other_class
+{
+struct lamp : qt::object<lamp>
+{
+  enum class State { off, on };
+  [[= qt::prop{}]] State state = State::on;
+};
+
+struct room : qt::object<room>
+{
+  [[= qt::prop{}]] lamp::State light = lamp::State::on;
+};
+}
+
+TEST_CASE("README: enumerations of another class")
+{
+  using namespace other_class;
+  room r;
+  CHECK(r.property("light").toString() == QStringLiteral("on"));
+  CHECK(r.setProperty("light", "off"));
+  CHECK(r.light == lamp::State::off);
+  CHECK(QVariant(QStringLiteral("on")).value<lamp::State>() == lamp::State::on);
+}
+
 TEST_CASE("README: private members")
 {
   controller c;

@@ -199,9 +199,9 @@ Rectangle {
 
             required property Tower tower
 
-            readonly property color tint: tower.kind === Tower.Kind.gun
+            readonly property color tint: tower.kind === Outpost.TowerKind.gun
                                           ? "#d9d9d9"
-                                          : tower.kind === Tower.Kind.frost ? "#6fa8dc" : "#c8963d"
+                                          : tower.kind === Outpost.TowerKind.frost ? "#6fa8dc" : "#c8963d"
 
             x: tower.place.column * root.cellSize
             y: tower.place.row * root.cellSize
@@ -263,7 +263,7 @@ Rectangle {
             Rectangle {
                 anchors.fill: parent
                 anchors.margins: root.cellSize * 0.14
-                radius: towerView.tower.kind === Tower.Kind.frost ? width / 2 : 4
+                radius: towerView.tower.kind === Outpost.TowerKind.frost ? width / 2 : 4
                 color: towerView.tint
                 border.color: root.game.selected === towerView.tower ? "#ffffff" : "#80000000"
                 border.width: 2

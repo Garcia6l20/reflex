@@ -81,7 +81,7 @@ public:
   [[= qt::prop{}]] int speed = 1;
 
   /** @brief the kind of tower the player is about to build */
-  [[= qt::prop{}]] Tower::Kind kind = Tower::Kind::gun;
+  [[= qt::prop{}]] TowerKind kind = TowerKind::gun;
 
   /** @brief the cell under the pointer, off the board when there is none */
   [[= qt::prop{}]] cell hovered{-1, -1};
@@ -245,7 +245,7 @@ public:
    *
    * The gold is taken before anybody hears of the tower, so a slot cannot spend it again.
    */
-  [[= qt::invocable]] Tower* build(Tower::Kind what, int column, int row)
+  [[= qt::invocable]] Tower* build(TowerKind what, int column, int row)
   {
     const cell place{column, row};
     if(over() or gold < price_of(what) or not is_free(place))
@@ -622,15 +622,15 @@ private:
        and not std::ranges::contains(towers, place, [](auto const& tower) { return tower->place; });
   }
 
-  auto make_tower(Tower::Kind what, cell place) -> std::unique_ptr<Tower>
+  auto make_tower(TowerKind what, cell place) -> std::unique_ptr<Tower>
   {
     switch(what)
     {
-      case Tower::Kind::gun:
+      case TowerKind::gun:
         return std::make_unique<Gun>(*this, place);
-      case Tower::Kind::frost:
+      case TowerKind::frost:
         return std::make_unique<Frost>(*this, place);
-      case Tower::Kind::mortar:
+      case TowerKind::mortar:
         return std::make_unique<Mortar>(*this, place);
     }
     std::unreachable();
@@ -695,9 +695,9 @@ private:
 
   TowerModel        towers_{this};
   ShellModel        shells_{this};
-  Offer             gun_{*this, Tower::Kind::gun};
-  Offer             frost_{*this, Tower::Kind::frost};
-  Offer             mortar_{*this, Tower::Kind::mortar};
+  Offer             gun_{*this, TowerKind::gun};
+  Offer             frost_{*this, TowerKind::frost};
+  Offer             mortar_{*this, TowerKind::mortar};
   qt::timer<^^tick> loop{this};
   int               round_         = 0;
   int               allowed_       = 1;
@@ -706,11 +706,11 @@ private:
   bool              ranges_wanted_ = false;
 };
 
-inline Tower::Tower(Game& game, Kind kind, cell place, shot_stats const& shot)
+inline Tower::Tower(Game& game, TowerKind kind, cell place, shot_stats const& shot)
     : object(game.towers()), game_{game}, kind{kind}, place{place}, name{name_of(kind)}, stats{shot}
 {}
 
-inline Offer::Offer(Game& game, Tower::Kind kind)
+inline Offer::Offer(Game& game, TowerKind kind)
     : object(&game), game_{game}, kind{kind}, name{name_of(kind)}, price{price_of(kind)}
 {}
 

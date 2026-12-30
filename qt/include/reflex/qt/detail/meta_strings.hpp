@@ -5,6 +5,7 @@
 #include <reflex/qt/access.hpp>
 #include <reflex/qt/detail/annotations.hpp>
 #include <reflex/qt/detail/metatype.hpp>
+#include <reflex/qt/detail/namespace.hpp>
 #include <reflex/qt/detail/timer.hpp>
 
 #include <QtCore/qtmochelpers.h>
@@ -187,6 +188,13 @@ consteval bool check_offsets(meta::info Super)
   return true;
 }
 
+/** @brief the name Qt gives @p Super, for an @ref enum_scope that of what it stands for */
+consteval std::string published_class_name_of(meta::info Super)
+{
+  const auto named = is_enum_scope(Super) ? scope_of(Super) : Super;
+  return meta::is_type(named) ? spelled_type_name(named) : std::string{display_string_of(named)};
+}
+
 /** @brief the enumerations @p Super publishes, in declaration order
  *
  * @throws std::meta::exception when an annotation of @p Super or of one of its
@@ -195,8 +203,17 @@ consteval bool check_offsets(meta::info Super)
  */
 template <typename Super> consteval auto published_enums() -> std::vector<enum_entry>
 {
-  validate_publish(^^Super);
   std::vector<enum_entry> list;
+  if constexpr(is_enum_scope(^^Super))
+  {
+    for(auto T : template_arguments_of(^^Super) | std::views::drop(1))
+    {
+      const auto declared = enum_declaration_of(T);
+      list.push_back({declared, enum_keys_of(declared)});
+    }
+    return list;
+  }
+  validate_publish(^^Super);
   for(auto m : meta::members_of(^^Super, meta::access_context::unchecked()))
   {
     if(is_function(m) or is_nonstatic_data_member(m) or is_variable(m))
@@ -526,6 +543,14 @@ template <typename Tag, typename Super> struct meta_strings
   {
     std::vector<constant_string> list;
 
+    if constexpr(is_enum_scope(^^Super))
+    {
+      for(auto s : template_arguments_of(template_arguments_of(^^Super)[0]))
+      {
+        list.push_back(extract<constant_string>(s));
+      }
+      return define_static_array(list);
+    }
     for(auto const& s : qml_class_infos_of(^^Super))
     {
       list.push_back(constant_string{s});
@@ -591,7 +616,7 @@ template <typename Tag, typename Super> struct meta_strings
       list.push_back(s);
     };
 
-    push(spelled_type_name(^^Super));
+    push(published_class_name_of(^^Super));
     for(auto const& s : classinfo_strings)
     {
       push(*s);
@@ -910,13 +935,14 @@ template <typename Tag, typename Super> struct meta_strings
     constexpr uint object_flags = is_object ? uint(QMC::MetaObjectFlag{})
                                             : uint(QMC::PropertyAccessInStaticMetaCall);
 
-    return QtMocHelpers::metaObjectData<Super, Tag>(object_flags,
-                                                    qt_stringData,
-                                                    qt_methods,
-                                                    qt_properties,
-                                                    qt_enums,
-                                                    qt_constructors,
-                                                    qt_classinfo);
+    using described_type = [:is_enum_scope(^^Super) ? ^^void : ^^Super:];
+    return QtMocHelpers::metaObjectData<described_type, Tag>(object_flags,
+                                                             qt_stringData,
+                                                             qt_methods,
+                                                             qt_properties,
+                                                             qt_enums,
+                                                             qt_constructors,
+                                                             qt_classinfo);
   }
 };
 }

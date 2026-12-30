@@ -78,6 +78,17 @@ struct publish_t
  *   enum class [[= reflex::qt::publish]] mode { fast, slow };
  *   using modes [[= reflex::qt::publish]] = QFlags<mode>;
  * ```
+ *
+ * On a namespace it publishes the enumerations and the `QFlags` aliases that
+ * the same file declares in it, and on one of these that one alone. `qt::qml`
+ * names the namespace in QML.
+ *
+ * ```cpp
+ * namespace [[= reflex::qt::publish, = reflex::qt::qml{.name = "Shop"}]] shop
+ * {
+ * enum class State { open, closed };
+ * }
+ * ```
  */
 inline constexpr publish_t publish{};
 
@@ -304,12 +315,12 @@ consteval bool is_foreign_template_alias(meta::info M)
   return has_template_arguments(target) and not meta::is_template_instance_of(target, ^^QFlags);
 }
 
-/** @brief whether the class member @p M gets a `QMetaEnum`
+/** @brief whether the member @p M of a class or of a published namespace gets a `QMetaEnum`
  *
- * A public enumeration does unless it carries `qt::skip`, a private or
- * protected one only when it carries `qt::publish`, and an unnamed one never,
- * since Qt looks an enumeration up by name. A `QFlags` alias answers for its
- * own access and annotations rather than for those of its enumeration.
+ * One of a namespace, or a public one of a class, does unless it carries
+ * `qt::skip`, a private or protected one only when it carries `qt::publish`, and
+ * an unnamed one never, since Qt looks an enumeration up by name. A `QFlags`
+ * alias answers for its own access and annotations rather than for those of its enumeration.
  *
  * @throws std::meta::exception when @p M carries both annotations, or carries
  *         `qt::publish` with nothing to publish. An alias over some other
@@ -350,7 +361,7 @@ consteval bool is_published_enum(meta::info M)
                         + std::string{identifier_of(M)}
                         + " carries both qt::skip and qt::publish; keep one",
                     M);
-  return publish or (not skip and is_public(M));
+  return publish or (not skip and (is_public(M) or meta::is_namespace(parent_of(M))));
 }
 
 /** @brief whether @p T is a `gadget` or an `object` itself, not a class deriving one */

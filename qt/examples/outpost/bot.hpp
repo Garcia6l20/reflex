@@ -16,7 +16,7 @@ namespace outpost
 class Bot
 {
 public:
-  using Kind = Tower::Kind;
+  using Kind = TowerKind;
 
   /** @brief which tower goes up a level before the next one is built, with `mortars` the
    * highest mortar and no other kind */

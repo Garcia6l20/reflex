@@ -3,6 +3,7 @@
 #include <reflex/qt.hpp>
 
 #include <QtCore/qobject.h>
+#include <QtCore/qstring.h>
 #include <QtCore/qvariant.h>
 
 namespace qt = reflex::qt;
@@ -15,8 +16,26 @@ namespace qt = reflex::qt;
  */
 #define DSO_TEST_API __attribute__((visibility("default")))
 
-namespace dso_test
+namespace [[= qt::publish]] dso_test
 {
+enum class state
+{
+  off,
+  on = 4
+};
+
+/** @brief a property over an enumeration of the namespace, which the program adds others to */
+struct DSO_TEST_API lamp : qt::object<lamp>
+{
+  [[= qt::prop{}]] state shines = state::on;
+};
+
+/** @brief a new @ref lamp, owned by the caller */
+DSO_TEST_API QObject* make_lamp();
+
+/** @brief the name the library reads for @ref lamp::shines, empty when Qt knows no enumeration */
+DSO_TEST_API QString lamp_seen_by_library(QObject* object);
+
 /** @brief created by the library, cast and observed by the program */
 struct DSO_TEST_API counter : qt::object<counter>
 {

@@ -8,6 +8,8 @@
 #include <reflex/qt/gadget.hpp>
 
 #include <algorithm>
+#include <ranges>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -123,12 +125,28 @@ template <typename T> consteval void check_exposable()
     }
   }
 }
+
+/** @brief the declarations whose files hold what the exposed type @p T describes */
+consteval auto declarations_of(meta::info T) -> std::vector<meta::info>
+{
+  if(not qt::detail::is_enum_scope(T))
+  {
+    return {T};
+  }
+  std::vector<meta::info> list;
+  for(auto e : template_arguments_of(T) | std::views::drop(1))
+  {
+    list.push_back(qt::detail::enum_declaration_of(e));
+  }
+  return list;
+}
 } // namespace detail
 
 /** @brief the type list being built, as the body of a REFLEX_QT_MODULE sees it */
 struct module_
 {
   std::vector<meta::info> types;
+  std::vector<meta::info> namespaces;
 
   /** @brief publish the reflex.qt class @p T, after the bases of it that are specializations */
   template <typename T> consteval void expose()
@@ -146,7 +164,8 @@ struct module_
 
   /** @brief publish every reflex.qt class declared directly in @p Ns
    *
-   * @p Ns may also be a reflection of a class, which publishes that one class.
+   * The enumerations a namespace publishes come with it. @p Ns may also be a
+   * reflection of a class, which publishes that one class.
    */
   template <meta::info Ns> consteval void expose()
   {
@@ -157,6 +176,16 @@ struct module_
       {
         expose<typename[:t:]>();
       }
+      constexpr auto space = meta::dealias(Ns);
+      if(std::ranges::contains(namespaces, space))
+      {
+        return;
+      }
+      namespaces.push_back(space);
+      if(const auto scope = qt::detail::namespace_scope_of(space); scope != meta::null)
+      {
+        types.push_back(scope);
+      }
     }
     else
     {
@@ -165,8 +194,30 @@ struct module_
   }
 };
 
-/** @brief the classes @p Module exposes, in the order its body named them */
-template <typename Module> constexpr auto exposed_types = std::define_static_array(Module::exposed());
+namespace detail
+{
+struct exposure
+{
+  std::span<const meta::info> types;
+  std::span<const meta::info> namespaces;
+};
+
+/** @brief what the body of @p Module exposes, which runs once for both lists */
+template <typename Module>
+constexpr exposure exposed_by = [] consteval
+{
+  const auto built = Module::exposed();
+  return exposure{std::define_static_array(built.types), std::define_static_array(built.namespaces)};
+}();
+} // namespace detail
+
+/** @brief the classes and the namespaces @p Module exposes, in the order its body named them */
+template <typename Module>
+constexpr auto exposed_types = detail::exposed_by<Module>.types;
+
+/** @brief the namespaces whose content @p Module exposes */
+template <typename Module>
+constexpr auto exposed_namespaces = detail::exposed_by<Module>.namespaces;
 } // namespace reflex::qt::moc
 
 /** @brief declare the set of reflex.qt classes a metatypes file describes
@@ -191,11 +242,11 @@ template <typename Module> constexpr auto exposed_types = std::define_static_arr
   struct name                                                                                      \
   {                                                                                                \
     static constexpr ::std::string_view module_name = #name;                                       \
-    static consteval auto exposed()->::std::vector<::reflex::meta::info>                            \
+    static consteval auto exposed()->::reflex::qt::moc::module_                                    \
     {                                                                                              \
       ::reflex::qt::moc::module_ builder;                                                           \
       reflex_qt_body_##name(builder);                                                              \
-      return builder.types;                                                                        \
+      return builder;                                                                              \
     }                                                                                              \
   };                                                                                               \
   static consteval void reflex_qt_body_##name(::reflex::qt::moc::module_& m)

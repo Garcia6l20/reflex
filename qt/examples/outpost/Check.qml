@@ -292,18 +292,18 @@ QtObject {
     }
 
     function build() {
-        const gun = armed.build(Tower.Kind.gun, 2, 2)
-        const refused = [armed.build(Tower.Kind.frost, 2, 2), armed.build(Tower.Kind.gun, 0, 1),
-                         armed.build(Tower.Kind.gun, 12, 0)]
+        const gun = armed.build(Outpost.TowerKind.gun, 2, 2)
+        const refused = [armed.build(Outpost.TowerKind.frost, 2, 2), armed.build(Outpost.TowerKind.gun, 0, 1),
+                         armed.build(Outpost.TowerKind.gun, 12, 0)]
         note("refused " + refused.every(tower => tower === null) + " gold " + armed.gold)
-        armed.build(Tower.Kind.frost, 1, 2)
-        armed.build(Tower.Kind.mortar, 4, 2)
-        note("poor " + (armed.build(Tower.Kind.gun, 5, 5) === null) + " gold " + armed.gold
+        armed.build(Outpost.TowerKind.frost, 1, 2)
+        armed.build(Outpost.TowerKind.mortar, 4, 2)
+        note("poor " + (armed.build(Outpost.TowerKind.gun, 5, 5) === null) + " gold " + armed.gold
              + " towers " + armed.towers.count)
 
         let wrong = 0
         flips = 0
-        armed.kind = Tower.Kind.mortar
+        armed.kind = Outpost.TowerKind.mortar
         for (let wave = 0; wave < 4; ++wave) {
             armed.startWave()
             while (armed.playing) {
@@ -331,8 +331,8 @@ QtObject {
             rich.startWave()
             killAll(rich)
         }
-        const mortar = rich.build(Tower.Kind.mortar, 4, 2)
-        const gun = rich.build(Tower.Kind.gun, 5, 2)
+        const mortar = rich.build(Outpost.TowerKind.mortar, 4, 2)
+        const gun = rich.build(Outpost.TowerKind.gun, 5, 2)
         let told = 0
         mortar.statsChanged.connect(() => ++told)
         const views = [mortar, gun].map(tower => towerViews.createObject(root, { tower }) as TowerView)
@@ -351,7 +351,7 @@ QtObject {
     }
 
     function look() {
-        const [first, second] = [1, 3].map(column => rich.build(Tower.Kind.gun, column, 0))
+        const [first, second] = [1, 3].map(column => rich.build(Outpost.TowerKind.gun, column, 0))
         const looked = []
         for (const tower of [first, duel.towers.at(0), second]) {
             rich.selected = tower
@@ -364,7 +364,7 @@ QtObject {
     }
 
     function freeze() {
-        const view = towerViews.createObject(root, { tower: rich.build(Tower.Kind.frost, 6, 2) }) as TowerView
+        const view = towerViews.createObject(root, { tower: rich.build(Outpost.TowerKind.frost, 6, 2) }) as TowerView
         const holds = [view.hold]
         rich.upgrade(view.tower)
         holds.push(view.hold)
@@ -376,8 +376,8 @@ QtObject {
     }
 
     function shareTarget() {
-        const first = duel.build(Tower.Kind.gun, 1, 0) as Shooter
-        const second = duel.build(Tower.Kind.gun, 1, 2) as Shooter
+        const first = duel.build(Outpost.TowerKind.gun, 1, 0) as Shooter
+        const second = duel.build(Outpost.TowerKind.gun, 1, 2) as Shooter
         const spent = duel.gold
         duel.startWave()
         duel.advance(5)
@@ -407,7 +407,7 @@ QtObject {
 
     function shootTogether() {
         const creeps = [0, 1, 2].map(row => split.creeps.at(row))
-        const frost = split.build(Tower.Kind.frost, 10, 2) as Frost
+        const frost = split.build(Outpost.TowerKind.frost, 10, 2) as Frost
         let pulses = 0
         frost.pulsed.connect(() => ++pulses)
         split.advance(1)
@@ -427,7 +427,7 @@ QtObject {
     function land() {
         mortared.startWave()
         mortared.advance(21)
-        const sold = mortared.build(Tower.Kind.mortar, 1, 2)
+        const sold = mortared.build(Outpost.TowerKind.mortar, 1, 2)
         mortared.advance(1)
         const shell = mortared.shells.at(0)
         const flight = [[shell.x, shell.y].join("/")]
@@ -439,14 +439,14 @@ QtObject {
         mortared.advance(1)
         note("shell " + flight.join(" ") + " landed " + mortared.shells.count + " " + healths(mortared))
 
-        mortared.build(Tower.Kind.mortar, 1, 2)
+        mortared.build(Outpost.TowerKind.mortar, 1, 2)
         mortared.advance(1)
         mortared.creeps.at(0).hit(1000)
         mortared.advance(8)
         note("without its target killed " + mortared.killed + " left " + healths(mortared))
 
         mortared.sell(mortared.towers.at(0))
-        mortared.build(Tower.Kind.mortar, 3, 2)
+        mortared.build(Outpost.TowerKind.mortar, 3, 2)
         mortared.advance(1)
         const flying = mortared.shells.count
         shellsAtPhase = []
@@ -469,11 +469,11 @@ QtObject {
         while (whole.creeps.count > 1)
             whole.creeps.at(0).hit(1000)
         const runner = whole.creeps.at(0)
-        const mortars = [whole.build(Tower.Kind.mortar, 1, 2)]
+        const mortars = [whole.build(Outpost.TowerKind.mortar, 1, 2)]
         whole.advance(9)
         note("runner missed " + runner.health + " shells " + whole.shells.count)
         runner.slow(20)
-        mortars.push(whole.build(Tower.Kind.mortar, 3, 2))
+        mortars.push(whole.build(Outpost.TowerKind.mortar, 3, 2))
         whole.advance(9)
         note("slowed runner hit " + whole.cleared)
         mortars.forEach(mortar => whole.sell(mortar))
@@ -490,14 +490,14 @@ QtObject {
         const steps = [brute.x]
         whole.advance(1)
         steps.push(brute.x)
-        whole.build(Tower.Kind.frost, 0, 0)
+        whole.build(Outpost.TowerKind.frost, 0, 0)
         whole.advance(1)
         whole.advance(1)
         steps.push(brute.x)
         brute.hit(8)
         note("brute " + left.join(" ") + " slowed " + brute.slowed + " " + brute.health + " at " + steps.join(" "))
 
-        const gun = whole.build(Tower.Kind.gun, 1, 0) as Gun
+        const gun = whole.build(Outpost.TowerKind.gun, 1, 0) as Gun
         const modes = [Shooter.TargetMode.last, Shooter.TargetMode.strongest, Shooter.TargetMode.first].map(mode => {
             gun.mode = mode
             return gun.mode
@@ -514,39 +514,39 @@ QtObject {
             let least = game.gold
             game.goldChanged.connect(() => least = Math.min(least, game.gold))
             told.connect(() => {
-                game.build(Tower.Kind.mortar, 5, 2)
-                game.build(Tower.Kind.mortar, 6, 2)
+                game.build(Outpost.TowerKind.mortar, 5, 2)
+                game.build(Outpost.TowerKind.mortar, 6, 2)
                 game.upgrade(game.towers.at(0))
             })
-            game.build(Tower.Kind.gun, 2, 2)
+            game.build(Outpost.TowerKind.gun, 2, 2)
             note("spent " + game.gold + " least " + least + " towers " + game.towers.count + " level "
                  + game.towers.at(0).level)
         }
 
         hasty.towers.countChanged.connect(() => {
-            hasty.build(Tower.Kind.mortar, 5, 2)
-            hasty.build(Tower.Kind.mortar, 6, 2)
+            hasty.build(Outpost.TowerKind.mortar, 5, 2)
+            hasty.build(Outpost.TowerKind.mortar, 6, 2)
         })
-        hasty.build(Tower.Kind.gun, 2, 2)
+        hasty.build(Outpost.TowerKind.gun, 2, 2)
         note("hasty " + hasty.towers.count + " towers gold " + hasty.gold)
 
-        const twice = eager.build(Tower.Kind.gun, 2, 2)
-        const other = eager.build(Tower.Kind.gun, 3, 2)
+        const twice = eager.build(Outpost.TowerKind.gun, 2, 2)
+        const other = eager.build(Outpost.TowerKind.gun, 3, 2)
         twice.levelChanged.connect(() => {
             eager.upgrade(twice)
-            eager.build(Tower.Kind.gun, 4, 2)
+            eager.build(Outpost.TowerKind.gun, 4, 2)
         })
         eager.upgrade(twice)
         note("eager level " + twice.level + " gold " + eager.gold)
 
-        const sold = greedy.build(Tower.Kind.gun, 2, 2)
+        const sold = greedy.build(Outpost.TowerKind.gun, 2, 2)
         greedy.towers.rowsRemoved.connect(() => greedy.sell(sold))
         greedy.sell(sold)
         greedy.sell(other)
         greedy.upgrade(other)
         note("greedy gold " + greedy.gold + " eager " + eager.towers.count + " level " + other.level)
 
-        const last = greedy.build(Tower.Kind.frost, 11, 0)
+        const last = greedy.build(Outpost.TowerKind.frost, 11, 0)
         while (greedy.phase === Game.Phase.building) {
             greedy.startWave()
             greedy.advance(5000)
@@ -554,7 +554,7 @@ QtObject {
         const score = greedy.score
         greedy.upgrade(last)
         greedy.sell(last)
-        const late = greedy.build(Tower.Kind.gun, 4, 2)
+        const late = greedy.build(Outpost.TowerKind.gun, 4, 2)
         note("late " + (late === null && last.level === 1 && greedy.towers.count === 1 && greedy.score === score)
              + " gold " + greedy.gold)
     }
@@ -565,18 +565,18 @@ QtObject {
             drawn.hovered = { column, row }
             answers.push(buildable)
         }
-        const tower = drawn.build(Tower.Kind.gun, 2, 2)
+        const tower = drawn.build(Outpost.TowerKind.gun, 2, 2)
         answers.push(buildable)
         drawn.hovered = { column: 3, row: 2 }
         answers.push(buildable)
         note("buildable " + answers.join(" "))
         note("offers " + offers)
-        drawn.build(Tower.Kind.mortar, 3, 2)
+        drawn.build(Outpost.TowerKind.mortar, 3, 2)
         note(offers)
         drawn.hovered = { column: 4, row: 2 }
-        drawn.kind = Tower.Kind.mortar
+        drawn.kind = Outpost.TowerKind.mortar
         const poor = buildable
-        drawn.kind = Tower.Kind.gun
+        drawn.kind = Outpost.TowerKind.gun
         note("poor " + poor + " " + buildable)
 
         const stages = [stage]
@@ -600,7 +600,7 @@ QtObject {
         const gold = drawn.gold
         drawn.sell(tower)
         drawn.upgrade(tower)
-        const late = drawn.build(Tower.Kind.gun, 4, 2)
+        const late = drawn.build(Outpost.TowerKind.gun, 4, 2)
         note("end " + stage + " " + buildable + " late " + (late === null && gold === drawn.gold && tower.level === 1
                                                             && !view.canUpgrade && drawn.towers.count === 2))
     }
@@ -666,7 +666,7 @@ QtObject {
         mapped.openMap(2)
         seen.push(picked())
         mapped.scores = Scores
-        mapped.build(Tower.Kind.mortar, 1, 2)
+        mapped.build(Outpost.TowerKind.mortar, 1, 2)
         mapped.startWave()
         mapped.advance(30)
         buttons()[1].clicked()
@@ -684,8 +684,8 @@ QtObject {
     function countWave() {
         const names = ["alive", "remaining", "cleared", "progress", "score", "rating", "canAfford", "summary",
                        "canBuildHere", "playing", "canStart", "over", "rangesShown"]
-        counted.build(Tower.Kind.gun, 1, 2)
-        counted.build(Tower.Kind.mortar, 3, 2)
+        counted.build(Outpost.TowerKind.gun, 1, 2)
+        counted.build(Outpost.TowerKind.mortar, 3, 2)
         for (const name of names) {
             told[name] = 0
             counted[name + "Changed"].connect(() => ++told[name])
@@ -816,8 +816,8 @@ QtObject {
         let sound = 0
         for (const model of [renewed.creeps, renewed.towers, renewed.shells]) {
             for (const [told, act] of [...acts.map(act => [model.modelAboutToBeReset, act]), [model.modelReset, over]]) {
-                renewed.build(Tower.Kind.mortar, 1, 2)
-                renewed.build(Tower.Kind.gun, 2, 2)
+                renewed.build(Outpost.TowerKind.mortar, 1, 2)
+                renewed.build(Outpost.TowerKind.gun, 2, 2)
                 renewed.startWave()
                 renewed.advance(12)
                 while (renewed.shells.count === 0)
@@ -844,9 +844,9 @@ QtObject {
         const states = []
         renewed.speed = 2
         renewed.paused = true
-        renewed.kind = Tower.Kind.frost
+        renewed.kind = Outpost.TowerKind.frost
 
-        renewed.selected = renewed.build(Tower.Kind.gun, 2, 2)
+        renewed.selected = renewed.build(Outpost.TowerKind.gun, 2, 2)
         renewed.startWave()
         renewed.advance(12)
         const aimed = (renewed.towers.at(0) as Shooter).target !== null
@@ -865,7 +865,7 @@ QtObject {
             if (renewed.cleared && renewed.wave === 2) {
                 ++renewals
                 renewed.startOver()
-                renewed.build(Tower.Kind.gun, 2, 2)
+                renewed.build(Outpost.TowerKind.gun, 2, 2)
             }
         }
         renewed.clearedChanged.connect(again)

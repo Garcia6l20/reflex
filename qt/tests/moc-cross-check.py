@@ -119,6 +119,18 @@ def drop_class_qualified_types(documents):
     return documents
 
 
+def join_namespaces(documents, header):
+    """Move the namespaces the document gives to @p header to the file of the classes.
+
+    moc has them in the header that declares them, reflex.qt in one it generates.
+    """
+    generated = [d for d in documents if d["inputFile"] == str(header)]
+    joined = [d for d in documents if d["inputFile"] != str(header)]
+    for document in generated:
+        joined[0]["classes"] += document["classes"]
+    return joined
+
+
 def unified(left, right, left_name, right_name):
     return list(difflib.unified_diff(left, right, left_name, right_name, lineterm=""))
 
@@ -225,9 +237,13 @@ def main():
         )
 
         reflex_json = tmp / "reflex_twin.json"
-        subprocess.run([args.exporter, reflex_json, "-C", args.compile_dir], check=True)
+        header = tmp / "namespaces.hpp"
+        subprocess.run(
+            [args.exporter, reflex_json, "-N", header, "-C", args.compile_dir],
+            check=True,
+        )
         reflex_documents = drop_class_qualified_types(
-            json.loads(reflex_json.read_text())
+            join_namespaces(json.loads(reflex_json.read_text()), header)
         )
 
         metatypes_diff = unified(

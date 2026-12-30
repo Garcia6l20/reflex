@@ -116,6 +116,7 @@ struct [[= serde::omit_if_empty{^^std::optional, ^^std::vector}]] class_meta
   std::optional<bool>        gadget;
   int                        lineNumber = 0;
   std::vector<method_meta>   methods;
+  [[= serde::rename{"namespace"}]] std::optional<bool> namespace_;
   std::optional<bool>        object;
   std::vector<property_meta> properties;
   std::string                qualifiedClassName;
@@ -187,7 +188,7 @@ template <typename T> consteval auto type_name_of(meta::info R) -> std::string
 }
 } // namespace detail
 
-/** @brief the metatypes description of the reflex.qt class @p T
+/** @brief the metatypes description of the reflex.qt class or the `enum_scope` @p T
  *
  * Filled from the same reflections `meta_strings` builds the `QMetaObject` from,
  * so the document and the blob cannot drift apart. Nothing is read back out of a
@@ -198,15 +199,23 @@ template <typename T> auto describe() -> class_meta
 {
   using strings = typename qt::detail::gadget_impl<T>::strings;
 
-  constexpr auto class_text     = std::define_static_string(qt::detail::class_name_of(^^T));
-  constexpr auto qualified_text = std::define_static_string(qt::detail::spelled_type_name(^^T));
+  constexpr bool is_namespace   = qt::detail::is_enum_scope(^^T);
+  constexpr auto described_info = is_namespace ? qt::detail::scope_of(^^T) : ^^T;
+  constexpr auto class_text     = std::define_static_string(
+      is_namespace ? std::string{identifier_of(described_info)} : qt::detail::class_name_of(^^T));
+  constexpr auto qualified_text =
+      std::define_static_string(qt::detail::published_class_name_of(^^T));
 
   class_meta described;
   described.className          = std::string{class_text};
   described.qualifiedClassName = std::string{qualified_text};
-  described.lineNumber         = int(source_location_of(^^T).line());
+  described.lineNumber         = int(source_location_of(described_info).line());
 
-  if constexpr(strings::is_object)
+  if constexpr(is_namespace)
+  {
+    described.namespace_ = true;
+  }
+  else if constexpr(strings::is_object)
   {
     constexpr auto parent_text = std::define_static_string(
         qt::detail::spelled_type_name(^^typename T::parent_type));

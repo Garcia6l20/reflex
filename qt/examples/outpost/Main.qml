@@ -132,17 +132,17 @@ Window {
 
     Shortcut {
         sequence: "1"
-        onActivated: root.game.kind = Tower.Kind.gun
+        onActivated: root.game.kind = Outpost.TowerKind.gun
     }
 
     Shortcut {
         sequence: "2"
-        onActivated: root.game.kind = Tower.Kind.frost
+        onActivated: root.game.kind = Outpost.TowerKind.frost
     }
 
     Shortcut {
         sequence: "3"
-        onActivated: root.game.kind = Tower.Kind.mortar
+        onActivated: root.game.kind = Outpost.TowerKind.mortar
     }
 
     Shortcut {

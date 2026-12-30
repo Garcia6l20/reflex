@@ -13,8 +13,19 @@ namespace qt = reflex::qt;
  * over a reflex class: `qmltyperegistrar` and `qmllint` accept shapes the
  * engine then refuses.
  */
-namespace engine_test
+namespace [[= qt::publish, = qt::qml{.name = "Engine"}]] engine_test
 {
+enum class Gear
+{
+  low,
+  top = 4
+};
+enum Paint
+{
+  Matt = 1,
+  Gloss
+};
+
 /** @brief a QML value type published without a base, by `make_gadget` below */
 struct [[= qt::qml{.name = "vec2"}]] vec2
 {
@@ -80,6 +91,14 @@ public:
 
   /** @brief what @ref ping carries, written from QML */
   [[= qt::prop{}]] int level = 0;
+
+  /** @brief written and compared in QML through the name of the namespace */
+  [[= qt::prop{}]] Gear running = Gear::low;
+
+  [[= qt::invocable]] bool in_gear(Gear value) const
+  {
+    return value == running;
+  }
 
   /** @brief an adopted gadget reached as a QML value type */
   [[= qt::prop{}]] vec2 offset{3, 4};

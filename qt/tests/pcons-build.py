@@ -94,6 +94,8 @@ for src in sorted(current_dir.glob("test-*.cpp")):
         if qt_widgets is None:
             continue
         libs.append(qt_widgets.Widgets)
+    if test_name == "namespace":
+        sources.append("namespace/other.cpp")
     if test_name == "moc-json":
         if moc_mirror is None:
             continue

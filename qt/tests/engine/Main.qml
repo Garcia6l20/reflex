@@ -18,6 +18,12 @@ QtObject {
 
     property int trunkSum: probe.trunk.area() + probe.trunk.depth * 10 + probe.trunk.height
 
+    property bool shifted: probe.running === Engine.Gear.top
+
+    property bool inGear: false
+
+    property int paint: Engine.Gloss
+
     property int following: probe.next(5)
 
     property Probe probe: Probe {
@@ -64,6 +70,8 @@ QtObject {
 
     Component.onCompleted: {
         probe.ping()
+        probe.running = Engine.Gear.top
+        root.inGear = probe.in_gear(Engine.Gear.top)
         root.levels = []
         probe.raise()
         probe.level = 50

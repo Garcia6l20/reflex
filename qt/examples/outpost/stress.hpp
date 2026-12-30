@@ -76,8 +76,8 @@ inline auto stress_shots() -> std::string
 
   const auto ready = [](Game* game) {
     game->set(game->speed, 0);
-    (void)game->build(Tower::Kind::frost, 2, 2);
-    (void)game->build(Tower::Kind::mortar, 1, 2);
+    (void)game->build(TowerKind::frost, 2, 2);
+    (void)game->build(TowerKind::mortar, 1, 2);
   };
   const auto play_on = [ready](Game* game) {
     game->startOver();
@@ -222,14 +222,14 @@ inline auto stress_old() -> std::string
   };
 
   silent("old mortar", [&](Game* game) {
-    (void)game->build(Tower::Kind::mortar, 1, 2);
+    (void)game->build(TowerKind::mortar, 1, 2);
     QObject::connect(shooter(game, 0), &Shooter::fired, game, [&, game] { renew(game); });
     fresh(game);
     return untouched(game);
   });
   silent("beside an old mortar", [&](Game* game) {
-    (void)game->build(Tower::Kind::mortar, 1, 2);
-    (void)game->build(Tower::Kind::frost, 0, 0);
+    (void)game->build(TowerKind::mortar, 1, 2);
+    (void)game->build(TowerKind::frost, 0, 0);
     QObject::connect(shooter(game, 0), &Shooter::fired, game, [&, game] { renew(game); });
     fresh(game);
     return untouched(game) and not game->creeps()->at(0)->slowed();
@@ -237,8 +237,8 @@ inline auto stress_old() -> std::string
   for(const int landing : {0, 1})
   {
     silent(landing == 0 ? "old shell" : "beside an old shell", [&](Game* game) {
-      (void)game->build(Tower::Kind::mortar, 1, 2);
-      (void)game->build(Tower::Kind::mortar, 2, 2);
+      (void)game->build(TowerKind::mortar, 1, 2);
+      (void)game->build(TowerKind::mortar, 2, 2);
       fresh(game);
       QObject::connect(game->shells()->at(1 - landing), &Shell::y, game, [&, game](int y) {
         if(y == cell_units)
@@ -267,20 +267,20 @@ inline auto stress_old() -> std::string
     });
   }
   silent("sold in its pulse", [&](Game* game) {
-    auto* const frost = qobject_cast<Frost*>(game->build(Tower::Kind::frost, 1, 2));
+    auto* const frost = qobject_cast<Frost*>(game->build(TowerKind::frost, 1, 2));
     QObject::connect(frost, &Frost::pulsed, game, [game, frost] { game->sell(frost); });
     fresh(game);
     return game->towers()->count == 0 and not game->creeps()->at(0)->slowed();
   });
   silent("sold in its shot", [&](Game* game) {
-    auto* const gun = qobject_cast<Shooter*>(game->build(Tower::Kind::gun, 1, 2));
+    auto* const gun = qobject_cast<Shooter*>(game->build(TowerKind::gun, 1, 2));
     QObject::connect(gun, &Shooter::fired, game, [game, gun] { game->sell(gun); });
     fresh(game);
     return game->towers()->count == 0 and game->creeps()->at(0)->health == grunt.health;
   });
   silent("sold when it aims", [&](Game* game) {
     int         shots = 0;
-    auto* const gun   = qobject_cast<Shooter*>(game->build(Tower::Kind::gun, 1, 2));
+    auto* const gun   = qobject_cast<Shooter*>(game->build(TowerKind::gun, 1, 2));
     QObject::connect(gun, &Shooter::target, game, [game, gun] { game->sell(gun); });
     QObject::connect(gun, &Shooter::fired, game, [&shots] { ++shots; });
     fresh(game);
@@ -293,7 +293,7 @@ inline auto stress_old() -> std::string
         game->startOver();
       }
     });
-    return game->build(Tower::Kind::gun, 1, 2) == nullptr;
+    return game->build(TowerKind::gun, 1, 2) == nullptr;
   });
   const auto three = [&](Game* game) {
     fresh(game);
@@ -305,18 +305,18 @@ inline auto stress_old() -> std::string
   };
   silent("over in a pulse", [&](Game* game) {
     const auto creeps = three(game);
-    (void)game->build(Tower::Kind::frost, 1, 2);
+    (void)game->build(TowerKind::frost, 1, 2);
     game->advance(1);
     return creeps[0]->slowed() and creeps[1] and not creeps[1]->slowed();
   });
   silent("over in a blast", [&](Game* game) {
     const auto creeps = three(game);
-    (void)game->build(Tower::Kind::mortar, 1, 2);
+    (void)game->build(TowerKind::mortar, 1, 2);
     game->advance(1 + Shell::flight);
     return creeps[0]->health < grunt.health and creeps[1] and creeps[1]->health == grunt.health;
   });
   silent("dead target", [&](Game* game) {
-    (void)game->build(Tower::Kind::gun, 1, 2);
+    (void)game->build(TowerKind::gun, 1, 2);
     fresh(game);
     game->advance(11);
     shooter(game, 0)->target->hit(1000);
@@ -324,7 +324,7 @@ inline auto stress_old() -> std::string
     return shooter(game, 0)->target == game->creeps()->at(0);
   });
   silent("dead when fired at", [&](Game* game) {
-    (void)game->build(Tower::Kind::mortar, 1, 2);
+    (void)game->build(TowerKind::mortar, 1, 2);
     QObject::connect(
         shooter(game, 0), &Shooter::fired, game, [](Creep* creep) { creep->hit(1000); });
     fresh(game);
@@ -419,7 +419,7 @@ inline auto stress_boss() -> std::string
   game.set(game.speed, 0);
   game.startWave();
   game.advance(45);
-  auto*       tower  = qobject_cast<Frost*>(game.build(Tower::Kind::frost, 0, 0));
+  auto*       tower  = qobject_cast<Frost*>(game.build(TowerKind::frost, 0, 0));
   int         pulses = 0;
   auto* const creeps = game.creeps();
   QObject::connect(tower, &Frost::pulsed, [&] { ++pulses; });
@@ -463,7 +463,7 @@ inline auto stress_modes() -> std::string
       (void)added->walk();
     }
   }
-  auto* const gun  = qobject_cast<Gun*>(game.build(Tower::Kind::gun, 1, 0));
+  auto* const gun  = qobject_cast<Gun*>(game.build(TowerKind::gun, 1, 0));
   std::string said = "picked";
   for(const auto mode :
       {Shooter::TargetMode::first, Shooter::TargetMode::last, Shooter::TargetMode::strongest})
@@ -488,8 +488,8 @@ inline auto stress_maps() -> std::string
     auto* const game = new Game;
     game->set(game->speed, 0);
     game->allow(3);
-    (void)game->build(Tower::Kind::frost, 2, 2);
-    (void)game->build(Tower::Kind::mortar, 1, 2);
+    (void)game->build(TowerKind::frost, 2, 2);
+    (void)game->build(TowerKind::mortar, 1, 2);
     return QPointer{game};
   };
   const auto fresh = [](Game const* game, int map) {
@@ -602,7 +602,7 @@ inline auto stress_maps() -> std::string
   const auto  tell     = [&](char const* name) { return [&order, name] { order += name; }; };
   ordered->startWave();
   ordered->advance(30);
-  (void)ordered->build(Tower::Kind::gun, 3, 2);
+  (void)ordered->build(TowerKind::gun, 3, 2);
   ordered->lives = 7;
   QObject::connect(ordered, &Game::map, ordered, tell(" map"));
   QObject::connect(ordered, &Game::phase, ordered, tell(" phase"));
@@ -649,7 +649,7 @@ inline auto stress_maps() -> std::string
 
   Game locked;
   locked.set(locked.speed, 0);
-  (void)locked.build(Tower::Kind::gun, 2, 2);
+  (void)locked.build(TowerKind::gun, 2, 2);
   int told = 0;
   QObject::connect(&locked, &Game::map, [&] { ++told; });
   for(const int map : {2, 0, -1, 4})
@@ -701,9 +701,9 @@ inline auto stress_roads() -> std::string
 
   game.startOver();
   said += std::format(
-      ", on the roads {} {}", game.build(Tower::Kind::gun, 2, 1) == nullptr,
-      game.build(Tower::Kind::gun, 2, 6) == nullptr);
-  auto* const tower = game.build(Tower::Kind::gun, 1, 4);
+      ", on the roads {} {}", game.build(TowerKind::gun, 2, 1) == nullptr,
+      game.build(TowerKind::gun, 2, 6) == nullptr);
+  auto* const tower = game.build(TowerKind::gun, 1, 4);
   game.upgrade(tower);
   game.upgrade(tower);
   game.startWave();
@@ -775,9 +775,9 @@ inline auto stress() -> std::string
   const auto armed = [] {
     auto* const game = new Game;
     game->set(game->speed, 0);
-    (void)game->build(Tower::Kind::gun, 1, 2);
-    (void)game->build(Tower::Kind::gun, 2, 2);
-    (void)game->build(Tower::Kind::mortar, 3, 2);
+    (void)game->build(TowerKind::gun, 1, 2);
+    (void)game->build(TowerKind::gun, 2, 2);
+    (void)game->build(TowerKind::mortar, 3, 2);
     return QPointer{game};
   };
   std::string said;
@@ -907,7 +907,7 @@ inline auto stress() -> std::string
   {
     game->advance(1);
   }
-  (void)game->build(Tower::Kind::mortar, 10, 5);
+  (void)game->build(TowerKind::mortar, 10, 5);
   game->advance(1);
   said += std::format(
       ", lost with {} alive and {} shells", game->creeps()->count, game->shells()->count);
@@ -918,7 +918,7 @@ inline auto stress() -> std::string
   game->startWave();
   game->advance(21);
   QObject::connect(game->creeps()->at(0), &Creep::slowTicks, game, [&] { game->startOver(); });
-  (void)game->build(Tower::Kind::frost, 1, 2);
+  (void)game->build(TowerKind::frost, 1, 2);
   game->advance(1);
   said += std::format(", over in a pulse {}", game->creeps()->count);
   delete game;
@@ -931,7 +931,7 @@ inline auto stress() -> std::string
     if(not std::exchange(once, true))
     {
       game->startOver();
-      (void)game->build(Tower::Kind::gun, 1, 2);
+      (void)game->build(TowerKind::gun, 1, 2);
       game->startWave();
       game->advance(1);
     }

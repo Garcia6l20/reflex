@@ -87,6 +87,20 @@ int place_seen_by_library(QVariant const& boxed)
   return boxed.value<mark>().place;
 }
 
+QObject* make_lamp()
+{
+  return new lamp;
+}
+
+QString lamp_seen_by_library(QObject* object)
+{
+  const QMetaObject* mo     = object->metaObject();
+  const auto         shines = mo->property(mo->indexOfProperty("shines"));
+  return shines.isEnumType() ? QString::fromLatin1(shines.enumerator().valueToKey(
+                                   int(shines.read(object).value<state>())))
+                             : QString{};
+}
+
 QObject* make_counter()
 {
   return new counter;

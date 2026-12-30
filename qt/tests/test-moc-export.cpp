@@ -1,5 +1,7 @@
 #include "moc-pair.hpp"
 
+#include <namespace/more-kinds.hpp>
+
 #include <reflex/qt/moc/export.hpp>
 
 #include <doctest/doctest.h>
@@ -24,6 +26,16 @@ REFLEX_QT_MODULE(pair_types, m)
   m.expose<twin>();
   m.expose<twin_qml>();
   m.expose<twin_gadget>();
+}
+
+REFLEX_QT_MODULE(yard_types, m)
+{
+  m.expose<^^yard>();
+}
+
+REFLEX_QT_MODULE(space_types, m)
+{
+  m.expose<^^twin_space>();
 }
 
 namespace
@@ -96,7 +108,7 @@ struct outcome
   std::string err;
 };
 
-auto run(std::vector<std::string> arguments) -> outcome
+template <typename Module = pair_types> auto run(std::vector<std::string> arguments) -> outcome
 {
   std::vector<char*> argv;
   for(auto& argument : arguments)
@@ -113,7 +125,7 @@ auto run(std::vector<std::string> arguments) -> outcome
     const redirected err{STDERR_FILENO, base / ("reflex-qt-export-" + own + "-err")};
     const redirected out{STDOUT_FILENO, base / ("reflex-qt-export-" + own + "-out")};
 
-    result.status = moc::export_main<pair_types>(static_cast<int>(argv.size()), argv.data());
+    result.status = moc::export_main<Module>(static_cast<int>(argv.size()), argv.data());
 
     std::fflush(nullptr);
     std::cout.flush();
@@ -274,4 +286,54 @@ TEST_CASE("- writes the document to stdout")
   CHECK_EQ(result.status, EXIT_SUCCESS);
   CHECK(result.err.empty());
   CHECK(result.out.contains(R"("qualifiedClassName":"twin")"));
+}
+
+TEST_CASE("a published namespace without -N is an error, and nothing is written")
+{
+  const auto    root = std::filesystem::current_path().string();
+  const sandbox box;
+  const auto    output = box.dir / "out.json";
+
+  const auto result = run<space_types>({"exporter", output.string(), "-C", root});
+
+  CHECK_EQ(result.status, EXIT_FAILURE);
+  CHECK(result.err.contains("a published namespace needs a generated header, pass -N <file>"));
+  CHECK_FALSE(std::filesystem::exists(output));
+}
+
+TEST_CASE("-N writes the header the document names for a published namespace")
+{
+  const auto    root = std::filesystem::current_path().string();
+  const sandbox box;
+  const auto    header = box.dir / "spaces.hpp";
+
+  const auto result = run<space_types>({"exporter", "-", "-N", header.string(), "-C", root});
+
+  CHECK_EQ(result.status, EXIT_SUCCESS);
+  CHECK(result.out.contains("\"inputFile\":\"" + header.string() + "\""));
+  CHECK(contents_of(header).contains("namespace twin_space\n{\n"));
+}
+
+TEST_CASE("an enumeration that Qt or QML will not find is named on stderr, and is no failure")
+{
+  const auto    root = std::filesystem::current_path().string();
+  const sandbox box;
+  const auto    header = (box.dir / "yard.hpp").string();
+
+  const auto result = run<yard_types>({"exporter", "-", "-N", header, "-C", root});
+
+  CHECK_EQ(result.status, EXIT_SUCCESS);
+  CHECK(result.err.contains(
+      "yard::kind starts with no uppercase letter: QML does not find Yard.kind, only its values "
+      "that start with one, as Yard.<value>\n"));
+  CHECK(result.err.contains("yard::unmarked is not published, its file does not annotate the "
+                            "namespace with qt::publish\n"));
+  CHECK(not result.err.contains("hidden"));
+  CHECK(run<space_types>({"exporter", "-", "-N", header, "-C", root}).err.empty());
+}
+
+TEST_CASE("a bare -N and a second one are errors")
+{
+  CHECK(run({"exporter", "out.json", "-N"}).err.contains("-N needs a file"));
+  CHECK(run({"exporter", "out.json", "-Na.hpp", "-Nb.hpp"}).err.contains("more than one -N file"));
 }

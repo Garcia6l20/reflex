@@ -87,13 +87,14 @@ to know the class that emits it.
 | `public Q_SLOTS: void go();` | `[[= qt::slot]] void go();` |
 | `Q_INVOKABLE int f() const;` | `[[= qt::invocable]] int f() const;` |
 | `Q_ENUM(E)`, `Q_FLAG(F)` | nothing for a public one, `[[= qt::publish]]` for a private one |
+| `Q_NAMESPACE`, `Q_ENUM_NS(E)`, `Q_FLAG_NS(F)` | `namespace [[= qt::publish]] app {`, see [enumerations of a namespace](#enumerations-of-a-namespace) |
 | `Q_CLASSINFO("k", "v")` | `[[= qt::classinfo{"k", "v"}]]` on the class |
 | `QML_ELEMENT`, `QML_SINGLETON` and others | `[[= qt::qml{...}]]`, see [QML types](#qml-types) |
 | `startTimer`, `timerEvent` and an id | [`qt::timer<^^tick> poll{this};`](#timers) |
 | `Q_DECLARE_METATYPE(G)` for a gadget | nothing |
 | a private slot or property | the same, plus [one `friend` line](#private-members) |
 | `STORED`, `DESIGNABLE`, `SCRIPTABLE`, `USER`, `REVISION`, `BINDABLE` | [not supported](#not-supported) |
-| `Q_NAMESPACE`, `Q_REVISION`, `Q_INTERFACES`, `Q_PLUGIN_METADATA`, an invokable constructor | [not supported](#not-supported) |
+| `Q_REVISION`, `Q_INTERFACES`, `Q_PLUGIN_METADATA`, an invokable constructor | [not supported](#not-supported) |
 
 Under `[[= qt::naming::qt_style]]` on the class, `getX`, `setX`, `resetX` and a signal
 `xChanged` are found by name and need no annotation. See [Naming](#naming-conventions).
@@ -1456,6 +1457,79 @@ private:
   a data member and a member function too. On an alias over a template other than `QFlags`
   it does nothing.
 
+### Enumerations of a namespace
+
+An enumeration that several classes share sits in their namespace, and the namespace publishes it:
+
+```cpp
+namespace [[= qt::publish, = qt::qml{.name = "Shop"}]] shop
+{
+enum class State { open, closed };
+
+enum Trait { Cheap = 1, Fast = 2 };
+using Traits = QFlags<Trait>;
+
+struct counter : qt::object<counter>
+{
+  [[= qt::prop{}]] State  now = State::open;
+  [[= qt::prop{}]] Traits kind;
+};
+}
+```
+
+`isEnumType()` is then true for `now` and `kind`, in a class of any namespace, and text converts
+to the value and back. QML writes `Shop.State.closed` for an `enum class` and `Shop.Cheap` for a
+plain one, or `Shop.Trait.Cheap`. What follows `Shop.` has to start with an uppercase letter, or QML
+finds nothing.
+
+- **Each file annotates its own block.** The annotation covers the enumerations and the `QFlags`
+  aliases that the same file declares directly in the namespace. One in a file without the
+  annotation stays unpublished, so a class means the same whatever else a program includes.
+- A `QFlags` alias stands in the file of its enumeration, or it does not count.
+- `enum class [[= qt::publish]] State` publishes that one alone, whatever its namespace says. Every
+  declaration of it carries the annotation, one without the enumerators too. Where the first one
+  lacks it, `isEnumType()` is false, without a message.
+- When the namespace has no `qt::qml`, `isEnumType()` is true and QML can pass the value on, but has
+  no name for it.
+- [The exporter](#building-the-module) names on stderr each enumeration that this leaves out, and
+  each one that starts with no uppercase letter in a namespace QML names. The build goes on. Of such
+  a one QML finds the values that do start with one, `Shop.Cheap`.
+- `qt::qml` is for QML only and one block is enough. Blocks that repeat it have to agree. The
+  name starts with an uppercase letter.
+- A class with a property over the enumeration includes its definition. After a mere
+  `enum class State : int;` in another file, Qt may not find the enumeration.
+- `qt::skip` keeps an enumeration out. A nested namespace takes an annotation of its own.
+
+### Enumerations of another class
+
+A property over an enumeration that another class publishes is one for Qt too, whether reflex.qt or
+moc published the class. A `QVariant` with an enumeration of a class turns into its name and back:
+
+```cpp
+struct lamp : qt::object<lamp>
+{
+  enum class State { off, on };
+  [[= qt::prop{}]] State state = State::on;
+};
+
+struct room : qt::object<room>
+{
+  [[= qt::prop{}]] lamp::State light = lamp::State::on;
+};
+
+room r;
+r.property("light").toString();                          // "on"
+r.setProperty("light", "off");
+QVariant(QStringLiteral("on")).value<lamp::State>();     // lamp::State::on
+```
+
+- A class published by `make_gadget` is left out: the property is no enumeration for Qt, and a
+  `QVariant` has the number.
+- The class that declares the enumeration has to be complete. `QMetaType::fromType<State>()` in an
+  initializer in the body of `lamp` itself leaves a `QVariant` with the number, everywhere.
+- `enumerator().enclosingMetaObject()` has the name of that class and only the enumerations in use,
+  unless it is a base. Do not compare it with `&lamp::staticMetaObject`.
+
 ---
 
 ## Class templates
@@ -1652,9 +1726,12 @@ int main(int argc, char** argv)
 ```
 
 A namespace takes the classes declared directly in it, in declaration order. Name a nested
-one to reach into it. A base that is a specialization of a class template, such as `model<item>`,
-comes along with the class that derives it, since no namespace holds one. A property or a parameter
-of such a type does not bring it, so name it. A class with a published member reflex.qt cannot
+one to reach into it. The enumerations of [a published namespace](#enumerations-of-a-namespace)
+come with the namespace, and not with one of its classes.
+
+A base that is a specialization of a class template, such as `model<item>`, comes along with the
+class that derives it, since no namespace holds one. A property or a parameter of such a type does
+not bring it, so name it. A class with a published member reflex.qt cannot
 [access](#private-members) is a compile error.
 
 ### Building the module
@@ -1686,7 +1763,8 @@ app.link(types)
 **Link the module into the program**, as the last line does. Without it the program has
 neither the types nor the QML files.
 
-`module.cpp` is the module body with its `main`. `add_metatypes` builds and runs it, which
+`module.cpp` is the module body with its `main`, which has to call `export_main`: `add_metatypes`
+passes it options, and expects a second file from it. `add_metatypes` builds and runs it, which
 writes the metatypes document moc would write. `qml_module` hands that document to
 `qmltyperegistrar`, compiles the registration, and embeds the QML files, the `qmldir` and
 the `.qmltypes` under `:/qt/qml/<uri as path>/`. `qml_files` are relative to the project
@@ -1722,6 +1800,11 @@ reflex::qt::moc::write_metatypes<app_types>(
 ```
 
 It refuses to write a path that resolves to no file.
+
+The registration of [a published namespace](#enumerations-of-a-namespace) needs a variable that
+reflection cannot declare. The exporter writes it to a header, given with `-N <file>` or
+`.namespace_header`, and the document names that header by its absolute path. `add_metatypes`
+does it.
 
 ---
 
@@ -1999,7 +2082,10 @@ type as `methodSignature()` answers it.
 - **Property attributes** `STORED`, `DESIGNABLE`, `SCRIPTABLE`, `USER` and `REVISION`. The
   first three read as moc's default, true, and `USER` as false.
 - **`BINDABLE` and `QProperty` bindings.** No property is bindable.
-- **`Q_NAMESPACE` and `Q_REVISION`.**
+- **`Q_REVISION`.**
+- **`QMetaEnum::fromType<E>()` for an enumeration of a published namespace.** Qt asks for a
+  function in the namespace of `E`, which reflection cannot declare, so the call does not
+  compile. `QMetaType::fromType<E>().metaObject()` holds the `QMetaEnum`.
 - **`Q_INTERFACES` and `Q_PLUGIN_METADATA`.** `qobject_cast` to an interface answers null,
   and a plugin needs moc.
 - **Constructors.** `QMetaObject::newInstance` finds none, so `QML_CONSTRUCTIBLE_VALUE` cannot work.

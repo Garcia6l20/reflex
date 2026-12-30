@@ -4,6 +4,7 @@
 #include <reflex/qt.hpp>
 
 #include <QtCore/QFlags>
+#include <QtCore/QJsonValue>
 #include <QtCore/QMetaEnum>
 #include <QtCore/QMetaMethod>
 #include <QtCore/QMetaProperty>
@@ -518,4 +519,200 @@ TEST_CASE("an enum-typed property round-trips on a gadget too")
   const QVariant read = color.readOnGadget(&p);
   CHECK(std::string_view{read.typeName()} == "palette::Color");
   CHECK(read.value<palette::Color>() == palette::Green);
+}
+
+/** @brief publishes enumerations that other classes have properties of */
+struct lamp : reflex::qt::object<lamp>
+{
+  enum class State
+  {
+    off,
+    on = 4
+  };
+  enum Trait
+  {
+    Warm   = 1,
+    Bright = 2
+  };
+  using Traits = QFlags<Trait>;
+
+  enum class [[= skip]] Hidden
+  {
+    one
+  };
+
+  [[= prop{}]] State  shines = State::on;
+  [[= prop{}]] Traits looks  = Bright;
+};
+
+/** @brief the same out of a class template */
+template <typename T> struct shelf : reflex::qt::object<shelf<T>>
+{
+  enum class Side
+  {
+    left,
+    right
+  };
+};
+
+/** @brief the same out of a published struct */
+struct [[= publish]] spot
+{
+  enum class Color
+  {
+    red,
+    green
+  };
+};
+
+struct room : reflex::qt::object<room>
+{
+  [[= prop{}]] lamp::State       state = lamp::State::on;
+  [[= prop{}]] lamp::Traits      traits;
+  [[= prop{}]] shelf<int>::Side  side  = shelf<int>::Side::left;
+  [[= prop{}]] spot::Color       color = spot::Color::green;
+  [[= prop{}]] lamp::Hidden      hidden{};
+};
+
+struct dimmer : reflex::qt::object<dimmer, lamp>
+{
+  [[= prop{}]] State state = State::off;
+};
+
+/** @brief a published struct Qt does not reach from @ref shed, which has it for C++ alone */
+struct [[= publish]] tool
+{
+  enum class Use
+  {
+    dig,
+    cut
+  };
+};
+struct shed : reflex::qt::object<shed>, tool
+{
+  [[= prop{}]] Use use = Use::cut;
+};
+
+/** @brief gadgets, where the second extends the first */
+struct spade : reflex::qt::gadget<spade, tool>
+{
+  [[= prop{}]] Use use = Use::dig;
+};
+
+/** @brief declares an enumeration that another file defines */
+struct forward : reflex::qt::object<forward>
+{
+  enum class Kind : int;
+};
+
+struct unpublished
+{
+  enum class Kind
+  {
+    a
+  };
+};
+
+/** @brief a class and one nested in it, each with a property over an enumeration of the other */
+struct machine : reflex::qt::object<machine>
+{
+  enum class Kind
+  {
+    pump
+  };
+
+  struct valve : reflex::qt::gadget<valve>
+  {
+    enum class Flow
+    {
+      in,
+      out
+    };
+    [[= prop{}]] Kind              of = Kind::pump;
+    [[= prop{}]] unpublished::Kind none{};
+  };
+
+  [[= prop{}]] valve::Flow       flow = valve::Flow::out;
+  [[= prop{}]] unpublished::Kind none{};
+};
+
+TEST_CASE("a property over an enumeration of another class is an enumeration for Qt")
+{
+  const QMetaObject& mo       = room::staticMetaObject;
+  const auto         property = [&mo](char const* name)
+  { return mo.property(mo.indexOfProperty(name)); };
+
+  CHECK(property("state").isEnumType());
+  CHECK(std::string_view{property("state").enumerator().scope()} == "lamp");
+  CHECK(property("traits").isFlagType());
+  CHECK(property("side").isEnumType());
+  CHECK(std::string_view{property("side").enumerator().scope()} == "shelf<int>");
+  CHECK(property("color").isEnumType());
+  CHECK(not property("hidden").isEnumType());
+
+  CHECK(property("state").enumerator().keyCount() == 2);
+
+  room r;
+  CHECK(r.property("state").toInt() == 4);
+  CHECK(r.setProperty("state", QStringLiteral("off")));
+  CHECK(r.state == lamp::State::off);
+
+  const QMetaObject& derived = dimmer::staticMetaObject;
+  CHECK(derived.property(derived.indexOfProperty("state")).isEnumType());
+}
+
+TEST_CASE("two classes with properties over each other's enumerations do not send Qt in circles")
+{
+  const auto check = [](QMetaObject const& mo, char const* name)
+  {
+    CHECK(mo.property(mo.indexOfProperty(name)).isEnumType());
+    CHECK(not mo.property(mo.indexOfProperty("none")).isEnumType());
+  };
+  check(machine::staticMetaObject, "flow");
+  check(machine::valve::staticMetaObject, "of");
+}
+
+TEST_CASE("a class links nothing for its own enumeration, nor for one of a base that Qt reaches")
+{
+  CHECK(lamp::staticMetaObject.d.relatedMetaObjects == nullptr);
+  CHECK(dimmer::staticMetaObject.d.relatedMetaObjects == nullptr);
+  CHECK(spade::staticMetaObject.d.relatedMetaObjects == nullptr);
+
+  const auto use = [](QMetaObject const& mo) { return mo.property(mo.indexOfProperty("use")); };
+  CHECK(use(spade::staticMetaObject).isEnumType());
+  CHECK(shed::staticMetaObject.d.relatedMetaObjects != nullptr);
+  CHECK(use(shed::staticMetaObject).isEnumType());
+}
+
+TEST_CASE("an enumeration nested in a class converts to its name in a QVariant, and back")
+{
+  lamp l;
+  room r;
+  r.traits = lamp::Traits{lamp::Warm} | lamp::Bright;
+
+  CHECK(l.property("shines").toString() == QStringLiteral("on"));
+  CHECK(l.property("looks").toString() == QStringLiteral("Bright"));
+  CHECK(r.property("state").toString() == QStringLiteral("on"));
+  CHECK(r.property("traits").toString() == QStringLiteral("Warm|Bright"));
+  CHECK(r.property("side").toString() == QStringLiteral("left"));
+  CHECK(r.property("color").toString() == QStringLiteral("green"));
+  CHECK(r.property("hidden").toString() == QStringLiteral("0"));
+
+  CHECK(QVariant{QStringLiteral("on")}.value<lamp::State>() == lamp::State::on);
+  CHECK(QVariant{QStringLiteral("Warm|Bright")}.value<lamp::Traits>() == r.traits);
+  CHECK(QVariant{QStringLiteral("4")}.value<lamp::State>() == lamp::State::on);
+  CHECK(l.property("shines").toInt() == 4);
+
+  CHECK(QJsonValue::fromVariant(l.property("shines")) == QJsonValue{QStringLiteral("on")});
+  CHECK(QJsonValue::fromVariant(r.property("traits")) == QJsonValue{QStringLiteral("Warm|Bright")});
+}
+
+TEST_CASE("an enumeration of a class without its enumerators in sight is rejected by name")
+{
+  consteval
+  {
+    REFLEX_CONSTEVAL_THROWS_WITH(
+        "forward::Kind is published and only declared here; include its definition",
+        qtd::is_class_enum(^^forward::Kind));
+  }
 }

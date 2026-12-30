@@ -14,6 +14,19 @@
 
 using dso_test::counter;
 
+namespace [[= qt::publish]] dso_test
+{
+enum class shade
+{
+  dark
+};
+struct dimmer : qt::object<dimmer, lamp>
+{
+  [[= qt::prop{}]] shade tint  = shade::dark;
+  [[= qt::prop{}]] state other = state::off;
+};
+}
+
 namespace
 {
 struct tally : qt::object<tally, counter>
@@ -278,4 +291,40 @@ TEST_CASE("an adopted struct crosses the boundary in a QVariant, both ways")
 
   const QVariant boxed = QVariant::fromValue(dso_test::reading{7});
   CHECK(dso_test::level_seen_by_library(boxed) == 7);
+}
+
+TEST_CASE("an enumeration of a namespace that two binaries see differently has its name in both")
+{
+  const std::unique_ptr<QObject> lamp{dso_test::make_lamp()};
+  dso_test::dimmer               dimmer;
+
+  CHECK(dso_test::lamp_seen_by_library(lamp.get()) == QStringLiteral("on"));
+  CHECK(dso_test::lamp_seen_by_library(&dimmer) == QStringLiteral("on"));
+
+  const QMetaObject* mo = lamp->metaObject();
+  CHECK(mo == &dso_test::lamp::staticMetaObject);
+  CHECK(mo->property(mo->indexOfProperty("shines")).isEnumType());
+  for(char const* name : {"shines", "tint", "other"})
+  {
+    CAPTURE(name);
+    const QMetaObject& own = dso_test::dimmer::staticMetaObject;
+    CHECK(own.property(own.indexOfProperty(name)).isEnumType());
+  }
+  CHECK(lamp->property("shines").toString() == QStringLiteral("on"));
+  CHECK(lamp->setProperty("shines", QStringLiteral("off")));
+}
+
+TEST_CASE("a moc class under a reflex class finds every enumeration of a base further up")
+{
+  dso_test::signpost post;
+  const QMetaObject& mo = dso_test::signpost::staticMetaObject;
+
+  const auto trait = mo.property(mo.indexOfProperty("trait"));
+  CHECK(trait.isEnumType());
+  CHECK(trait.enumerator().enclosingMetaObject() == &dso_test::beacon::staticMetaObject);
+  CHECK(post.setProperty("trait", QStringLiteral("bright")));
+  CHECK(post.trait == dso_test::beacon::Trait::bright);
+
+  const auto state = mo.property(mo.indexOfProperty("state"));
+  CHECK(state.enumerator().enclosingMetaObject() == &dso_test::beacon::staticMetaObject);
 }

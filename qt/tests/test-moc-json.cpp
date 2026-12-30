@@ -529,6 +529,41 @@ TEST_CASE("the metaobject reflex builds is the one moc builds for the mirror")
         == method_rows(mirror_spelling::staticMetaObject));
 }
 
+TEST_CASE("a published namespace reads back as the Q_NAMESPACE moc wrote")
+{
+  constexpr auto     scope = reflex::qt::detail::namespace_scope_of(^^twin_space);
+  const QMetaObject& twin  = [:scope:]::staticMetaObject;
+
+  CHECK(folded(twin.className()) == folded(mirror_space::staticMetaObject.className()));
+  CHECK(enum_rows(twin) == enum_rows(mirror_space::staticMetaObject));
+  CHECK(class_info_rows(twin) == class_info_rows(mirror_space::staticMetaObject));
+  CHECK(property_rows(twin_spaced::staticMetaObject)
+        == property_rows(mirror_spaced::staticMetaObject));
+}
+
+/** @brief a reflex class with properties over the enumerations of moc */
+struct over_moc_enums : reflex::qt::object<over_moc_enums>
+{
+  [[= reflex::qt::prop{}]] mirror_space::Kind   kind = mirror_space::Kind::Frost;
+  [[= reflex::qt::prop{}]] mirror_space::Traits traits;
+  [[= reflex::qt::prop{}]] mirror::Mode         mode = mirror::Slow;
+  [[= reflex::qt::prop{}]] Qt::Alignment        align;
+};
+
+TEST_CASE("a property over an enumeration moc publishes links the metaobject that holds it")
+{
+  const QMetaObject& mo = over_moc_enums::staticMetaObject;
+  for(int i = mo.propertyOffset(); i < mo.propertyCount(); ++i)
+  {
+    CAPTURE(mo.property(i).name());
+    CHECK(mo.property(i).isEnumType());
+  }
+  REQUIRE(mo.d.relatedMetaObjects != nullptr);
+  CHECK(mo.d.relatedMetaObjects[0] == &mirror_space::staticMetaObject);
+  CHECK(mo.d.relatedMetaObjects[1] == &mirror::staticMetaObject);
+  CHECK(mo.d.relatedMetaObjects[2] == nullptr);
+}
+
 /** @brief a gadget extending one moc wrote */
 struct over_moc : reflex::qt::gadget<over_moc, mirror_gadget>
 {

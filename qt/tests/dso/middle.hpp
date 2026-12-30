@@ -32,4 +32,33 @@ Q_SIGNALS:
 private:
   int width_ = 1;
 };
+
+/** @brief publishes two enumerations, of which @ref blinker uses one and @ref signpost the other */
+struct beacon : qt::object<beacon>
+{
+  enum class State
+  {
+    off,
+    on
+  };
+  enum class Trait
+  {
+    warm,
+    bright
+  };
+};
+struct blinker : qt::object<blinker, beacon>
+{
+  [[= qt::prop{}]] State state = State::on;
+};
+
+/** @brief a moc class under a reflex class, over an enumeration of a base further up */
+class signpost : public blinker
+{
+  Q_OBJECT
+  Q_PROPERTY(dso_test::beacon::Trait trait MEMBER trait)
+
+public:
+  Trait trait = Trait::warm;
+};
 } // namespace dso_test

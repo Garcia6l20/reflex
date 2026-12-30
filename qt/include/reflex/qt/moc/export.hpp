@@ -9,9 +9,11 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <format>
 #include <fstream>
 #include <iostream>
 #include <print>
+#include <ranges>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -37,11 +39,16 @@ namespace reflex::qt::moc
  * required exactly when a recorded path is relative; a build that compiles with
  * absolute paths needs none. A header that does not exist once resolved is an
  * error rather than a guess either way.
+ *
+ * @ref namespace_header is where @ref write_metatypes puts the declarations
+ * @ref format_namespaces writes. The document names it as the header of each
+ * published namespace, so the generated registration includes it.
  */
 struct options
 {
-  std::vector<std::filesystem::path> include_roots;
+  std::vector<std::filesystem::path> include_roots{};
   std::filesystem::path              compile_dir{};
+  std::filesystem::path              namespace_header{};
 };
 
 namespace detail
@@ -83,6 +90,54 @@ inline auto include_spelling_of(std::filesystem::path const& file, options const
   }
   return best.empty() ? source.generic_string() : best;
 }
+
+/** @brief the file declaring @p R, as the compiler recorded it */
+consteval auto source_of(meta::info R) -> const char*
+{
+  return std::define_static_string(std::string_view{source_location_of(R).file_name()});
+}
+
+/** @brief the @ref qt::detail::enum_scope @p Scope as C++ source */
+consteval auto spelled_scope(meta::info Scope) -> std::string
+{
+  const auto  arguments = template_arguments_of(Scope);
+  std::string infos;
+  for(auto s : template_arguments_of(arguments[0]))
+  {
+    infos += infos.empty() ? "\"" : ", \"";
+    for(char c : *extract<constant_string>(s))
+    {
+      infos += c == '"' or c == '\\' ? std::string{'\\', c} : c == '\n' ? "\\n" : std::string{c};
+    }
+    infos += '"';
+  }
+  std::string spelled =
+      "::reflex::qt::detail::enum_scope<::reflex::qt::detail::class_info_list<" + infos + ">";
+  for(auto e : arguments | std::views::drop(1))
+  {
+    spelled += ", ::" + qt::detail::qualified_name_of(qt::detail::enum_declaration_of(e));
+  }
+  return spelled + ">";
+}
+
+/** @brief whether @p Module exposes a namespace */
+template <typename Module>
+constexpr bool exposes_namespace =
+    std::ranges::any_of(exposed_types<Module>, qt::detail::is_enum_scope);
+
+/** @brief writes @p text to @p output; false after a message on stderr */
+inline auto write_text(std::filesystem::path const& output, std::string_view text) -> bool
+{
+  std::ofstream stream(output);
+  stream << text;
+  stream.close();
+  if(not stream)
+  {
+    std::println(stderr, "cannot write {}: {}", output.string(), std::strerror(errno));
+    return false;
+  }
+  return true;
+}
 } // namespace detail
 
 /** @brief the metatypes document describing every class @p Module exposes
@@ -96,10 +151,12 @@ template <typename Module> auto metatypes_of(options const& opts = {}) -> std::v
 
   template for(constexpr auto t : exposed_types<Module>)
   {
-    constexpr auto source =
-        std::define_static_string(std::string_view{source_location_of(t).file_name()});
+    constexpr auto source = detail::source_of(detail::declarations_of(t).front());
 
-    const auto input = detail::include_spelling_of(std::filesystem::path{source}, opts);
+    const bool generated = qt::detail::is_enum_scope(t) and not opts.namespace_header.empty();
+    const auto input     = generated
+                               ? std::filesystem::absolute(opts.namespace_header).generic_string()
+                               : detail::include_spelling_of(std::filesystem::path{source}, opts);
     const auto found = std::ranges::find_if(
         files, [&input](filemeta_data const& f) { return f.inputFile == input; });
 
@@ -109,6 +166,47 @@ template <typename Module> auto metatypes_of(options const& opts = {}) -> std::v
     file.classes.push_back(describe<typename[:t:]>());
   }
   return files;
+}
+
+/** @brief a header that gives each published namespace of @p Module its `staticMetaObject`
+ *
+ * The registration `qmltyperegistrar` generates takes `&ns::staticMetaObject`,
+ * a variable `Q_NAMESPACE` declares and reflection cannot.
+ */
+template <typename Module> auto format_namespaces(options const& opts = {}) -> std::string
+{
+  std::vector<std::string> includes;
+  std::string              declarations;
+
+  template for(constexpr auto t : exposed_types<Module>)
+  {
+    if constexpr(qt::detail::is_enum_scope(t))
+    {
+      constexpr auto name = std::define_static_string(qt::detail::published_class_name_of(t));
+      constexpr auto type = std::define_static_string(detail::spelled_scope(t));
+
+      template for(constexpr auto d : std::define_static_array(detail::declarations_of(t)))
+      {
+        const auto spelled = detail::include_spelling_of(detail::source_of(d), opts);
+        if(not std::ranges::contains(includes, spelled))
+        {
+          includes.push_back(spelled);
+        }
+      }
+      declarations += std::format("\nnamespace {}\n{{\n"
+                                  "static constexpr const QMetaObject& staticMetaObject =\n"
+                                  "    {}::staticMetaObject;\n}}\n",
+                                  name,
+                                  type);
+    }
+  }
+
+  std::string out = "#pragma once\n\n#include <reflex/qt.hpp>\n";
+  for(auto const& include : includes)
+  {
+    out += std::format("#include <{}>\n", include);
+  }
+  return out + declarations;
 }
 
 /** @brief a header the options do not pin to a file, and why */
@@ -135,12 +233,8 @@ template <typename Module> auto unresolved_sources(options const& opts = {})
     return std::ranges::any_of(missing, [path](auto const& m) { return m.path == path; });
   };
 
-  template for(constexpr auto t : exposed_types<Module>)
+  const auto check = [&](std::filesystem::path const& recorded)
   {
-    constexpr auto source =
-        std::define_static_string(std::string_view{source_location_of(t).file_name()});
-
-    const std::filesystem::path recorded{source};
     if(not recorded.is_absolute() and opts.compile_dir.empty())
     {
       if(const auto printed = recorded.generic_string(); not seen(printed))
@@ -148,7 +242,7 @@ template <typename Module> auto unresolved_sources(options const& opts = {})
         missing.push_back({printed, "the compiler recorded a relative path, pass -C <the "
                                     "directory the compiler ran in>"});
       }
-      continue;
+      return;
     }
 
     const auto resolved = detail::resolved_source(recorded, opts);
@@ -157,13 +251,21 @@ template <typename Module> auto unresolved_sources(options const& opts = {})
     {
       missing.push_back({printed, "no such file"});
     }
+  };
+
+  template for(constexpr auto t : exposed_types<Module>)
+  {
+    template for(constexpr auto d : std::define_static_array(detail::declarations_of(t)))
+    {
+      check(detail::source_of(d));
+    }
   }
   return missing;
 }
 
 namespace detail
 {
-/** @brief reports every unresolved header on stderr; true when there was one */
+/** @brief reports on stderr what keeps the document from being written; true when something does */
 template <typename Module> auto report_unresolved(options const& opts) -> bool
 {
   const auto missing = unresolved_sources<Module>(opts);
@@ -171,7 +273,39 @@ template <typename Module> auto report_unresolved(options const& opts) -> bool
   {
     std::println(stderr, "cannot resolve {}: {}", source.path, source.reason);
   }
+  if(exposes_namespace<Module> and opts.namespace_header.empty())
+  {
+    std::println(stderr, "a published namespace needs a generated header, pass -N <file>");
+    return true;
+  }
   return not missing.empty();
+}
+
+/** @brief names on stderr each enumeration of an exposed namespace that Qt or QML will not find */
+template <typename Module> void report_unseen_enums()
+{
+  template for(constexpr auto ns : exposed_namespaces<Module>)
+  {
+    template for(constexpr auto line : std::define_static_array(qt::detail::unseen_enums_of(ns)))
+    {
+      std::println(stderr, "{}", line);
+    }
+  }
+}
+
+/** @brief what comes before the document; false after a message on stderr
+ *
+ * Writes the namespace header @p opts asks for.
+ */
+template <typename Module> auto prepare(options const& opts) -> bool
+{
+  if(report_unresolved<Module>(opts))
+  {
+    return false;
+  }
+  report_unseen_enums<Module>();
+  return opts.namespace_header.empty()
+      or write_text(opts.namespace_header, format_namespaces<Module>(opts));
 }
 } // namespace detail
 
@@ -193,7 +327,9 @@ template <typename Module> auto format_metatypes(options const& opts = {}) -> st
  * ```
  *
  * Nothing is opened until every exposed header resolves, so a failure leaves no
- * truncated document behind. Every failure names what failed on stderr.
+ * truncated document behind. Every failure names what failed on stderr. An
+ * enumeration of an exposed namespace that Qt or QML will not find is named there
+ * too, and is no failure.
  *
  * @return `EXIT_SUCCESS`, or `EXIT_FAILURE` when a header did not resolve or
  *         @p output could not be written.
@@ -201,26 +337,12 @@ template <typename Module> auto format_metatypes(options const& opts = {}) -> st
 template <typename Module>
 auto write_metatypes(std::filesystem::path const& output, options const& opts = {}) -> int
 {
-  if(detail::report_unresolved<Module>(opts))
+  if(not detail::prepare<Module>(opts))
   {
     return EXIT_FAILURE;
   }
-
-  std::ofstream stream(output);
-  if(not stream)
-  {
-    std::println(stderr, "cannot write {}: {}", output.string(), std::strerror(errno));
-    return EXIT_FAILURE;
-  }
-
-  stream << format_metatypes<Module>(opts) << '\n';
-  stream.close();
-  if(not stream)
-  {
-    std::println(stderr, "cannot write {}: {}", output.string(), std::strerror(errno));
-    return EXIT_FAILURE;
-  }
-  return EXIT_SUCCESS;
+  const bool written = detail::write_text(output, format_metatypes<Module>(opts) + '\n');
+  return written ? EXIT_SUCCESS : EXIT_FAILURE;
 }
 
 /** @brief the exporter program, driven by the command line the build passes it
@@ -236,14 +358,15 @@ auto write_metatypes(std::filesystem::path const& output, options const& opts = 
  * ```
  *
  * ```
- * usage: <program> <output|-> [-I <include-root>]... [-C <compile-dir>]
+ * usage: <program> <output|-> [-I <include-root>]... [-C <compile-dir>] [-N <namespace-header>]
  * ```
  *
  * The one positional is the output path, or `-` for stdout. `-I` roots become
- * @ref options::include_roots, `-C` becomes @ref options::compile_dir. Both
- * take `-I<dir>` and `-I <dir>`. A missing directory, a second positional, a
- * second `-C` and any other `-`-leading argument are each an error naming
- * themselves, never an output path.
+ * @ref options::include_roots, `-C` becomes @ref options::compile_dir and `-N`
+ * @ref options::namespace_header. Each takes `-I<path>` and `-I <path>`. A
+ * missing path, a second positional, a second `-C` or `-N` and any other
+ * `-`-leading argument are each an error naming themselves, never an output
+ * path.
  *
  * @return `EXIT_SUCCESS`, or `EXIT_FAILURE` after a message on stderr.
  */
@@ -252,7 +375,8 @@ template <typename Module> auto export_main(int argc, char** argv) -> int
   const std::string_view program = argc > 0 ? argv[0] : "exporter";
   const auto             usage   = [program]
   {
-    std::println(stderr, "usage: {} <output|-> [-I <include-root>]... [-C <compile-dir>]", program);
+    std::println(stderr, "usage: {} <output|-> [-I <include-root>]... [-C <compile-dir>] "
+                         "[-N <namespace-header>]", program);
     return EXIT_FAILURE;
   };
 
@@ -264,16 +388,16 @@ template <typename Module> auto export_main(int argc, char** argv) -> int
     const std::string_view arg{argv[i]};
     std::string_view       value;
 
-    if(arg == "-I" or arg == "-C")
+    if(arg == "-I" or arg == "-C" or arg == "-N")
     {
       if(i + 1 == argc)
       {
-        std::println(stderr, "{}: {} needs a directory", program, arg);
+        std::println(stderr, "{}: {} needs a {}", program, arg, arg == "-N" ? "file" : "directory");
         return usage();
       }
       value = argv[++i];
     }
-    else if(arg.starts_with("-I") or arg.starts_with("-C"))
+    else if(arg.starts_with("-I") or arg.starts_with("-C") or arg.starts_with("-N"))
     {
       value = arg.substr(2);
     }
@@ -295,12 +419,23 @@ template <typename Module> auto export_main(int argc, char** argv) -> int
 
     if(value.empty())
     {
-      std::println(stderr, "{}: {} needs a directory", program, arg.substr(0, 2));
+      std::println(stderr, "{}: {} needs a {}", program, arg.substr(0, 2),
+                   arg.starts_with("-N") ? "file" : "directory");
       return usage();
     }
     if(arg.starts_with("-I"))
     {
       opts.include_roots.emplace_back(value);
+    }
+    else if(arg.starts_with("-N"))
+    {
+      if(not opts.namespace_header.empty())
+      {
+        std::println(stderr, "{}: more than one -N file: {} then {}", program,
+                     opts.namespace_header.string(), value);
+        return usage();
+      }
+      opts.namespace_header = value;
     }
     else if(not opts.compile_dir.empty())
     {
@@ -324,7 +459,7 @@ template <typename Module> auto export_main(int argc, char** argv) -> int
   {
     return write_metatypes<Module>(output, opts);
   }
-  if(detail::report_unresolved<Module>(opts))
+  if(not detail::prepare<Module>(opts))
   {
     return EXIT_FAILURE;
   }

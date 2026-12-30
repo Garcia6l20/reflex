@@ -2,8 +2,6 @@
 
 #include <outpost/creep.hpp>
 
-#include <reflex/enum.hpp>
-
 #include <QtCore/qstring.h>
 
 #include <algorithm>
@@ -21,25 +19,18 @@ class[[= qt::qml{.uncreatable = "the game builds the towers"}]] Tower : public q
   friend qt::access<Tower>;
 
 public:
-  enum class Kind
-  {
-    gun,
-    frost,
-    mortar
-  };
-
   static constexpr int last_level = 3;
 
-  Tower(Game& game, Kind kind, cell place, shot_stats const& shot);
+  Tower(Game& game, TowerKind kind, cell place, shot_stats const& shot);
 
 protected:
   Game&               game_;
   qt::follow<^^game_> game_link_{this};
 
 public:
-  [[= qt::prop{}]] const Kind    kind;
-  [[= qt::prop{}]] const cell    place;
-  [[= qt::prop{}]] const QString name;
+  [[= qt::prop{}]] const TowerKind kind;
+  [[= qt::prop{}]] const cell      place;
+  [[= qt::prop{}]] const QString   name;
 
   [[= qt::prop{.write = false}]] int level = 1;
 
@@ -190,7 +181,7 @@ class[[= qt::qml{.uncreatable = "the game builds the towers"}]] Gun
 public:
   static constexpr shot_stats shot{{}, 5, 8, 2500};
 
-  Gun(Game& game, cell place) : object(game, Kind::gun, place, shot)
+  Gun(Game& game, cell place) : object(game, TowerKind::gun, place, shot)
   {}
 
 protected:
@@ -207,7 +198,7 @@ class[[= qt::qml{.uncreatable = "the game builds the towers"}]] Frost
 public:
   static constexpr shot_stats shot{{}, 0, 20, 2000};
 
-  Frost(Game& game, cell place) : object(game, Kind::frost, place, shot)
+  Frost(Game& game, cell place) : object(game, TowerKind::frost, place, shot)
   {
     connect(this, &Tower::level, this, [this] { announce<"hold">(); });
   }
@@ -236,7 +227,7 @@ class[[= qt::qml{.uncreatable = "the game builds the towers"}]] Mortar
 public:
   static constexpr splash_stats shot{{{{}, 13, 55, 3000}}, 1000};
 
-  Mortar(Game& game, cell place) : object(game, Kind::mortar, place, shot), radius{shot.radius}
+  Mortar(Game& game, cell place) : object(game, TowerKind::mortar, place, shot), radius{shot.radius}
   {}
 
   [[= qt::prop{.write = false}]] int radius;
@@ -275,88 +266,75 @@ public:
   {}
 };
 
-/** @brief the price of a new tower of @p kind */
-constexpr auto price_of(Tower::Kind kind) -> int
-{
-  constexpr std::array prices{25, 30, 45};
-  return prices[int(kind)];
-}
-
-inline auto name_of(Tower::Kind kind) -> QString
-{
-  const auto name = reflex::enum_value_name(kind);
-  return QString::fromUtf8(name.data(), qsizetype(name.size()));
-}
-
 /** @brief one purchase: a new tower, or the next level of the one that stands there */
 struct build_step
 {
-  Tower::Kind kind;
-  cell        place;
+  TowerKind kind;
+  cell      place;
 };
 
 namespace the_bend
 {
 inline constexpr build_step build_order[] = {
-    build_step{Tower::Kind::gun,    {7, 5}},
-    build_step{Tower::Kind::gun,    {7, 5}},
-    build_step{Tower::Kind::gun,    {4, 5}},
-    build_step{Tower::Kind::gun,    {7, 5}},
-    build_step{Tower::Kind::mortar, {7, 3}},
-    build_step{Tower::Kind::frost,  {6, 5}},
-    build_step{Tower::Kind::mortar, {7, 3}},
-    build_step{Tower::Kind::frost,  {6, 5}},
-    build_step{Tower::Kind::frost,  {7, 2}},
-    build_step{Tower::Kind::frost,  {7, 2}},
-    build_step{Tower::Kind::mortar, {5, 5}},
-    build_step{Tower::Kind::mortar, {5, 5}},
-    build_step{Tower::Kind::gun,    {4, 2}},
-    build_step{Tower::Kind::gun,    {4, 2}},
-    build_step{Tower::Kind::mortar, {5, 5}},
+    build_step{TowerKind::gun,    {7, 5}},
+    build_step{TowerKind::gun,    {7, 5}},
+    build_step{TowerKind::gun,    {4, 5}},
+    build_step{TowerKind::gun,    {7, 5}},
+    build_step{TowerKind::mortar, {7, 3}},
+    build_step{TowerKind::frost,  {6, 5}},
+    build_step{TowerKind::mortar, {7, 3}},
+    build_step{TowerKind::frost,  {6, 5}},
+    build_step{TowerKind::frost,  {7, 2}},
+    build_step{TowerKind::frost,  {7, 2}},
+    build_step{TowerKind::mortar, {5, 5}},
+    build_step{TowerKind::mortar, {5, 5}},
+    build_step{TowerKind::gun,    {4, 2}},
+    build_step{TowerKind::gun,    {4, 2}},
+    build_step{TowerKind::mortar, {5, 5}},
 };
 } // namespace the_bend
 
 namespace two_gates
 {
 inline constexpr build_step build_order[] = {
-    build_step{Tower::Kind::gun,    {7, 5}},
-    build_step{Tower::Kind::gun,    {7, 5}},
-    build_step{Tower::Kind::gun,    {7, 5}},
-    build_step{Tower::Kind::frost,  {9, 5}},
-    build_step{Tower::Kind::mortar, {9, 4}},
-    build_step{Tower::Kind::frost,  {9, 5}},
-    build_step{Tower::Kind::gun,    {8, 5}},
-    build_step{Tower::Kind::mortar, {9, 4}},
-    build_step{Tower::Kind::frost,  {5, 7}},
-    build_step{Tower::Kind::mortar, {6, 5}},
-    build_step{Tower::Kind::mortar, {6, 5}},
-    build_step{Tower::Kind::gun,    {8, 5}},
-    build_step{Tower::Kind::frost,  {5, 7}},
-    build_step{Tower::Kind::gun,    {8, 5}},
-    build_step{Tower::Kind::frost,  {9, 5}},
+    build_step{TowerKind::gun,    {7, 5}},
+    build_step{TowerKind::gun,    {7, 5}},
+    build_step{TowerKind::gun,    {7, 5}},
+    build_step{TowerKind::frost,  {9, 5}},
+    build_step{TowerKind::mortar, {9, 4}},
+    build_step{TowerKind::frost,  {9, 5}},
+    build_step{TowerKind::gun,    {8, 5}},
+    build_step{TowerKind::mortar, {9, 4}},
+    build_step{TowerKind::frost,  {5, 7}},
+    build_step{TowerKind::mortar, {6, 5}},
+    build_step{TowerKind::mortar, {6, 5}},
+    build_step{TowerKind::gun,    {8, 5}},
+    build_step{TowerKind::frost,  {5, 7}},
+    build_step{TowerKind::gun,    {8, 5}},
+    build_step{TowerKind::frost,  {9, 5}},
 };
 } // namespace two_gates
 
 namespace the_shortcut
 {
 inline constexpr build_step build_order[] = {
-    build_step{Tower::Kind::mortar, {4, 4}},
-    build_step{Tower::Kind::gun,    {8, 3}},
-    build_step{Tower::Kind::gun,    {7, 4}},
-    build_step{Tower::Kind::mortar, {8, 6}},
-    build_step{Tower::Kind::frost,  {8, 4}},
-    build_step{Tower::Kind::frost,  {5, 3}},
-    build_step{Tower::Kind::gun,    {8, 3}},
-    build_step{Tower::Kind::gun,    {7, 4}},
-    build_step{Tower::Kind::gun,    {7, 4}},
-    build_step{Tower::Kind::mortar, {4, 4}},
-    build_step{Tower::Kind::frost,  {8, 4}},
-    build_step{Tower::Kind::gun,    {8, 3}},
-    build_step{Tower::Kind::mortar, {8, 6}},
-    build_step{Tower::Kind::mortar, {8, 6}},
-    build_step{Tower::Kind::gun,    {5, 4}},
-    build_step{Tower::Kind::mortar, {4, 4}},
-    build_step{Tower::Kind::frost,  {6, 1}},
+    build_step{TowerKind::mortar, {4, 4}},
+    build_step{TowerKind::gun,    {8, 3}},
+    build_step{TowerKind::gun,    {7, 4}},
+    build_step{TowerKind::mortar, {8, 6}},
+    build_step{TowerKind::frost,  {8, 4}},
+    build_step{TowerKind::frost,  {5, 3}},
+    build_step{TowerKind::gun,    {8, 3}},
+    build_step{TowerKind::gun,    {7, 4}},
+    build_step{TowerKind::gun,    {7, 4}},
+    build_step{TowerKind::mortar, {4, 4}},
+    build_step{TowerKind::frost,  {8, 4}},
+    build_step{TowerKind::gun,    {8, 3}},
+    build_step{TowerKind::mortar, {8, 6}},
+    build_step{TowerKind::mortar, {8, 6}},
+    build_step{TowerKind::gun,    {5, 4}},
+    build_step{TowerKind::mortar, {4, 4}},
+    build_step{TowerKind::frost,  {6, 1}},
 };
 } // namespace the_shortcut
 
@@ -377,11 +355,11 @@ class[[= qt::qml{.uncreatable = "the game fills the shop"}]] Offer : public qt::
   qt::follow<^^game_> game_link_{this};
 
 public:
-  Offer(Game& game, Tower::Kind kind);
+  Offer(Game& game, TowerKind kind);
 
-  [[= qt::prop{}]] const Tower::Kind kind;
-  [[= qt::prop{}]] const QString     name;
-  [[= qt::prop{}]] const int         price;
+  [[= qt::prop{}]] const TowerKind kind;
+  [[= qt::prop{}]] const QString   name;
+  [[= qt::prop{}]] const int       price;
 
   /** @brief whether the game has the gold for it */
   [[= qt::prop{}, = qt::depends<qt::through<^^game_, "gold">>]] bool affordable() const;
