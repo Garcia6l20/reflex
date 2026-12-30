@@ -259,22 +259,69 @@ REFLEX_EXPORT namespace reflex::meta
     return annotations_of(R);
   }
 
-  consteval auto annotations_of_with(info R, info A)
+  namespace detail
   {
-    return annotations_of_or_empty(R) | std::views::filter([A](auto R) {
-             if(is_template(A))
-             {
-               return is_template_instance_of(type_of(R), A);
-             }
-             else if(is_type(A))
-             {
-               return decay(type_of(R)) == decay(A);
-             }
-             else
-             {
-               return constant_of(R) == constant_of(A);
-             }
-           });
+  template <typename Visitor>
+  consteval void visit_annotations_of_with(info R, info A, Visitor visit)
+  {
+    if(is_type(A))
+    {
+      const auto wanted = decay(A);
+      for(auto a : annotations_of_or_empty(R))
+      {
+        if(decay(type_of(a)) == wanted and not visit(a))
+        {
+          return;
+        }
+      }
+    }
+    else if(is_template(A))
+    {
+      for(auto a : annotations_of_or_empty(R))
+      {
+        if(is_template_instance_of(type_of(a), A) and not visit(a))
+        {
+          return;
+        }
+      }
+    }
+    else
+    {
+      for(auto a : annotations_of_or_empty(R))
+      {
+        if(constant_of(a) == constant_of(A) and not visit(a))
+        {
+          return;
+        }
+      }
+    }
+  }
+
+  consteval auto first_annotation_of_with(info R, info A) -> info
+  {
+    info found = null;
+    visit_annotations_of_with(R, A, [&](info a) {
+      found = a;
+      return false;
+    });
+    return found;
+  }
+  } // namespace detail
+
+  /** @brief the annotations of @p R that match @p A, in the order they are written
+   *
+   * @param R any reflection `annotations_of_or_empty` takes
+   * @param A a type, for the annotations of that type, a template, for those of
+   *        a specialization of it, or a value, for those equal to it
+   */
+  consteval auto annotations_of_with(info R, info A) -> std::vector<info>
+  {
+    std::vector<info> found;
+    detail::visit_annotations_of_with(R, A, [&](info a) {
+      found.push_back(a);
+      return true;
+    });
+    return found;
   }
 
   /** @brief the value of @p R's annotation of type @p AnnotationType
@@ -287,24 +334,24 @@ REFLEX_EXPORT namespace reflex::meta
    */
   template <typename AnnotationType> consteval decltype(auto) annotation_value_of_with(info R)
   {
-    auto annotations = annotations_of_with(R, ^^AnnotationType);
-    if(annotations.empty())
+    const auto annotation = detail::first_annotation_of_with(R, ^^AnnotationType);
+    if(annotation == null)
     {
       REFLEX_META_ERROR("No such annotation", R);
     }
     else if constexpr(std::is_class_v<AnnotationType> or std::is_union_v<AnnotationType>)
     {
-      return extract<AnnotationType const&>(constant_of(annotations.front()));
+      return extract<AnnotationType const&>(constant_of(annotation));
     }
     else
     {
-      return extract<AnnotationType>(constant_of(annotations.front()));
+      return extract<AnnotationType>(constant_of(annotation));
     }
   }
 
   consteval bool has_annotation(info R, info A)
   {
-    return not std::ranges::empty(annotations_of_with(R, A));
+    return detail::first_annotation_of_with(R, A) != null;
   }
 
   consteval auto nonstatic_data_members_annotated_with(
