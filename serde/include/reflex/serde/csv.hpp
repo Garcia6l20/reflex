@@ -29,11 +29,38 @@ REFLEX_EXPORT namespace reflex::serde::csv
                       or std::same_as<T, char>
                       or enum_c<T>
                       or str_c<T>
-                      or derives_c<T, derive_t<Format>>;
+                      or derives_c<T, derive_t<Format>>
+                      or serde::detail::opaque_c<T>;
+
+  template <typename OutputIt> class serializer;
+  template <std::input_iterator InputIt> class deserializer;
 
   namespace detail
   {
   using serde::detail::field_value;
+
+  /** @brief The cell an overload writes, in the document @p Ser writes. */
+  template <typename Ser> struct cell_sink
+  {
+    Ser* document = nullptr;
+    bool taken    = false;
+  };
+
+  /** @brief The cell an overload reads. */
+  struct cell_source
+  {
+    std::string_view cell;
+    bool             borrowed = false;
+    bool             taken    = false;
+  };
+
+  template <typename Ser>
+  using cell_serializer = serializer<serde::detail::element_output<cell_sink<Ser>>>;
+
+  using cell_deserializer = deserializer<serde::detail::element_input<cell_source>>;
+
+  /** @brief Reads @p cell through the deserialize overload of @p F. */
+  template <typename F> F read_cell(std::string_view cell, bool borrowed);
   } // namespace detail
 
   // A field is a scalar or an optional scalar.
@@ -60,7 +87,9 @@ REFLEX_EXPORT namespace reflex::serde::csv
 
   // A row is a flat aggregate whose every member is a CSV field.
   template <typename T>
-  concept csv_row_c = aggregate_c<T> and not str_c<T> and not seq_c<T>
+  concept csv_row_c = serde::detail::members_c<T>
+                  and not str_c<T>
+                  and not serde::detail::sequence_c<T>
                   and detail::row_fields_ok<std::remove_cvref_t<T>>();
 
   namespace detail
@@ -107,6 +136,12 @@ REFLEX_EXPORT namespace reflex::serde::csv
     {
       if(value.has_value()) write_field(ser, *value);
       // an empty optional is an empty cell
+    }
+    else if constexpr(serde::detail::opaque_c<F>)
+    {
+      cell_sink<Ser>       sink{&ser};
+      cell_serializer<Ser> cell{serde::detail::element_output<cell_sink<Ser>>{&sink}};
+      serialize(cell, value);
     }
     else if constexpr(array_of_c<F>) // std::array<char, N>, trimmed at the first NUL
     {
@@ -200,6 +235,10 @@ REFLEX_EXPORT namespace reflex::serde::csv
       using U = typename field_value<F>::type;
       if(cell.empty()) return std::nullopt;
       return parse_field<U>(cell, borrowed);
+    }
+    else if constexpr(serde::detail::opaque_c<F>)
+    {
+      return read_cell<F>(cell, borrowed);
     }
     else if constexpr(array_of_c<F>) // std::array<char, N>
     {
@@ -360,7 +399,7 @@ REFLEX_EXPORT namespace reflex::serde::csv
       {
         using F = std::remove_cvref_t<decltype(row.[:member:])>;
         using U = typename field_value<F>::type;
-        if constexpr(serde::detail::borrowed_string_sink_c<U>)
+        if constexpr(serde::detail::borrowed_string_sink_c<U> and not serde::detail::opaque_c<U>)
         {
           static_assert(
               De::bulk_scan,
@@ -393,7 +432,20 @@ REFLEX_EXPORT namespace reflex::serde::csv
   serializer(std::ofstream & out) -> serializer<std::ostreambuf_iterator<char>>;
   serializer(std::ostringstream & out) -> serializer<std::ostreambuf_iterator<char>>;
 
-  template <typename OutputIt, seq_c Seq>
+  template <typename Ser, csv_scalar_c T>
+    requires(not serde::detail::opaque_c<T>)
+  auto tag_invoke(
+      tag_default_t<serde::serialize>,
+      serializer<serde::detail::element_output<detail::cell_sink<Ser>>>& ser,
+      T const&                                                          value)
+  {
+    auto out = ser.out();
+    serde::detail::take_element(out.sink->taken);
+    detail::write_field(*out.sink->document, value);
+    return out;
+  }
+
+  template <typename OutputIt, serde::detail::sequence_c Seq>
     requires csv_row_c<std::ranges::range_value_t<Seq>>
   OutputIt tag_invoke(tag_t<serde::serialize>, serializer<OutputIt> & ser, Seq const& value)
   {
@@ -623,7 +675,29 @@ REFLEX_EXPORT namespace reflex::serde::csv
 
   REFLEX_SERDE_DESERIALIZER_DEDUCTION_GUIDES(deserializer);
 
-  template <typename InputIt, seq_c Seq>
+  template <csv_scalar_c T>
+    requires(not serde::detail::opaque_c<T>)
+  T tag_invoke(
+      tag_default_t<serde::deserialize>, detail::cell_deserializer& de, std::type_identity<T>)
+  {
+    using element =
+        serde::detail::element_deserializer<detail::cell_deserializer, detail::cell_source>;
+    auto& source = static_cast<element&>(de).source;
+    serde::detail::take_element(source.taken);
+    return detail::parse_field<T>(source.cell, source.borrowed);
+  }
+
+  namespace detail
+  {
+  template <typename F> F read_cell(std::string_view cell, bool borrowed)
+  {
+    serde::detail::element_deserializer<cell_deserializer, cell_source> de{
+        cell_source{cell, borrowed}};
+    return static_cast<cell_deserializer&>(de).template load<F>();
+  }
+  } // namespace detail
+
+  template <typename InputIt, serde::detail::sequence_c Seq>
     requires csv_row_c<std::ranges::range_value_t<Seq>>
   Seq tag_invoke(tag_t<serde::deserialize>, deserializer<InputIt> & de, std::type_identity<Seq>)
   {

@@ -171,7 +171,7 @@ REFLEX_EXPORT namespace reflex::serde
   /** @brief Whether @p Map has keys that @p Ser would write through an overload of their own. */
   template <typename Map, typename Ser> consteval bool overridden_keys()
   {
-    if constexpr(map_c<Map> and not aggregate_c<Map>)
+    if constexpr(entries_c<Map> and not members_c<Map>)
     {
       return overridden_key_c<typename Map::key_type, Ser>;
     }
@@ -193,5 +193,18 @@ REFLEX_EXPORT namespace reflex::serde
     }
   }
   } // namespace detail
+
+  template <typename Ser, detail::opaque_c T>
+  void tag_invoke(tag_default_t<serialize>, Ser&, T const&)
+  {
+    static_assert(false, detail::opaque_error<T>("serialize"));
+  }
+
+  template <typename De, detail::opaque_c T>
+  T tag_invoke(tag_default_t<deserialize>, De&, std::type_identity<T>)
+  {
+    static_assert(false, detail::opaque_error<T>("deserialize"));
+    std::unreachable();
+  }
 
 } // namespace reflex::serde

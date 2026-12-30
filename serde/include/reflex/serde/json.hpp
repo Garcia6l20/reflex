@@ -31,7 +31,7 @@ REFLEX_EXPORT namespace reflex::serde::json
       template for(constexpr auto t : var_type::infos::base_types)
       {
         using T = [:t:];
-        if constexpr(aggregate_c<T>)
+        if constexpr(serde::detail::members_c<T>)
         {
           types.push_back(t);
         }
@@ -973,7 +973,7 @@ REFLEX_EXPORT namespace reflex::serde::json
           serde::detail::overridden_key_error<K>());
       static_assert(
           not serde::detail::refused_key_c<K>
-              and (not aggregate_c<K> or str_c<K>
+              and (not serde::detail::members_c<K> or str_c<K>
                    or reflex::tag_invocable_c<tag_t<serde::serialize>, serializer&, K const&>),
           serde::detail::key_type_error<K>());
       if constexpr(serde::detail::coded_key_c<K>)
@@ -1259,7 +1259,7 @@ REFLEX_EXPORT namespace reflex::serde::json
       return ser.out();
     }
 
-    template <derives_c<derive_t<Format>> T>
+    template <serde::detail::formatted_c T>
     friend OutputIt tag_invoke(tag_t<serde::serialize>, serializer& ser, T const& value)
     {
       // The rendered text has to be scanned before it reaches the sink, so it
@@ -1278,7 +1278,7 @@ REFLEX_EXPORT namespace reflex::serde::json
       return ser.out();
     }
 
-    template <seq_c Seq>
+    template <serde::detail::sequence_c Seq>
     friend OutputIt tag_invoke(tag_t<serde::serialize>, serializer& ser, Seq const& value)
     {
       ser.write_char('[');
@@ -1313,7 +1313,7 @@ REFLEX_EXPORT namespace reflex::serde::json
       return ser.out();
     }
 
-    template <pair_c Pair>
+    template <serde::detail::entry_c Pair>
     friend OutputIt tag_invoke(tag_t<serde::serialize>, serializer& ser, Pair const& value)
     {
       ser.write_char('{');
@@ -1330,7 +1330,7 @@ REFLEX_EXPORT namespace reflex::serde::json
       return ser.out();
     }
 
-    template <map_c Map>
+    template <serde::detail::entries_c Map>
     friend OutputIt tag_invoke(tag_t<serde::serialize>, serializer& ser, Map const& value)
     {
       static_assert(
@@ -1406,8 +1406,13 @@ REFLEX_EXPORT namespace reflex::serde::json
   serializer(std::ostringstream & out) -> serializer<std::ostreambuf_iterator<char>>;
   REFLEX_SERDE_TAGGED_SERIALIZER_DEDUCTION_GUIDES(serializer);
 
-  template <typename OutputIt, options Opts, aggregate_c Agg, typename TagT = std::false_type>
-    requires(not(str_c<Agg> or seq_c<Agg>)) // std::array<char> may be considered as an aggregate
+  template <
+      typename OutputIt,
+      options                  Opts,
+      serde::detail::members_c Agg,
+      typename TagT = std::false_type>
+    // std::array<char> may be considered as an aggregate
+    requires(not(str_c<Agg> or serde::detail::sequence_c<Agg>))
   OutputIt tag_invoke(
       tag_default_t<serde::serialize>, serializer<OutputIt, Opts> & ser, Agg const& value,
       TagT = {})
@@ -2250,7 +2255,7 @@ REFLEX_EXPORT namespace reflex::serde::json
       throw std::runtime_error("Expected 'true' or 'false'");
     }
 
-    template <derives_c<derive_t<Parse>> T>
+    template <serde::detail::parsed_c T>
     friend auto tag_invoke(tag_t<serde::deserialize>, deserializer& de, std::type_identity<T>)
     {
       auto token  = de.template load<heapless::string<64>>();
@@ -2264,7 +2269,7 @@ REFLEX_EXPORT namespace reflex::serde::json
       return std::move(result).value();
     }
 
-    template <seq_c Seq>
+    template <serde::detail::sequence_c Seq>
     friend auto tag_invoke(tag_t<serde::deserialize>, deserializer& de, std::type_identity<Seq>)
     {
       de.skip_to_value();
@@ -2409,7 +2414,7 @@ REFLEX_EXPORT namespace reflex::serde::json
       {
         return false;
       }
-      else if constexpr(not aggregate_c<T>)
+      else if constexpr(not serde::detail::members_c<T>)
       {
         return false;
       }
@@ -2464,7 +2469,7 @@ REFLEX_EXPORT namespace reflex::serde::json
         not(meta::is_template_instance_of(^^Map, ^^poly::var)
             // std::array<char> may be considered as a visitable object
             or str_c<Map>
-            or seq_c<Map>))
+            or serde::detail::sequence_c<Map>))
   auto tag_invoke(
       tag_default_t<serde::deserialize>, deserializer<InputIt, Opts> & de, std::type_identity<Map>)
   {

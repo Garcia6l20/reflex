@@ -525,7 +525,8 @@ value without a name throws when written.
 
 Any other type a `std::string_view` can construct is a key as well. It is
 written the way its values are, which must be text. BSON needs the type to
-convert to a `std::string_view`.
+convert to a `std::string_view`. TOML needs that or a formatter, and refuses a
+type with `serde::is_single_value` on.
 
 A `char const*` and a `std::array<char, N>` are keys for writing only, as in
 `dump(std::pair{"a", 1})`. The array ends at its first null character. Reading
@@ -1527,6 +1528,50 @@ The same pattern applies to `reflex::serde::bson`. Its serializer has no
 options argument, so the override takes `serializer<OutputIt>&`. Its
 deserializer takes `bson::read_options` as its second argument, so the override
 takes `deserializer<It, Opts>&` with `auto Opts`, as for JSON.
+
+### A type that is one value
+
+A backend writes a range as a sequence, a map entry by entry and an aggregate
+member by member. BSON and CSV never ask a member for its overloads. Turn
+`serde::is_single_value` on for a type that is one value with overloads of its
+own, such as the string, the date or the hash map of another library:
+
+```cpp
+template <> inline constexpr bool reflex::serde::is_single_value<MyString> = true;
+
+template <typename Ser>
+auto tag_invoke(reflex::tag_t<serde::serialize>, Ser& ser, MyString const& v)
+{
+  return serde::serialize(ser, v.to_std_string());
+}
+
+template <typename De>
+MyString tag_invoke(
+    reflex::tag_t<serde::deserialize>, De& de, std::type_identity<MyString>)
+{
+  return MyString{de.template load<std::string>()};
+}
+```
+
+Every backend then uses the overloads wherever the type appears: a member, an
+optional, an element of a sequence, the value of a map. An overload may write a
+sequence or a map where the format has one. CSV has neither in a cell, and XML
+has neither in a single element.
+
+- An overload writes and reads exactly one value, through `serialize` and
+  `load`. BSON throws a `std::logic_error` for none, BSON and CSV for a second
+  one. The other formats do not check it.
+- A missing overload is a compile error that names the type, also when the type
+  is an aggregate or has `derive(Format)`.
+- An XML attribute or an `xml::text` member cannot be of such a type.
+- `load_commented` gives such a member one comment block, not a block for each
+  of its members.
+- `serde::object_visit` and a jinja template no longer see the members of such a
+  type: `{{ p.x }}` is null.
+
+The trait is off by default. It has no effect on a type that converts to a
+`std::string_view`, which is a string already, on a `std::optional`, and on a
+type `reflex::visit` opens, such as a `std::variant`.
 
 ---
 

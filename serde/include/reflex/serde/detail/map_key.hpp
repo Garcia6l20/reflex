@@ -8,6 +8,7 @@
 #include <reflex/concepts.hpp>
 #include <reflex/enum.hpp>
 #include <reflex/parse.hpp>
+#include <reflex/serde/single_value.hpp>
 #include <reflex/visit.hpp>
 
 #include <algorithm>
@@ -47,8 +48,10 @@ REFLEX_EXPORT namespace reflex::serde::detail
 
   /** @brief A map no reader can fill, for the type of its keys. */
   template <typename T>
-  concept unreadable_map_c =
-      map_c<T> and not aggregate_c<T> and not str_c<T> and not readable_key_c<typename T::key_type>;
+  concept unreadable_map_c = entries_c<T>
+                         and not members_c<T>
+                         and not str_c<T>
+                         and not readable_key_c<typename T::key_type>;
 
   /** @brief A key type no format writes: a reader could not make it from the text, and it is no text
    * itself, or it is a composite.
@@ -56,7 +59,8 @@ REFLEX_EXPORT namespace reflex::serde::detail
   template <typename K>
   concept refused_key_c =
       not(readable_key_c<K> or str_c<K>)
-      or (not str_c<K> and (seq_c<K> or map_c<K> or pair_c<K> or optional_c<K> or visitable_c<K>));
+      or (not str_c<K>
+          and (sequence_c<K> or entries_c<K> or entry_c<K> or optional_c<K> or visitable_c<K>));
 
   template <typename K> consteval std::string key_type_error()
   {
@@ -278,7 +282,7 @@ REFLEX_EXPORT namespace reflex::serde::detail
   template <typename Map>
   void check_new_key(Map const& map, std::string_view text, std::string_view spelled)
   {
-    if constexpr(map_c<Map> and not aggregate_c<Map>)
+    if constexpr(entries_c<Map> and not members_c<Map>)
     {
       if constexpr(coded_key_c<typename Map::key_type>)
       {

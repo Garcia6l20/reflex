@@ -11,6 +11,7 @@
 #include <cstring>
 #endif
 
+#include <reflex/serde/single_value.hpp>
 #include <reflex/serde/detail/map_key.hpp>
 
 REFLEX_EXPORT namespace reflex::serde
@@ -86,7 +87,7 @@ REFLEX_EXPORT namespace reflex::serde
 
   template <typename T> struct object_visitor;
 
-  template <aggregate_c T> struct object_visitor<T>
+  template <detail::members_c T> struct object_visitor<T>
   {
     static constexpr auto __access_context = std::meta::access_context::current();
 
@@ -212,10 +213,10 @@ REFLEX_EXPORT namespace reflex::serde
     // duplicate keys no single visit can name.
     template <typename T>
     concept visitable_map_c =
-        map_c<T>
+        entries_c<T>
         // A type that is both an aggregate and a map keeps being read through
         // its members, which is what it has always been read through.
-        and not aggregate_c<T>
+        and not detail::members_c<T>
         and readable_key_c<typename T::key_type>
         and requires(T& map, typename T::key_type key) {
               map.find(key);

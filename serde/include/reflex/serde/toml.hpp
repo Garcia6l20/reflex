@@ -173,7 +173,8 @@ REFLEX_EXPORT namespace reflex::serde::toml
   {
     static_assert(
         not serde::detail::refused_key_c<K>
-            and (str_c<K> or serde::detail::coded_key_c<K> or std::formattable<K, char>),
+            and (str_c<K> or serde::detail::coded_key_c<K>
+                 or (std::formattable<K, char> and not serde::detail::opaque_c<K>)),
         serde::detail::key_type_error<K>());
     if constexpr(str_c<std::remove_cvref_t<K>>)
     {
@@ -201,15 +202,15 @@ REFLEX_EXPORT namespace reflex::serde::toml
   // table; without it "k = v" follows the parent's own "key = " and produces
   // "outer = k = v", which is not a document.
   template <typename T>
-  concept header_table_c = (aggregate_c<std::remove_cvref_t<T>>
-                            or map_c<std::remove_cvref_t<T>>
-                            or pair_c<std::remove_cvref_t<T>>)
+  concept header_table_c = (serde::detail::members_c<std::remove_cvref_t<T>>
+                            or serde::detail::entries_c<std::remove_cvref_t<T>>
+                            or serde::detail::entry_c<std::remove_cvref_t<T>>)
                        and not str_c<std::remove_cvref_t<T>>
                        and not derives_c<std::remove_cvref_t<T>, derive_t<Format>>
                        and not serde::detail::ext_json_type_v<std::remove_cvref_t<T>>;
 
   template <typename T>
-  concept table_array_c = seq_c<std::remove_cvref_t<T>>
+  concept table_array_c = serde::detail::sequence_c<std::remove_cvref_t<T>>
                       and header_table_c<typename std::remove_cvref_t<T>::value_type>;
 
   template <typename T> consteval std::size_t member_count()
@@ -496,7 +497,7 @@ REFLEX_EXPORT namespace reflex::serde::toml
       }
     }
     // std::array<char, N> is both a sequence and a string and must stay a scalar.
-    else if constexpr(seq_c<U> and not str_c<U>)
+    else if constexpr(serde::detail::sequence_c<U> and not str_c<U>)
     {
       if(seg.index != no_index)
       {
@@ -1023,7 +1024,7 @@ REFLEX_EXPORT namespace reflex::serde::toml
 
     // A sequence of tables never gets here: the table writer's third pass emits
     // [[headers]] for it directly.
-    template <seq_c Seq>
+    template <serde::detail::sequence_c Seq>
     friend OutputIt tag_invoke(tag_t<serde::serialize>, serializer& ser, Seq const& value)
     {
       const inline_guard guard{ser};
@@ -1048,7 +1049,7 @@ REFLEX_EXPORT namespace reflex::serde::toml
 
     // Every entry of a map has the same shape, so the three passes collapse to one
     // loop and a compile-time question about mapped_type.
-    template <map_c Map>
+    template <serde::detail::entries_c Map>
     friend OutputIt tag_invoke(tag_t<serde::serialize>, serializer& ser, Map const& value)
     {
       static_assert(
@@ -1139,7 +1140,7 @@ REFLEX_EXPORT namespace reflex::serde::toml
       return ser.out();
     }
 
-    template <pair_c Pair>
+    template <serde::detail::entry_c Pair>
     friend OutputIt tag_invoke(tag_t<serde::serialize>, serializer& ser, Pair const& value)
     {
       using key_type = std::remove_cvref_t<decltype(value.first)>;
@@ -1171,7 +1172,7 @@ REFLEX_EXPORT namespace reflex::serde::toml
           value);
     }
 
-    template <derives_c<derive_t<Format>> T>
+    template <serde::detail::formatted_c T>
     friend OutputIt tag_invoke(tag_t<serde::serialize>, serializer& ser, T const& value)
     {
       // Scanned by write_string before it reaches the sink, so it cannot be
@@ -1350,8 +1351,9 @@ REFLEX_EXPORT namespace reflex::serde::toml
   };
   } // namespace detail
 
-  template <typename OutputIt, options Opts, aggregate_c Agg>
-    requires(not(str_c<Agg> or seq_c<Agg>)) // std::array<char, N> is an aggregate
+  template <typename OutputIt, options Opts, serde::detail::members_c Agg>
+    // std::array<char, N> is an aggregate
+    requires(not(str_c<Agg> or serde::detail::sequence_c<Agg>))
   OutputIt tag_invoke(
       tag_default_t<serde::serialize>, serializer<OutputIt, Opts> & ser, Agg const& value)
   {
@@ -2669,7 +2671,7 @@ REFLEX_EXPORT namespace reflex::serde::toml
       return de.template resolve_value<var_type>();
     }
 
-    template <derives_c<derive_t<Parse>> T>
+    template <serde::detail::parsed_c T>
     friend auto tag_invoke(tag_t<serde::deserialize>, deserializer& de, std::type_identity<T>)
     {
       const std::string text   = de.read_text();
@@ -2689,7 +2691,7 @@ REFLEX_EXPORT namespace reflex::serde::toml
 
   // An array of inline tables is valid TOML from anyone else and reads through
   // the element type like any other, and so does a mixed-element array.
-  template <typename InputIt, read_options Opts, seq_c Seq>
+  template <typename InputIt, read_options Opts, serde::detail::sequence_c Seq>
   auto tag_invoke(
       tag_default_t<serde::deserialize>, deserializer<InputIt, Opts> & de, std::type_identity<Seq>)
   {
@@ -2719,7 +2721,7 @@ REFLEX_EXPORT namespace reflex::serde::toml
         not(meta::is_template_instance_of(^^Map, ^^poly::var)
             // std::array<char, N> may be considered a visitable object
             or str_c<Map>
-            or seq_c<Map>))
+            or serde::detail::sequence_c<Map>))
   auto tag_invoke(
       tag_default_t<serde::deserialize>, deserializer<InputIt, Opts> & de, std::type_identity<Map>)
   {

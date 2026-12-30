@@ -161,10 +161,10 @@ REFLEX_EXPORT namespace reflex::serde::yaml
   // mapping. Leaving it out puts "k: v" after the parent's own "key: " and
   // produces "outer: k: v", which is not a document.
   template <typename T>
-  concept block_node_c = (aggregate_c<std::remove_cvref_t<T>>
-                          or seq_c<std::remove_cvref_t<T>>
-                          or map_c<std::remove_cvref_t<T>>
-                          or pair_c<std::remove_cvref_t<T>>
+  concept block_node_c = (serde::detail::members_c<std::remove_cvref_t<T>>
+                          or serde::detail::sequence_c<std::remove_cvref_t<T>>
+                          or serde::detail::entries_c<std::remove_cvref_t<T>>
+                          or serde::detail::entry_c<std::remove_cvref_t<T>>
                           or serde::detail::ext_json_type_v<std::remove_cvref_t<T>>)
                      and not str_c<std::remove_cvref_t<T>>;
 
@@ -175,7 +175,7 @@ REFLEX_EXPORT namespace reflex::serde::yaml
   template <typename Map>
   std::string_view written_key(std::string_view key, [[maybe_unused]] std::string& scratch)
   {
-    if constexpr(map_c<Map> and not aggregate_c<Map>)
+    if constexpr(serde::detail::entries_c<Map> and not serde::detail::members_c<Map>)
     {
       using key_type = typename Map::key_type;
       if constexpr(
@@ -212,11 +212,11 @@ REFLEX_EXPORT namespace reflex::serde::yaml
   // goes inline as [] or {} - which is also the only way YAML can spell one.
   template <typename T> bool is_inline_empty(T const& value)
   {
-    if constexpr(seq_c<T> or map_c<T>)
+    if constexpr(serde::detail::sequence_c<T> or serde::detail::entries_c<T>)
     {
       return value.empty();
     }
-    else if constexpr(aggregate_c<T>)
+    else if constexpr(serde::detail::members_c<T>)
     {
       return member_count<T>() == 0 or serde::omits_every_member(value);
     }
@@ -644,7 +644,7 @@ REFLEX_EXPORT namespace reflex::serde::yaml
     template <typename T> bool inline_empty_(T const& value) const
     {
       if constexpr(
-          aggregate_c<T> and not seq_c<T> and not map_c<T>
+          serde::detail::members_c<T> and not serde::detail::sequence_c<T> and not map_c<T>
           and reflex::tag_invocable_c<tag_t<serde::serialize>, serializer&, T const&>)
       {
         return false;
@@ -913,7 +913,7 @@ REFLEX_EXPORT namespace reflex::serde::yaml
     // same decision as a mapping value, minus the leading space the "- "
     // already supplied and minus the line break: a block child starts right
     // after the dash, which is YAML's compact notation.
-    template <seq_c Seq>
+    template <serde::detail::sequence_c Seq>
     friend OutputIt tag_invoke(tag_t<serde::serialize>, serializer& ser, Seq const& value)
     {
       if(value.empty())
@@ -941,7 +941,7 @@ REFLEX_EXPORT namespace reflex::serde::yaml
     // rendered and re-quoted: that way an int key stays plain so it resolves
     // back to an int, while a std::string key goes through the scalar writer
     // and picks up quotes only when a plain form would change its type.
-    template <map_c Map>
+    template <serde::detail::entries_c Map>
     friend OutputIt tag_invoke(tag_t<serde::serialize>, serializer& ser, Map const& value)
     {
       if(value.empty())
@@ -968,7 +968,7 @@ REFLEX_EXPORT namespace reflex::serde::yaml
 
     // A standalone pair is a one-entry mapping. block_node_c names pair_c for
     // this reason.
-    template <pair_c Pair>
+    template <serde::detail::entry_c Pair>
     friend OutputIt tag_invoke(tag_t<serde::serialize>, serializer& ser, Pair const& value)
     {
       auto const block = ser.enter_block_();
@@ -990,7 +990,7 @@ REFLEX_EXPORT namespace reflex::serde::yaml
           value);
     }
 
-    template <derives_c<derive_t<Format>> T>
+    template <serde::detail::formatted_c T>
     friend OutputIt tag_invoke(tag_t<serde::serialize>, serializer& ser, T const& value)
     {
       // The rendered text has to be scanned by write_scalar before it reaches the
@@ -1046,8 +1046,9 @@ REFLEX_EXPORT namespace reflex::serde::yaml
 
   // A block mapping, one "key: value" per line at this node's depth. No braces,
   // no separators: the extent of the mapping is its indentation.
-  template <typename OutputIt, options Opts, aggregate_c Agg>
-    requires(not(str_c<Agg> or seq_c<Agg>)) // std::array<char, N> is an aggregate
+  template <typename OutputIt, options Opts, serde::detail::members_c Agg>
+    // std::array<char, N> is an aggregate
+    requires(not(str_c<Agg> or serde::detail::sequence_c<Agg>))
   OutputIt tag_invoke(
       tag_default_t<serde::serialize>, serializer<OutputIt, Opts> & ser, Agg const& value)
   {
@@ -1901,7 +1902,7 @@ REFLEX_EXPORT namespace reflex::serde::yaml
       return de.template resolve_scalar<var_type>();
     }
 
-    template <derives_c<derive_t<Parse>> T>
+    template <serde::detail::parsed_c T>
     friend auto tag_invoke(tag_t<serde::deserialize>, deserializer& de, std::type_identity<T>)
     {
       const auto s      = de.read_scalar();
@@ -2990,7 +2991,7 @@ REFLEX_EXPORT namespace reflex::serde::yaml
   // The same collapse means the sequence cannot tell its own end from the
   // parent's next key by indent alone. A line at the sequence's indent that is
   // not an entry ends the sequence, rather than being an error.
-  template <typename InputIt, read_options Opts, seq_c Seq>
+  template <typename InputIt, read_options Opts, serde::detail::sequence_c Seq>
   auto tag_invoke(
       tag_default_t<serde::deserialize>, deserializer<InputIt, Opts> & de, std::type_identity<Seq>)
   {
@@ -3082,7 +3083,7 @@ REFLEX_EXPORT namespace reflex::serde::yaml
         not(meta::is_template_instance_of(^^Map, ^^poly::var)
             // std::array<char, N> may be considered a visitable object
             or str_c<Map>
-            or seq_c<Map>))
+            or serde::detail::sequence_c<Map>))
   auto tag_invoke(
       tag_default_t<serde::deserialize>, deserializer<InputIt, Opts> & de, std::type_identity<Map>)
   {
